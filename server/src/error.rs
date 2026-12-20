@@ -33,6 +33,10 @@ impl AppError {
     pub fn too_many_requests(msg: impl Into<String>) -> Self {
         Self::new(StatusCode::TOO_MANY_REQUESTS, 42900, msg)
     }
+    /// 上游服务（小米账号 / 小爱云端 / 音箱）出错
+    pub fn bad_gateway(msg: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_GATEWAY, 50200, msg)
+    }
 }
 
 impl std::fmt::Display for AppError {

@@ -9,6 +9,7 @@ mod models;
 mod state;
 mod tidy;
 mod online;
+mod xiaomi;
 
 use std::sync::{Arc, Mutex};
 
@@ -185,6 +186,7 @@ async fn main() -> anyhow::Result<()> {
         artist_enrich: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         artist_inflight: Arc::new(Mutex::new(std::collections::HashSet::new())),
         login_fail: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        xiaomi: Arc::new(tokio::sync::Mutex::new(crate::xiaomi::XiaomiState::load(&data_dir))),
     };
 
     if cfg.scan_on_start {

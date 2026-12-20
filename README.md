@@ -1,6 +1,6 @@
 # 青柠音乐（代号）
 
-> 独立音乐服务端：自建曲库 + Web 端 + 小爱音箱点播（下一阶段）+ 青柠音乐客户端迁移（下一阶段）。
+> 独立音乐服务端：自建曲库 + Web 端 + **小爱音箱流转（0.2.0 起）** + 青柠音乐客户端迁移（下一阶段）。
 > **在正式切换前与「青柠音乐」完全隔离**：不改动 `car-app / tv-app / tv-app-legacy / pad-app / github-publish` 任何文件，不共用版本号、数据库、端口与发布包。
 
 - 立项日期：2026-12-20
@@ -42,7 +42,7 @@ orange-music/
 | P1 | 核心后端：扫描入库 / 标签与封面 / 稳定 ID / 搜索 / 登录 / 曲库 API / Range 流 / ffmpeg 转码 / 歌词 / 收藏 / 历史 / 扫描任务 | ✅ 完成（冒烟 50/50） |
 | P2 | Web 端：登录、**三栏工作区（左导航 + 主舞台 + 右栏正在播放/最近播放/音质分布/占用）**、Bento 首页（推荐歌曲轮播 / 我的收藏 / 漫游播放 / 继续聆听 / 专辑全览 / 全部歌曲）+ 筛选胶囊 + 曲目表、全部歌曲、专辑、艺术家、收藏、最近播放、搜索、播放页（**左侧旋转黑胶唱片 + 随进度摆动唱臂、右侧滚动歌词** / 队列 / 歌曲信息 / 播放模式 / 音量 / 小爱流转占位）、`Ctrl K` 搜索、扫描曲库、登录态持久化、**设置页（账号 / 播放偏好 / 曲库 / 歌词与封面 / 小爱占位 / 关于）**、右栏音量滑杆与流转小爱音箱占位入口、**歌词与封面在线自动获取（QQ 音乐 / 网易云公开接口）**、**歌曲信息整理（ROOMusic 规则）** | ✅ 完成（浏览器实测） |
 | P2.5 | 飞牛 fnOS 应用包 `.fpk`（x86_64 musl 静态二进制交叉编译 + fnpack 打包，桌面 iframe 入口 / data-share / 可访问文件授权音乐目录 / 启停脚本） | ✅ 已出包 0.1.0（待 NAS 实测） |
-| P3 | 小爱点歌台接入（独立适配服务 + L17A 真机联调） | ⏳ 下一步 |
+| P3 | **小爱音箱流转（0.2.0）**：小米账号登录（图形验证码 / 二次验证 / passToken 续期，会话持久化）+ Mina UBus 推流控制（触屏型号 `player_play_music`、其余 `player_play_url`）+ 短效拉流地址（`/api/v1/cast/audio/<token>`，mp3/flac/m4a(AAC) 直通、ALAC/APE/WAV 转 FLAC、其余转 MP3 192k 并缓存）+ Web 端流转弹层与设置卡片；参考 `ziyang89/xiaoai-jukebox` 的协议实现 | ✅ 0.2.0 完成（模拟小米云端 55 项服务端测试 + 34 项浏览器测试通过；真机 L17A 待实测） |
 | P4 | 青柠 4 端客户端加 `MusicBackend` + 青柠 provider（保留飞牛可切回） | ⏳ |
 | P5 | 飞牛收藏/历史/歌单迁移与回滚预案 | ⏳ |
 | P6 | 切换、观察期、恢复「青柠音乐」名称 | ⏳ |
@@ -127,6 +127,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 - **鉴权**：Argon2 密码哈希；登录返回 token 并种 `qn_token` HttpOnly Cookie；`Authorization: Bearer` / Cookie / `?token=` 三选一（`<audio>` 用 query）。
 - **删除/修改音乐文件**：服务端只读音乐目录；v0 不提供删歌/写标签接口。
 - **单曲队列自动随机（0.1.18）**：播放列表只有一首歌且没有设置单曲循环时，这首歌放完（或点下一首）不再原地循环，而是自动切到随机播放——拉取整库打乱成新队列（避开当前这首作为第一首）接着随机放，右栏与播放页的模式按钮同步显示随机播放，并提示「播放列表只有一首歌，已自动切换为随机播放」；开了单曲循环则照旧单曲重复。
+- **小爱音箱流转（0.2.0）**：① 服务端新增 `server/src/xiaomi.rs`（参考 `ziyang89/xiaoai-jukebox` v2.3.14 的 MinaEngine，CC BY-SA 4.0）——直连 `account.xiaomi.com` 三步密码登录（MD5 密码、图形验证码、短信/邮箱二次验证）、`serviceToken` 12h 有效期 + `passToken` 静默续期 + 账号密码重登兜底、`admin/v2/device_list` 设备发现与自动挑选（在线 L17A → 在线 → 第一台）、`api2.mina.mi.com/remote/ubus` 推流（触屏型号 `player_play_music`，失败回退 `player_play_url`）/ `player_get_play_status` / `player_play_operation`（pause/play/stop）/ `player_set_volume`；会话与配置存 `data_dir/xiaomi.json`、`xiaomi-session.json`（0600，密码不下发浏览器）；凭据失效自动续期重试一次。② 流转媒体：`POST /api/v1/cast/play` 先 `plan_playback`（同点歌台规则：mp3 恒直通、flac 直通、m4a+aac 直通、alac/ape/wav 等无损转 FLAC、其余转 MP3 192k，ffmpeg 转码缓存在 `data_dir/cast_cache/`，上限 1.5GB/400 首按旧删），签发随机令牌 `/api/v1/cast/audio/<token>`（12h 有效、无需登录、支持 Range，纯 ASCII 地址）；`dryRun: true` 只准备地址与缓存便于自测。③ Web 端：右栏与播放页的流转按钮（`#npcCast`/`#plCast`）不再占位，打开「流转到小爱音箱」弹层——设备/当前曲目/状态行（4s 轮询 `/cast/live`，正在播我们的流时按钮亮红点）、把当前歌曲推送到小爱（成功后自动暂停本机播放）、暂停/继续/停止、音箱音量滑杆；设置页「小爱音箱」卡片（管理员）：小米账号登录 / 图形验证码（含换一张）/ 二次验证、目标音箱下拉（设备多时切换）、解除绑定、音箱访问地址（可选，留空自动取当前访问 Host 或本机局域网 IP）。④ 新增环境变量 `QN_XIAOMI_ACCOUNT_BASE` / `QN_XIAOMI_API_BASE` 便于用模拟云端做离线联调。
 - **第二轮梳理（0.1.22）**：① 视图代次守卫——快速连续切菜单/搜索/打开专辑与艺术家时，先发出的慢请求返回后若已过期直接丢弃，不再把新页面盖回去；② 取消在线补全改为独立状态 `cancelled`（显示「已取消在线补全」并提示），不再误报「补全失败」；③ 扫描状态轮询只保留一条定时器链；④ 封面回收只清理入库超过 1 小时的孤儿封面，避免与在线补全并发时误删刚存入的封面；⑤ 合并重复的 visibilitychange 监听。\n- **全面优化（0.1.21）**：① 队列/当前曲/播放模式/进度按账号存 localStorage，刷新或重新登录自动恢复（不自动播放）；② 队列抽屉虚拟滚动（几千首也只渲染可视窗口）；③ 搜索艺术家同时匹配原始联合署名（搜「张学友/周慧敏」能出拆分后的艺术家），搜索结果与艺术家详情页会在后台补到头像后自动刷新；④ 单个艺术家曲目上限 500→5000；⑤ 播放次数改独立计数表 `track_plays`（排序更快），播放历史每账号只留最近 500 条；⑥ 数据库改用多连接池（WAL 读并发）；⑦ 只读接口加 ETag/304（已有 gzip 压缩）；⑧ 登录失败 5 分钟 8 次限流；未登录不再从 `/health` 读音乐目录；⑨ 扫描后回收孤立封面/缩略图；⑩ 下一首预加载、mediaSession 快进快退/定位/进度、空格/←→ 快捷键；⑪ 删除未使用的 `--public-base`/`QN_PUBLIC_BASE`/`publicBase`。
 - **查缺补漏（0.1.20）**：① 专辑页由只读前 300 张改为分页「加载更多」（每页 300，显示已加载/总数，切回时按已加载页数静默刷新）；② 非管理员隐藏左上「扫描曲库」小按钮与头像菜单里的「扫描曲库」（之前点会 403 报错）；③ 关闭「自动获取歌词、封面与头像」后，单曲按需补全与后台补全循环都不再发在线请求；④ 搜索命中艺术家时也会触发缺头像艺术家的后台补全；⑤ 在线补全完成提示与刷新条件把艺术家头像计入。
 - **飞牛包名改为 com.qingning.music（0.1.19）**：`manifest.appname` = `com.qingning.music`，桌面入口 ID `com.qingning.music.Application`，产物 `com.qingning.music_<ver>_x86.fpk`；运行用户/组与 data-share 名保持 `qingningmusic`，重装后曲库数据沿用。旧包名不能覆盖升级，需先卸载旧包（保留数据）再装新包并重新授权音乐目录。
@@ -164,14 +165,15 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 ## 飞牛 fnOS 应用包（.fpk）
 
 - **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；飞牛应用包名（`appname`）为 `com.qingning.music`（0.1.19 起）；运行用户与 data-share 名仍沿用 `qingningmusic` 以保留旧数据。
-- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/com.qingning.music_0.1.22_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `com.qingning.music`；桌面入口 `type: url` 新标签页打开）。
+- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/com.qingning.music_0.2.0_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `com.qingning.music`；桌面入口 `type: url` 新标签页打开）。
 - 要点（含 0.1.0 真机修复：未授权音乐目录时 `QN_MUSIC_DIRS` 空值导致启动失败，已在脚本与服务端双端兜底；启动失败弹窗附带日志尾行）：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `type: url` + `protocol: http` + 端口 58300（官方文档语义：在浏览器标签页打开，不用 iframe；入口配置安装时固化，改后需卸载重装）；数据目录用 data-share `qingningmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `QN_MUSIC_DIRS`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/com.qingning.music/info.log`。
 
-## 下一步（P3）
+## 小爱音箱流转（0.2.x）
 
-1. 小爱点歌台（`ziyang89/xiaoai-jukebox`，Node 22，端口 58092）作为独立「音箱适配服务」接入：青柠核心提供内部 API（取曲库/签发短效媒体 URL/目标格式），点歌台负责 MIoT/UBus 下发、拉流判定、队列与页面；
-2. 真机（Sound Pro / L17A）联调：青柠 Web 点歌 → 小爱出声；ALAC 自动转码；
-3. 之后再做 P4 客户端适配与 P5 迁移。
+- 参考小爱点歌台（`ziyang89/xiaoai-jukebox` v2.3.14，CC BY-SA 4.0）的 Mina UBus 协议实现，**直接内置在青柠服务端**（不依赖 Node / 点歌台进程）：登录、设备发现、推流、状态查询、暂停/继续/停止、音量全部由 `/api/v1/cast/*` 提供。
+- 使用：管理员在「设置 → 小爱音箱」里用米家账号登录（手机号/邮箱 + 密码，可能遇到图形验证码或短信/邮箱二次验证）→ 自动选中在线的小爱音箱（可下拉切换）→ 在右栏或播放页点「流转到小爱音箱」→ 「把当前歌曲推送到小爱」。推送成功后本机暂停，由音箱来 `http://<NAS IP>:58300/api/v1/cast/audio/<随机令牌>` 拉流。若通过域名/反代访问网页，请在卡片里填写「音箱访问地址」（如 `http://192.168.5.6:58300`）。
+- 格式：mp3 恒直通；flac 直通（Sound Pro / L17A 实测支持）；m4a 里是 AAC 直通、是 ALAC 则转 FLAC；APE/WAV 等无损转 FLAC；其余有损转 MP3 192k（需要服务端 ffmpeg）。转码结果缓存在 `data_dir/cast_cache/`。
+- 0.2.x 待做：① 真机（L17A）联调与直通失败自动降级（当前按格式规则规划）；② 队列续播——小爱把当前曲目放完后自动推下一首（列表/单曲/随机）；③ 多房间/设备热切换体验打磨。之后再做 P4 客户端适配与 P5 迁移。
 
 ## 许可 / 隔离
 

@@ -754,7 +754,8 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .np-extra .icon-btn[aria-pressed="true"]{ color:var(--accent); background:var(--accent-soft); }
 .np-extra .icon-btn:disabled{ color:var(--fg-mute); background:transparent; }
 .np-cast{ position:relative; }
-.np-cast::after{ content:''; position:absolute; top:5px; right:5px; width:5px; height:5px; border-radius:50%; background:var(--accent); pointer-events:none; }
+/* 红点只在「小爱音箱正在播放我们流转的流」时亮起（由 paintCastButtons 切 .is-on） */
+.np-cast.is-on::after{ content:''; position:absolute; top:5px; right:5px; width:5px; height:5px; border-radius:50%; background:var(--accent); pointer-events:none; }
 .np-vol{ display:flex; align-items:center; gap:var(--s-3); margin-top:var(--s-2); padding:0 var(--s-2); }
 .np-vol .fader{ max-width:none; }
 .np-vol-v{ width:24px; flex:none; font-size:11px; color:var(--fg-dim); text-align:right; font-variant-numeric:tabular-nums; }
@@ -921,7 +922,7 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .fader::-moz-range-thumb{ width:12px; height:12px; border:0; border-radius:50%; background:var(--fg); box-shadow:0 2px 8px var(--black-f); }
 .fader:focus-visible{ outline:2px solid var(--accent); outline-offset:4px; border-radius:var(--r-xs); }
 .fader--vol{ max-width:150px; }
-.player .pill-btn.np-cast::after{ top:6px; right:6px; }
+.player .pill-btn.np-cast.is-on::after{ top:6px; right:6px; }
 
 .player__scrim{ position:fixed; inset:0; z-index:70; background:var(--black-g); cursor:default; }
 .player__scrim[hidden]{ display:none; }
@@ -1255,3 +1256,29 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
   .bars i{ animation:none; transform:scaleY(.7); }
   .rail-mini.is-spinning svg{ animation:none; }
 }
+
+/* ---------------------------------------------------------------- 小爱音箱流转（弹层 + 设置卡片） */
+.cast-panel{ display:flex; flex-direction:column; gap:var(--s-4); padding:var(--s-2) var(--s-1) var(--s-4); }
+.cast-hint{ display:flex; flex-direction:column; align-items:center; gap:var(--s-3); padding:var(--s-8) var(--s-4); text-align:center; color:var(--fg-2); font-size:13px; line-height:1.7; }
+.cast-hint .icon{ width:34px; height:34px; color:var(--fg-dim); }
+.cast-hint p{ margin:0; }
+.cast-sub{ font-size:12px; color:var(--fg-dim); }
+.cast-dev{ display:flex; align-items:center; gap:var(--s-3); padding:var(--s-3) var(--s-4); border-radius:var(--r-md); background:var(--card-2); border:1px solid var(--line-soft); }
+.cast-dev .icon{ width:20px; height:20px; color:var(--accent); flex:none; }
+.cast-dev b{ display:block; font-size:13.5px; font-weight:600; color:var(--fg); }
+.cast-dev span{ display:block; font-size:11.5px; color:var(--fg-dim); margin-top:2px; }
+.cast-now{ font-size:12.5px; color:var(--fg-2); line-height:1.6; overflow-wrap:anywhere; }
+.cast-now b{ color:var(--fg); font-weight:500; }
+.cast-state{ display:flex; align-items:center; gap:var(--s-2); font-size:12.5px; color:var(--fg-2); padding:var(--s-3) var(--s-4); border-radius:var(--r-md); background:var(--white-05); border:1px solid var(--line-soft); min-height:42px; line-height:1.5; }
+.cast-state.is-on{ color:var(--fg); border-color:var(--accent-ring); background:var(--accent-soft); }
+.cast-actions{ display:grid; grid-template-columns:1fr 1fr; gap:var(--s-2); }
+.cast-actions .cast-btn{ height:40px; justify-content:center; }
+.cast-actions .cast-btn--wide{ grid-column:1 / -1; }
+.cast-actions .set-btn{ height:38px; justify-content:center; }
+.cast-vol{ display:flex; align-items:center; gap:var(--s-3); font-size:12px; color:var(--fg-dim); }
+.cast-vol input[type=range]{ flex:1; min-width:0; }
+.cast-vol .num{ width:26px; text-align:right; color:var(--fg-2); font-variant-numeric:tabular-nums; }
+.cast-form{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; width:100%; }
+.cast-form .set-input{ flex:1 1 180px; min-width:140px; }
+.cast-captcha-img{ height:36px; width:auto; border-radius:var(--r-sm); border:1px solid var(--line-strong); background:#fff; object-fit:contain; }
+.cast-select{ flex:0 1 240px; min-width:160px; cursor:pointer; }

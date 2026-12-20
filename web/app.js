@@ -90,6 +90,8 @@
     roamBusy: false,
     enrichTimer: null,
     enrichWatching: false,
+    cast: null,
+    castTimer: null,
     armTimer: null,
     stats: null,
     prefs: loadPrefs(),
@@ -629,7 +631,9 @@
 
   function openSheet(kind) {
     state.sheet = kind;
-    if (kind === 'queue') renderQueueSheet(); else renderInfoSheet();
+    if (kind === 'queue') renderQueueSheet();
+    else if (kind === 'info') renderInfoSheet();
+    else renderCastSheet();
     $('plScrim').hidden = false;
     const sheet = $('plSheet');
     sheet.classList.add('is-open');
@@ -637,10 +641,173 @@
   }
   function closeSheet() {
     state.sheet = '';
+    clearTimeout(state.castTimer);
     const sheet = $('plSheet');
     if (sheet) { sheet.classList.remove('is-open'); sheet.setAttribute('aria-hidden', 'true'); }
     const scrim = $('plScrim');
     if (scrim) scrim.hidden = true;
+  }
+
+  // ------------------------------------------------------------ 小爱音箱流转（小米账号 + Mina UBus，服务端实现见 server/src/xiaomi.rs）
+  function castStatusLine() {
+    const c = state.cast || {};
+    const stt = c.status || {};
+    const lc = c.lastCast;
+    if (stt.playing) {
+      if (stt.isOurs && lc) return { text: '正在小爱音箱播放：' + lc.title + (lc.artist ? ' — ' + lc.artist : ''), on: true };
+      return { text: '小爱音箱正在播放其它内容', on: false };
+    }
+    if (stt.status === 2) return { text: lc ? ('已暂停：' + lc.title) : '小爱音箱已暂停', on: false };
+    if (lc) return { text: '最近流转：' + lc.title + '（小爱音箱当前未在播放）', on: false };
+    return { text: '小爱音箱当前空闲', on: false };
+  }
+  function paintCastButtons() {
+    const c = state.cast || {};
+    const on = !!(c.loggedIn && c.lastCast && c.status && c.status.playing && c.status.isOurs);
+    document.querySelectorAll('#npcCast, #plCast').forEach((b) => {
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.title = on ? '小爱音箱正在播放（点击管理流转）' : '流转到小爱音箱';
+    });
+  }
+  async function refreshCastUi() {
+    try {
+      state.cast = await api('/api/v1/cast/status');
+      paintCastButtons();
+    } catch (e) { /* 忽略：流转状态不影响正常听歌 */ }
+  }
+  function openCastPanel() {
+    if (state.sheet === 'cast') { closeSheet(); return; }
+    openSheet('cast');
+  }
+  function renderCastSheet() {
+    $('plSheetTitle').textContent = '流转到小爱音箱';
+    $('plSheetBody').innerHTML = '<div class="cast-panel"><div class="sheet__empty" id="castLoading">正在读取小爱音箱…</div></div>';
+    clearTimeout(state.castTimer);
+    loadCastSheet();
+  }
+  async function loadCastSheet() {
+    try {
+      const c = await api('/api/v1/cast/status');
+      state.cast = c;
+      paintCastButtons();
+      paintCastSheet();
+      if (c.loggedIn) refreshCastLive();
+    } catch (e) {
+      const el = $('castLoading');
+      if (el) el.textContent = '读取失败：' + e.message;
+    }
+  }
+  function paintCastSheet() {
+    if (state.sheet !== 'cast') return;
+    const body = $('plSheetBody');
+    if (!body) return;
+    const c = state.cast || {};
+    if (!c.loggedIn) {
+      body.innerHTML = '<div class="cast-panel"><div class="cast-hint">'
+        + ICON('speaker')
+        + '<p>' + (c.configured || c.account ? '小米账号登录已失效，请到「设置 → 小爱音箱」重新登录。' : '还没有绑定小米账号。绑定后就能把歌流转到同一局域网的小爱音箱播放。') + '</p>'
+        + (state.user && state.user.isAdmin
+          ? '<button type="button" class="btn-primary cast-btn" data-cast-act="settings"><span>去设置里绑定</span></button>'
+          : '<p class="cast-sub">请联系管理员在「设置 → 小爱音箱」里完成绑定。</p>')
+        + '</div></div>';
+      return;
+    }
+    const t = currentTrack();
+    const stt = c.status || {};
+    const dev = c.deviceName
+      ? ('<b>' + esc(c.deviceName) + '</b><span>' + esc([c.deviceModel, c.account].filter(Boolean).join(' · ')) + '</span>')
+      : '<b>未选择音箱</b><span>到「设置 → 小爱音箱」里选择一台</span>';
+    const line = castStatusLine();
+    body.innerHTML = '<div class="cast-panel">'
+      + '<div class="cast-dev">' + ICON('speaker') + '<div>' + dev + '</div></div>'
+      + '<div class="cast-now">' + (t
+        ? '当前曲目：<b>' + esc(t.title) + '</b>' + (t.artist ? ' — ' + esc(t.artist) : '')
+        : '还没有播放中的歌曲，先从曲库点一首歌') + '</div>'
+      + '<div class="cast-state' + (line.on ? ' is-on' : '') + '" id="castState" role="status" aria-live="polite">' + esc(line.text) + '</div>'
+      + '<div class="cast-actions">'
+      + '<button type="button" class="btn-primary cast-btn cast-btn--wide" data-cast-act="play"' + (t ? '' : ' disabled') + '>' + ICON('speaker') + '<span>把当前歌曲推送到小爱</span></button>'
+      + '<button type="button" class="set-btn" data-cast-act="pause"><span>暂停</span></button>'
+      + '<button type="button" class="set-btn" data-cast-act="resume"><span>继续</span></button>'
+      + '<button type="button" class="set-btn is-danger cast-btn--wide" data-cast-act="stop"><span>停止小爱播放</span></button>'
+      + '</div>'
+      + '<div class="cast-vol"><span>音箱音量</span><input id="castVol" type="range" min="0" max="100" step="1" value="' + (stt.volume >= 0 ? stt.volume : 50) + '" aria-label="小爱音箱音量"><span class="num" id="castVolVal">' + (stt.volume >= 0 ? stt.volume : '—') + '</span></div>'
+      + '<p class="cast-sub">推送后这台设备会暂停播放，由小爱音箱接着放；这一首放完即停（自动续播下一首会在后续版本补上）。</p>'
+      + '</div>';
+    updateCastSheetState();
+  }
+  function updateCastSheetState() {
+    if (state.sheet !== 'cast') return;
+    const c = state.cast || {};
+    const stt = c.status || {};
+    const lc = c.lastCast;
+    const line = castStatusLine();
+    const el = $('castState');
+    if (el) { el.textContent = line.text; el.classList.toggle('is-on', line.on); }
+    const btn = (a) => document.querySelector('#plSheetBody [data-cast-act="' + a + '"]');
+    const pb = btn('pause'); if (pb) pb.disabled = !(stt.playing && stt.isOurs);
+    const rb = btn('resume'); if (rb) rb.disabled = !(lc && stt.status === 2);
+    const sb = btn('stop'); if (sb) sb.disabled = !lc;
+    const vol = $('castVol'); const vv = $('castVolVal');
+    if (vol && stt.volume >= 0 && document.activeElement !== vol) { vol.value = stt.volume; if (vv) vv.textContent = stt.volume; }
+  }
+  async function refreshCastLive() {
+    clearTimeout(state.castTimer);
+    if (state.sheet !== 'cast' || !state.cast || !state.cast.loggedIn) return;
+    try {
+      const d = await api('/api/v1/cast/live');
+      if (state.sheet !== 'cast') return;
+      if (state.cast) { state.cast.status = d.status; state.cast.lastCast = d.lastCast; }
+      paintCastButtons();
+      updateCastSheetState();
+    } catch (e) { /* 探测失败：保留上次显示，稍后再试 */ }
+    if (state.sheet === 'cast') state.castTimer = setTimeout(refreshCastLive, 4000);
+  }
+  async function handleCastAction(act, btn) {
+    if (act === 'settings') {
+      closeSheet();
+      if (state.playerOpen) closePlayer();
+      if (state.user && state.user.isAdmin) setView('settings');
+      return;
+    }
+    if (act === 'play') {
+      const t = currentTrack();
+      if (!t) { toast('还没有播放中的歌曲'); return; }
+      const old = btn ? btn.innerHTML : '';
+      if (btn) { btn.disabled = true; btn.textContent = '正在推送到小爱…'; }
+      try {
+        const d = await api('/api/v1/cast/play', { method: 'POST', body: { trackId: t.id } });
+        if (!audio.paused) audio.pause();
+        toast('已流转到「' + (d.deviceName || '小爱音箱') + '」：' + t.title + (d.transcode ? '（已转为 ' + String(d.format).toUpperCase() + '）' : ''));
+        state.cast = state.cast || {};
+        state.cast.lastCast = d.lastCast;
+        state.cast.status = d.status;
+        if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = old; }
+        paintCastButtons();
+        updateCastSheetState();
+        clearTimeout(state.castTimer);
+        state.castTimer = setTimeout(refreshCastLive, 2500); // 音箱起播有缓冲，过几秒再探真实状态
+      } catch (e) {
+        toast(e.message);
+        if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = old; }
+      }
+      return;
+    }
+    if (act === 'pause' || act === 'resume' || act === 'stop') {
+      if (btn) btn.disabled = true;
+      try {
+        const d = await api('/api/v1/cast/' + act, { method: 'POST' });
+        state.cast = state.cast || {};
+        state.cast.status = d.status;
+        if (act === 'stop') state.cast.lastCast = null;
+        toast(act === 'pause' ? '已暂停小爱音箱' : act === 'resume' ? '已让小爱音箱继续播放' : '已停止小爱音箱播放');
+        paintCastButtons();
+        updateCastSheetState();
+        if (act === 'resume') { clearTimeout(state.castTimer); state.castTimer = setTimeout(refreshCastLive, 1800); }
+      } catch (e) { toast(e.message); }
+      if (btn) btn.disabled = false;
+      updateCastSheetState();
+    }
   }
   function openPlayer() {
     const pv = $('playerView');
@@ -759,6 +926,9 @@
     state.viewTracks = [];
     state.lyricsCache.clear();
     state.viewCache = {};
+    state.cast = null;
+    clearTimeout(state.castTimer);
+    document.querySelectorAll('#npcCast, #plCast').forEach((b) => { b.classList.remove('is-on'); b.setAttribute('aria-pressed', 'false'); });
     resetPlayerUi();
     showLogin();
   }
@@ -774,6 +944,7 @@
     await setView('home');
     refreshScanStatus();
     watchEnrich();
+    refreshCastUi();
   }
 
   // 左侧「我的专辑」= 当前账号最近听过的专辑：按播放历史（最近播放在前）去重专辑取前 5 张，每切一首歌自动更新；
@@ -2042,7 +2213,7 @@
       openSheet('queue');
     });
     $('npVol').addEventListener('input', (e) => setVolume(e.target.value));
-    $('npcCast').addEventListener('click', () => toast('流转到小爱音箱：即将上线'));
+    $('npcCast').addEventListener('click', openCastPanel);
     $('recentList').addEventListener('click', (e) => {
       const b = e.target.closest('[data-recent]');
       if (b) playListAt(state.recentTracks, Number(b.dataset.recent));
@@ -2119,10 +2290,24 @@
     $('plSheetClose').addEventListener('click', closeSheet);
     $('plScrim').addEventListener('click', closeSheet);
     $('plFavBtn').addEventListener('click', () => { const t = currentTrack(); if (t) toggleFav(t.id, null); });
-    $('plCast').addEventListener('click', () => toast('流转到小爱音箱：即将上线'));
+    $('plCast').addEventListener('click', openCastPanel);
     $('plSheetBody').addEventListener('click', (e) => {
+      const castBtn = e.target.closest('[data-cast-act]');
+      if (castBtn) { handleCastAction(castBtn.dataset.castAct, castBtn); return; }
       const qi = e.target.closest('[data-q]');
       if (qi) playIndex(Number(qi.dataset.q));
+    });
+    $('plSheetBody').addEventListener('input', (e) => {
+      if (e.target && e.target.id === 'castVol') { const vv = $('castVolVal'); if (vv) vv.textContent = e.target.value; }
+    });
+    $('plSheetBody').addEventListener('change', async (e) => {
+      if (e.target && e.target.id === 'castVol') {
+        const v = Number(e.target.value);
+        try {
+          await api('/api/v1/cast/volume', { method: 'POST', body: { volume: v } });
+          if (state.cast && state.cast.status) state.cast.status.volume = v;
+        } catch (err) { toast(err.message); }
+      }
     });
     $('plSheetBody').addEventListener('scroll', () => {
       if (state.sheet !== 'queue' || state.queue.length <= 40) return;
@@ -2338,6 +2523,163 @@
     }
   }
 
+  // ---- 设置页 · 小爱音箱卡片（小米账号登录 / 图形验证码 / 二次验证 / 设备选择 / 访问地址）
+  function castCardHtml(castD) {
+    const c = castD || {};
+    const logged = !!c.loggedIn;
+    const acc = logged
+      ? '<div class="set-row"><span class="set-ico" aria-hidden="true">' + ICON('speaker') + '</span>'
+        + '<div class="k"><b>小米账号</b><span>' + esc(c.account || '') + ' · 已登录（会话保存在服务端）</span></div>'
+        + '<div class="v"><button type="button" class="set-btn is-danger" id="setCastLogout"><span>解除绑定</span></button></div></div>'
+      : '<div class="set-row set-row--col"><div class="k"><b>登录小米账号</b><span>用米家账号登录后，即可控制同一账号下的小爱音箱；账号密码只保存在服务端 data 目录，不会下发给浏览器</span></div>'
+        + '<div class="cast-form" id="castLoginBox">'
+        + '<input id="setCastUser" class="set-input" type="text" placeholder="小米账号（手机号 / 邮箱）" autocomplete="off" spellcheck="false" aria-label="小米账号">'
+        + '<input id="setCastPass" class="set-input" type="password" placeholder="密码" autocomplete="off" aria-label="小米账号密码">'
+        + '<button type="button" class="set-btn" id="setCastLogin">' + ICON('user') + '<span>登录</span></button></div>'
+        + '<div class="cast-form" id="castCaptchaBox" hidden><img id="castCaptchaImg" class="cast-captcha-img" alt="图形验证码"><input id="castCaptchaCode" class="set-input" type="text" placeholder="输入图中字符" autocomplete="off" maxlength="8" aria-label="图形验证码">'
+        + '<button type="button" class="set-btn" id="castCaptchaSubmit"><span>提交验证码</span></button><button type="button" class="set-btn" id="castCaptchaRefresh"><span>换一张</span></button></div>'
+        + '<div class="cast-form" id="castVerifyBox" hidden><input id="castVerifyCode" class="set-input" type="text" placeholder="短信 / 邮箱验证码" autocomplete="off" maxlength="10" aria-label="二次验证码"><button type="button" class="set-btn" id="castVerifySubmit"><span>提交验证码</span></button></div>'
+        + '</div>';
+    const devRow = logged
+      ? '<div class="set-row"><div class="k"><b>目标音箱</b><span id="setCastDevHint">' + esc(c.deviceName ? ('当前：' + c.deviceName + (c.deviceModel ? '（' + c.deviceModel + '）' : '')) : '从米家账号下的小爱音箱里选一台') + '</span></div>'
+        + '<div class="v"><select id="setCastDevice" class="set-input cast-select" aria-label="目标音箱" disabled><option value="">正在读取设备…</option></select></div></div>'
+      : '';
+    return '<section class="set-card" aria-labelledby="setHAi"><div class="set-h"><h2 id="setHAi">小爱音箱</h2><span class="s">把歌曲流转到同一局域网的小爱音箱播放</span></div><div class="set-list">'
+      + acc + devRow
+      + '<div class="set-row set-row--col"><div class="k"><b>音箱访问地址（可选）</b><span>音箱会按这个地址来拉流；留空自动使用当前访问地址（局域网 IP 时即 http://IP:端口），通过域名或反向代理访问时建议填写 NAS 的局域网地址</span></div>'
+      + '<div class="cast-form"><input id="setCastBase" class="set-input" type="text" placeholder="' + esc(c.castBase || '自动') + '" value="' + esc(c.castBaseOverride || '') + '" autocomplete="off" spellcheck="false" aria-label="音箱访问地址"><button type="button" class="set-btn" id="setCastBaseSave"><span>保存</span></button></div></div>'
+      + '</div></section>';
+  }
+  async function castLoginFlow(d) {
+    if (d && d.state === 'ok') {
+      toast('已绑定小米账号');
+      await loadSettings();
+      return;
+    }
+    const capBox = $('castCaptchaBox');
+    const verBox = $('castVerifyBox');
+    if (d && d.state === 'captcha') {
+      if (capBox) capBox.hidden = false;
+      if (verBox) verBox.hidden = true;
+      const img = $('castCaptchaImg');
+      if (img && d.image) img.src = 'data:image/png;base64,' + d.image;
+      const code = $('castCaptchaCode');
+      if (code) { code.value = ''; code.focus(); }
+      toast(d.message || '请输入图形验证码');
+    } else if (d && d.state === 'verify') {
+      if (verBox) verBox.hidden = false;
+      if (capBox) capBox.hidden = true;
+      const code = $('castVerifyCode');
+      if (code) { code.value = ''; code.focus(); }
+      toast(d.message || '请输入短信/邮箱验证码');
+    }
+  }
+  function initCastSettings(castD) {
+    const c = castD || {};
+    const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+    // 登录
+    const submitLogin = async () => {
+      const u = (($('setCastUser') || {}).value || '').trim();
+      const pw = ($('setCastPass') || {}).value || '';
+      if (!u || !pw) { toast('请输入小米账号和密码'); return; }
+      const btn = $('setCastLogin');
+      if (btn) { btn.disabled = true; btn.textContent = '登录中…'; }
+      try { await castLoginFlow(await api('/api/v1/cast/account', { method: 'POST', body: { username: u, password: pw } })); }
+      catch (e) { toast(e.message); }
+      const b = $('setCastLogin');
+      if (b && b.isConnected) { b.disabled = false; b.innerHTML = ICON('user') + '<span>登录</span>'; }
+    };
+    on('setCastLogin', 'click', submitLogin);
+    on('setCastPass', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitLogin(); } });
+    on('setCastUser', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitLogin(); } });
+    // 图形验证码
+    const submitCaptcha = async () => {
+      const code = (($('castCaptchaCode') || {}).value || '').trim();
+      if (!code) { toast('请输入图中的验证码'); return; }
+      try { await castLoginFlow(await api('/api/v1/cast/captcha', { method: 'POST', body: { code } })); }
+      catch (e) { toast(e.message); }
+    };
+    on('castCaptchaSubmit', 'click', submitCaptcha);
+    on('castCaptchaCode', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitCaptcha(); } });
+    on('castCaptchaRefresh', 'click', async () => {
+      try {
+        const d = await api('/api/v1/cast/captcha/refresh', { method: 'POST' });
+        const img = $('castCaptchaImg');
+        if (img && d && d.image) img.src = 'data:image/png;base64,' + d.image;
+        const inp = $('castCaptchaCode');
+        if (inp) { inp.value = ''; inp.focus(); }
+      } catch (e) { toast(e.message); }
+    });
+    // 二次验证
+    const submitVerify = async () => {
+      const code = (($('castVerifyCode') || {}).value || '').trim();
+      if (!code) { toast('请输入短信/邮箱验证码'); return; }
+      try { await castLoginFlow(await api('/api/v1/cast/verify', { method: 'POST', body: { code } })); }
+      catch (e) { toast(e.message); }
+    };
+    on('castVerifySubmit', 'click', submitVerify);
+    on('castVerifyCode', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitVerify(); } });
+    // 解除绑定
+    on('setCastLogout', 'click', async () => {
+      if (!window.confirm('解除小米账号绑定？服务端保存的小米账号密码与会话会被清除。')) return;
+      try {
+        await api('/api/v1/cast/account', { method: 'DELETE' });
+        toast('已解除小米账号绑定');
+        await loadSettings();
+      } catch (e) { toast(e.message); }
+    });
+    // 设备列表（登录后异步拉取，云端接口约 1 秒）
+    const sel = $('setCastDevice');
+    if (sel && c.loggedIn) {
+      api('/api/v1/cast/devices').then((d) => {
+        const s2 = $('setCastDevice');
+        if (!s2 || !s2.isConnected) return;
+        const list = (d && d.devices) || [];
+        if (!list.length) {
+          s2.innerHTML = '<option value="">没有找到小爱音箱</option>';
+          const hint = $('setCastDevHint');
+          if (hint) hint.textContent = '米家账号下没有找到小爱音箱';
+          return;
+        }
+        s2.innerHTML = list.map((dv) => '<option value="' + esc(dv.deviceId) + '">' + esc(dv.name)
+          + (dv.hardware ? '（' + esc(dv.hardware) + '）' : '')
+          + (dv.presence && dv.presence !== 'online' ? ' · 离线' : '') + '</option>').join('');
+        if (c.deviceId && list.some((dv) => dv.deviceId === c.deviceId)) s2.value = c.deviceId;
+        s2.disabled = false;
+        const hint = $('setCastDevHint');
+        if (hint) hint.textContent = '从米家账号下的小爱音箱里选一台（' + list.length + ' 台）';
+        s2.addEventListener('change', async () => {
+          const v = s2.value;
+          if (!v) return;
+          s2.disabled = true;
+          try {
+            const r = await api('/api/v1/cast/device', { method: 'POST', body: { deviceId: v } });
+            toast('已选择音箱：' + r.device.name);
+            if (state.cast) { state.cast.deviceId = r.device.deviceId; state.cast.deviceName = r.device.name; state.cast.deviceModel = r.device.hardware; }
+            if (hint) hint.textContent = '当前：' + r.device.name + (r.device.hardware ? '（' + r.device.hardware + '）' : '');
+          } catch (e) { toast(e.message); }
+          s2.disabled = false;
+        });
+      }).catch((e) => {
+        const s2 = $('setCastDevice');
+        if (s2 && s2.isConnected) { s2.innerHTML = '<option value="">读取设备失败</option>'; }
+        const hint = $('setCastDevHint');
+        if (hint) hint.textContent = '读取设备失败：' + e.message + '（重新打开设置页可重试）';
+      });
+    }
+    // 音箱访问地址
+    on('setCastBaseSave', 'click', async () => {
+      const inp = $('setCastBase');
+      const v = ((inp && inp.value) || '').trim();
+      try {
+        const d = await api('/api/v1/cast/config', { method: 'POST', body: { castBase: v } });
+        toast(v ? '已保存音箱访问地址' : '已恢复自动获取访问地址');
+        if (state.cast) { state.cast.castBaseOverride = d.castBaseOverride; state.cast.castBase = d.castBase; }
+        if (inp) { inp.value = d.castBaseOverride || ''; inp.placeholder = d.castBase || '自动'; }
+      } catch (e) { toast(e.message); }
+    });
+  }
+
   async function loadSettings() {
     document.title = '设置 - 青柠音乐';
     const seq = state.navSeq;
@@ -2345,7 +2687,7 @@
     try {
       // 非管理员：设置页只保留「自己的账号」与「关于」，其余管理项不请求也不渲染
       const wantAdminData = !!(state.user && state.user.isAdmin);
-      const [health, me, stats, st, dirsD, en, usersD] = await Promise.all([
+      const [health, me, stats, st, dirsD, en, usersD, castD] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         wantAdminData ? api('/api/v1/library/stats').catch(() => state.stats) : Promise.resolve(null),
@@ -2353,12 +2695,13 @@
         wantAdminData ? api('/api/v1/library/dirs').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/library/enrich/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/users').catch(() => null) : Promise.resolve(null),
+        wantAdminData ? api('/api/v1/cast/status').catch(() => null) : Promise.resolve(null),
       ]);
       if (seq !== state.navSeq) return;
       state.health = health;
       if (me && me.user) { state.user = me.user; applyUserChip(); }
       if (me && me.user && !!me.user.isAdmin !== wantAdminData) return loadSettings();
-      renderSettings(health, me, stats, st, dirsD, en, usersD);
+      renderSettings(health, me, stats, st, dirsD, en, usersD, castD);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
       if (seq !== state.navSeq) return;
@@ -2366,7 +2709,7 @@
     }
   }
 
-  function renderSettings(health, me, stats, st, dirsD, en, usersD) {
+  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD) {
     const user = (me && me.user) || state.user || {};
     const isAdmin = !!user.isAdmin;
     const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
@@ -2465,11 +2808,7 @@
       + '<button type="button" class="set-btn" id="setEnrichRun"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg><span>立即补全</span></button></div></div>'
       + '</div></section>'
 
-      + '<section class="set-card" aria-labelledby="setHAi"><div class="set-h"><h2 id="setHAi">小爱音箱</h2><span class="s">占位，即将上线</span></div><div class="set-list">'
-      + '<div class="set-row"><span class="set-ico" aria-hidden="true"><svg class="icon"><use href="#i-speaker"/></svg></span>'
-      + '<div class="k"><b>流转到小爱音箱</b><span>把正在播放的音乐一键流转到同一局域网的小爱音箱，后续版本开放</span></div>'
-      + '<div class="v"><button type="button" class="set-btn is-soon" id="setCast"><span>即将上线</span></button></div></div>'
-      + '</div></section>';
+      + castCardHtml(castD);
     }
 
     $('content').innerHTML = '<section class="view" id="view-settings">'
@@ -2658,8 +2997,7 @@
     if (sc) sc.addEventListener('click', startScan);
     const ss = $('setScanStop');
     if (ss) ss.addEventListener('click', cancelScan);
-    const cast = $('setCast');
-    if (cast) cast.addEventListener('click', () => toast('流转到小爱音箱：即将上线'));
+    initCastSettings(castD);
     const om = $('setOnlineMeta');
     if (om) om.addEventListener('click', async () => {
       const next = om.getAttribute('aria-checked') !== 'true';

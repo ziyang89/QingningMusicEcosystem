@@ -57,6 +57,8 @@ pub struct AppState {
     pub artist_inflight: Arc<Mutex<HashSet<String>>>,
     /// 登录失败限流：用户名 → (连续失败次数, 本轮首次失败时间戳)
     pub login_fail: Arc<Mutex<std::collections::HashMap<String, (u32, i64)>>>,
+    /// 小爱音箱流转：小米账号会话、目标设备、流转媒体令牌与最近一次流转状态
+    pub xiaomi: Arc<tokio::sync::Mutex<crate::xiaomi::XiaomiState>>,
 }
 
 fn dir_key(p: &Path) -> String {

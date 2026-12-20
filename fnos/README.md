@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.1.22`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.2.0`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,11 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.2.0 更新记录（2026-12-20）
+
+- **小爱音箱流转**（内置，不依赖 Node / 小爱点歌台进程）：小米账号登录（密码 + 图形验证码 + 短信/邮箱二次验证；`data_dir/xiaomi.json` 存账号与目标设备、`xiaomi-session.json` 存会话，权限 0600，密码不下发浏览器）、Mina UBus 推流/状态/暂停/继续/停止/音量、短效拉流地址 `/api/v1/cast/audio/<token>`（mp3/flac/m4a(AAC) 直通，ALAC/APE/WAV 转 FLAC，其余转 MP3 192k，`data_dir/cast_cache/` 缓存上限 1.5GB/400 首）。Web 端右栏与播放页的流转按钮打开「流转到小爱音箱」弹层；管理员设置页「小爱音箱」卡片完成账号绑定 / 验证码 / 选择音箱 / 访问地址。
+- 端口/数据目录/权限不变；**若服务端使用 ffmpeg 转码**（ALAC 等转 FLAC/MP3）需系统 PATH 有 ffmpeg（`cmd/main` 自动探测并写入 `QN_FFMPEG`）；直通格式（mp3/flac/m4a-AAC）无需 ffmpeg。
 
 ### 0.1.22 更新记录（2026-12-20）
 

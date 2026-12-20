@@ -21,6 +21,7 @@ use crate::library;
 use crate::models::{now_secs, track_from_row, AlbumDto, ArtistDto, TrackDto, TRACK_COLS};
 use crate::online;
 use crate::state::AppState;
+use crate::xiaomi;
 
 fn ok(data: JsonValue) -> Json<JsonValue> {
     Json(json!({ "code": 0, "msg": "ok", "data": data }))
@@ -64,6 +65,21 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/tracks/{id}/enrich", post(enrich_track_now))
         .route("/api/v1/library/status", get(scan_status))
         .route("/api/v1/library/stats", get(stats))
+        .route("/api/v1/cast/status", get(cast_status))
+        .route("/api/v1/cast/live", get(cast_live))
+        .route("/api/v1/cast/account", post(cast_login).delete(cast_logout))
+        .route("/api/v1/cast/captcha", post(cast_captcha))
+        .route("/api/v1/cast/captcha/refresh", post(cast_captcha_refresh))
+        .route("/api/v1/cast/verify", post(cast_verify))
+        .route("/api/v1/cast/devices", get(cast_devices))
+        .route("/api/v1/cast/device", post(cast_device))
+        .route("/api/v1/cast/config", post(cast_config))
+        .route("/api/v1/cast/play", post(cast_play))
+        .route("/api/v1/cast/pause", post(cast_pause))
+        .route("/api/v1/cast/resume", post(cast_resume))
+        .route("/api/v1/cast/stop", post(cast_stop))
+        .route("/api/v1/cast/volume", post(cast_volume))
+        .route("/api/v1/cast/audio/{token}", get(cast_audio))
 }
 
 // ---------------------------------------------------------------- system
@@ -1016,24 +1032,15 @@ fn parse_range(header_val: &str, len: u64) -> Option<(u64, u64)> {
     }
 }
 
-async fn stream_audio(
-    State(st): State<AppState>,
-    _user: AuthUser,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> AppResult<Response> {
-    let row: Option<String> = st.db.call(|c| c.query_row("SELECT path FROM tracks WHERE id = ?1", [&id], |r| r.get(0)).optional())?;
-    let Some(path) = row else {
-        return Err(AppError::not_found("曲目不存在"));
-    };
-    let meta = tokio::fs::metadata(&path).await.map_err(|_| AppError::not_found("音频文件不存在"))?;
+/// 本地音频文件按 Range 分块输出（/stream 与小爱流转 /cast/audio 共用）
+async fn serve_file_range(path: &str, ctype: &str, headers: &HeaderMap) -> AppResult<Response> {
+    let meta = tokio::fs::metadata(path).await.map_err(|_| AppError::not_found("音频文件不存在"))?;
     let len = meta.len();
-    let ctype = mime_guess::from_path(&path).first_raw().unwrap_or("application/octet-stream");
     let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
 
     if len == 0 {
         let mut resp = Response::new(Body::empty());
-        resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_str(ctype).unwrap());
+        resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_str(ctype).unwrap_or(HeaderValue::from_static("application/octet-stream")));
         resp.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from_static("0"));
         resp.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
         return Ok(resp);
@@ -1045,14 +1052,14 @@ async fn stream_audio(
             None => {
                 let mut resp = Response::new(Body::empty());
                 *resp.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
-                resp.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{len}")).unwrap());
+                resp.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{len}")).unwrap_or(HeaderValue::from_static("bytes */0")));
                 return Ok(resp);
             }
         },
         None => (0, len - 1, StatusCode::OK),
     };
 
-    let mut file = tokio::fs::File::open(&path).await?;
+    let mut file = tokio::fs::File::open(path).await?;
     if start > 0 {
         file.seek(std::io::SeekFrom::Start(start)).await?;
     }
@@ -1069,6 +1076,20 @@ async fn stream_audio(
     }
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     Ok(resp)
+}
+
+async fn stream_audio(
+    State(st): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> AppResult<Response> {
+    let row: Option<String> = st.db.call(|c| c.query_row("SELECT path FROM tracks WHERE id = ?1", [&id], |r| r.get(0)).optional())?;
+    let Some(path) = row else {
+        return Err(AppError::not_found("曲目不存在"));
+    };
+    let ctype = mime_guess::from_path(&path).first_raw().unwrap_or("application/octet-stream").to_string();
+    serve_file_range(&path, &ctype, &headers).await
 }
 
 #[derive(Deserialize)]
@@ -1331,4 +1352,173 @@ async fn stats(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<Js
         "sizeBytes": size_bytes,
         "formats": fmts,
     })))
+}
+
+// ---------------------------------------------------------------- 小爱音箱流转（Mina UBus 适配，见 xiaomi.rs）
+
+/// 小米相关错误归类：本地配置 / 没有绑定 / 需要重新登录 → 400（前端直接提示去设置）；
+/// 小米云端或音箱执行失败 → 502
+fn xiaomi_err(e: String) -> AppError {
+    let client_side = e.starts_with("还没有绑定")
+        || e.contains("请到「设置")
+        || e.contains("请到设置")
+        || e.starts_with("缺少")
+        || e.contains("设备列表里没有");
+    if client_side { AppError::bad_request(e) } else { AppError::bad_gateway(e) }
+}
+
+fn host_of(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::HOST)
+        .or_else(|| headers.get("x-forwarded-host"))
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+}
+
+async fn cast_status(State(st): State<AppState>, _user: AuthUser, headers: HeaderMap) -> AppResult<Json<JsonValue>> {
+    let base = xiaomi::public_base(&st, host_of(&headers).as_deref()).await;
+    let mut snap = xiaomi::snapshot(&st).await;
+    if let Some(o) = snap.as_object_mut() {
+        o.insert("castBase".into(), json!(base));
+        o.insert("ffmpeg".into(), json!(st.cfg.ffmpeg));
+    }
+    Ok(ok(snap))
+}
+
+async fn cast_live(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
+    xiaomi::live_status(&st).await.map(ok).map_err(xiaomi_err)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CastLoginReq {
+    username: String,
+    password: String,
+}
+
+async fn cast_login(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<CastLoginReq>) -> AppResult<Json<JsonValue>> {
+    let r = xiaomi::login_password(&st, &req.username, &req.password).await.map_err(AppError::bad_request)?;
+    Ok(ok(json!(r)))
+}
+
+#[derive(Deserialize)]
+struct CodeReq {
+    code: String,
+}
+
+async fn cast_captcha(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<CodeReq>) -> AppResult<Json<JsonValue>> {
+    let r = xiaomi::login_captcha(&st, &req.code).await.map_err(AppError::bad_request)?;
+    Ok(ok(json!(r)))
+}
+
+async fn cast_captcha_refresh(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    let r = xiaomi::refresh_captcha(&st).await.map_err(AppError::bad_request)?;
+    Ok(ok(json!(r)))
+}
+
+async fn cast_verify(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<CodeReq>) -> AppResult<Json<JsonValue>> {
+    let r = xiaomi::login_verify(&st, &req.code).await.map_err(AppError::bad_request)?;
+    Ok(ok(json!(r)))
+}
+
+async fn cast_logout(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    xiaomi::unbind(&st).await.map_err(AppError::bad_request)?;
+    Ok(ok(json!({ "ok": true })))
+}
+
+async fn cast_devices(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    let list = xiaomi::list_devices(&st).await.map_err(xiaomi_err)?;
+    Ok(ok(json!({ "devices": list })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CastDeviceReq {
+    device_id: String,
+}
+
+async fn cast_device(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<CastDeviceReq>) -> AppResult<Json<JsonValue>> {
+    let d = xiaomi::select_device(&st, &req.device_id).await.map_err(AppError::bad_request)?;
+    Ok(ok(json!({ "device": d })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CastConfigReq {
+    #[serde(default)]
+    cast_base: String,
+}
+
+async fn cast_config(State(st): State<AppState>, _admin: AdminUser, headers: HeaderMap, Json(req): Json<CastConfigReq>) -> AppResult<Json<JsonValue>> {
+    let v = xiaomi::set_cast_base(&st, &req.cast_base).await.map_err(AppError::bad_request)?;
+    let base = xiaomi::public_base(&st, host_of(&headers).as_deref()).await;
+    Ok(ok(json!({ "castBaseOverride": v, "castBase": base })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CastPlayReq {
+    track_id: String,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// 流转：把曲库里的一首歌推给小爱音箱（`dryRun: true` 只准备拉流地址与转码缓存，不碰音箱，用于自测）
+async fn cast_play(State(st): State<AppState>, _user: AuthUser, headers: HeaderMap, Json(req): Json<CastPlayReq>) -> AppResult<Json<JsonValue>> {
+    let media = xiaomi::issue_media(&st, &req.track_id).await.map_err(AppError::bad_request)?;
+    if media.transcode {
+        xiaomi::ensure_media_ready(&st, &media).await.map_err(AppError::bad_request)?;
+    }
+    let base = xiaomi::public_base(&st, host_of(&headers).as_deref()).await;
+    let url = format!("{base}/api/v1/cast/audio/{}", media.token);
+    if req.dry_run {
+        return Ok(ok(json!({ "dryRun": true, "url": url, "token": media.token, "format": media.format, "transcode": media.transcode })));
+    }
+    let out = xiaomi::push_cast(&st, &media, &url).await.map_err(xiaomi_err)?;
+    Ok(ok(json!({
+        "ok": true,
+        "url": url,
+        "format": media.format,
+        "transcode": media.transcode,
+        "deviceName": out.device_name,
+        "lastCast": out.last_cast,
+        "status": out.status,
+    })))
+}
+
+async fn cast_pause(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let s = xiaomi::pause_cast(&st).await.map_err(xiaomi_err)?;
+    Ok(ok(json!({ "status": s })))
+}
+
+async fn cast_resume(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let s = xiaomi::resume_cast(&st).await.map_err(xiaomi_err)?;
+    Ok(ok(json!({ "status": s })))
+}
+
+async fn cast_stop(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let s = xiaomi::stop_cast(&st).await.map_err(xiaomi_err)?;
+    Ok(ok(json!({ "status": s })))
+}
+
+#[derive(Deserialize)]
+struct CastVolumeReq {
+    volume: i64,
+}
+
+async fn cast_volume(State(st): State<AppState>, _user: AuthUser, Json(req): Json<CastVolumeReq>) -> AppResult<Json<JsonValue>> {
+    let v = xiaomi::set_volume_cast(&st, req.volume).await.map_err(xiaomi_err)?;
+    Ok(ok(json!({ "volume": v })))
+}
+
+/// 音箱自己来拉流：不需要登录，URL 里的随机 token 即凭证（短效、仅对本次流转的曲目有效）
+async fn cast_audio(State(st): State<AppState>, Path(token): Path<String>, headers: HeaderMap) -> AppResult<Response> {
+    if token.len() < 16 || !token.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(AppError::not_found("流转链接不存在"));
+    }
+    let Some(media) = xiaomi::get_media(&st, &token).await else {
+        return Err(AppError::not_found("流转链接不存在或已过期"));
+    };
+    let path = xiaomi::audio_path(&st, &media).await.map_err(AppError::not_found)?;
+    serve_file_range(&library::path_string(&path), &media.content_type, &headers).await
 }

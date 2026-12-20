@@ -1,0 +1,1598 @@
+//! 小爱音箱流转：直连小米账号 / Mina UBus 协议控制小爱音箱播放青柠曲库里的歌。
+//!
+//! 协议参考：小爱点歌台（ziyang89/xiaoai-jukebox v2.3.14，CC BY-SA 4.0）的 MinaEngine 实现（Mina UBus 通道，
+//! 与 madrays/trackferry 同一套协议）。青柠这边用 Rust 重写了一份精简版，职责：
+//!   · 小米账号登录（account.xiaomi.com，三步密码登录 + 图形验证码 + 短信/邮箱二次验证）、会话持久化与 passToken 续期
+//!   · 设备发现（admin/v2/device_list）与选择、UBus 远程控制（player_play_url / player_play_music / get_play_status /
+//!     play_operation / set_volume）
+//!   · 流转媒体：给音箱签发一次性短效拉流地址（/api/v1/cast/audio/<token>）；mp3 / flac / m4a(AAC) 直通，
+//!     ALAC / APE / WAV 等无损转 FLAC、其它转 MP3 192k 并缓存在 data_dir/cast_cache
+//!   · 记录最近一次流转（LastCast）与设备状态（CastStatusInfo），供 Web 弹层显示
+//!
+//! 所有对外函数都经由 `st.xiaomi`（tokio Mutex）串行化，和点歌台单线程语义一致。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use base64::Engine as _;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::models::now_secs;
+use crate::state::AppState;
+
+// ---------------------------------------------------------------- 常量
+
+const DEFAULT_ACCOUNT_BASE: &str = "https://account.xiaomi.com";
+const DEFAULT_API_BASE: &str = "https://api2.mina.mi.com";
+const SID: &str = "micoapi";
+const SDK_VERSION: &str = "3.8.6";
+/// 推流时占用的 audio_id（TrackFerry 同款哨兵值，用于识别「音箱在播我们的流」）
+const OUR_AUDIO_ID: &str = "1732418460076477549";
+/// 需要走 player_play_music（Music API）的触屏型号；其余用 player_play_url
+const MUSIC_API_MODELS: &[&str] = &[
+    "X08C", "X08E", "X8S", "X8F", "X4B", "LX05", "OH11", "OH2", "OH2P", "OH1P", "OH1M", "OH8", "OH27", "X6A",
+    "LX04", "L05B", "L05C", "LX06", "L06A", "X08A", "X10A", "L15A", "L16A", "L17A",
+];
+/// serviceToken 有效期 12h，到期前 2h 主动续
+const TOKEN_LIFETIME_MS: i64 = 12 * 3600 * 1000;
+const TOKEN_REFRESH_MARGIN_MS: i64 = 2 * 3600 * 1000;
+/// 音箱能直接拉的格式（mp3 恒直通；m4a 里是 aac 也直通；其余一律转码）
+const DIRECT_FORMATS: &[&str] = &["mp3", "flac"];
+const LOSSLESS_CODECS: &[&str] = &["alac", "flac", "wav", "aiff", "aif", "ape", "wv", "dsf", "dff", "pcm"];
+/// 流转拉流令牌有效期（秒）
+const CAST_TOKEN_TTL: i64 = 12 * 3600;
+/// 转码缓存上限（字节 / 文件数），超出后按修改时间从旧到新删
+const CAST_CACHE_MAX_BYTES: u64 = 1536 * 1024 * 1024;
+const CAST_CACHE_MAX_FILES: usize = 400;
+/// 转码 MP3 码率
+const CAST_MP3_BITRATE: &str = "192k";
+
+fn account_base() -> String {
+    std::env::var("QN_XIAOMI_ACCOUNT_BASE").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_ACCOUNT_BASE.to_string())
+}
+fn api_base() -> String {
+    std::env::var("QN_XIAOMI_API_BASE").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_API_BASE.to_string())
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+// ---------------------------------------------------------------- 小工具（纯函数，带单测）
+
+fn strip_xiaomi_prefix(text: &str) -> &str {
+    text.trim_start_matches("&&&START&&&").trim()
+}
+
+/// nonce 是超过 2^53 的大整数，不能按 JSON 数字解析（会丢精度），用正则从原文提取
+fn extract_big_nonce(text: &str) -> Option<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r#""nonce"\s*:\s*(\d+)"#).unwrap());
+    re.captures(text).map(|c| c[1].to_string())
+}
+
+fn md5_upper_hex(s: &str) -> String {
+    use md5::Digest as _;
+    let mut h = md5::Md5::new();
+    h.update(s.as_bytes());
+    hex::encode_upper(h.finalize())
+}
+
+fn client_sign(nonce: &str, ssecurity: &str) -> String {
+    use sha1::Digest as _;
+    let mut h = sha1::Sha1::new();
+    h.update(format!("nonce={nonce}&{ssecurity}").as_bytes());
+    base64::engine::general_purpose::STANDARD.encode(h.finalize())
+}
+
+/// application/x-www-form-urlencoded 用的百分号编码（保留 RFC 3986 unreserved）
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn join_url(base: &str, loc: &str) -> String {
+    reqwest::Url::parse(base).ok().and_then(|b| b.join(loc).ok()).map(|u| u.to_string()).unwrap_or_else(|| loc.to_string())
+}
+
+/// 解析一行 Set-Cookie，返回 (name, value)
+fn parse_set_cookie(line: &str) -> Option<(String, String)> {
+    let (k, rest) = line.split_once('=')?;
+    let name = k.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let val = rest.split(';').next().unwrap_or("").trim();
+    if val.is_empty() {
+        return None;
+    }
+    Some((name.to_string(), val.to_string()))
+}
+
+fn collect_cookies(headers: &reqwest::header::HeaderMap, jar: &mut HashMap<String, String>) {
+    for v in headers.get_all(reqwest::header::SET_COOKIE).iter() {
+        if let Ok(line) = v.to_str() {
+            if let Some((k, val)) = parse_set_cookie(line) {
+                jar.insert(k, val);
+            }
+        }
+    }
+}
+
+fn cookie_header(jar: &HashMap<String, String>) -> String {
+    jar.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
+}
+
+fn request_id() -> String {
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let b = uuid::Uuid::new_v4();
+    let mut s = String::from("app_ios_");
+    for x in b.as_bytes() {
+        s.push(ALPHABET[(*x as usize) % ALPHABET.len()] as char);
+    }
+    s
+}
+
+fn new_cast_token() -> String {
+    // 纯十六进制 ASCII 令牌：部分音箱 HTTP 栈对百分号编码不可靠，URL 必须保持纯 ASCII
+    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+}
+
+fn mask_account(u: &str) -> String {
+    let t = u.trim();
+    let n = t.chars().count();
+    if n == 0 {
+        return String::new();
+    }
+    if n <= 4 {
+        return format!("{}***", t.chars().take(1).collect::<String>());
+    }
+    let head: String = t.chars().take(3).collect();
+    let tail: String = t.chars().skip(n - 2).collect();
+    format!("{head}****{tail}")
+}
+
+/// 音箱直通 / 转码规划（参考 xiaoai-jukebox `audio-transcode.planPlayback`）
+/// - mp3 恒直通
+/// - 在直通列表里（flac 等）且未被设备拒过 → 直通
+/// - m4a 且容器内是 aac → 直通（alac 必须转码）
+/// - 其它：无损源 → flac，有损源 → mp3
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayPlan {
+    pub play_ext: String,
+    pub transcode: bool,
+    pub target: String,
+}
+
+pub fn plan_playback(ext: &str, codec: &str, direct: &[&str], rejected_ext: Option<&str>, flac_rejected: bool) -> PlayPlan {
+    let e = ext.trim().trim_start_matches('.').to_lowercase();
+    let c = {
+        let x = codec.trim().to_lowercase();
+        if x.is_empty() { e.clone() } else { x }
+    };
+    let in_direct = direct.iter().any(|d| d.eq_ignore_ascii_case(&e));
+    let rejected = rejected_ext.map(|r| r.eq_ignore_ascii_case(&e)).unwrap_or(false);
+    if e == "mp3" {
+        return PlayPlan { play_ext: "mp3".into(), transcode: false, target: "mp3".into() };
+    }
+    if in_direct && !rejected {
+        return PlayPlan { play_ext: e.clone(), transcode: false, target: e };
+    }
+    if e == "m4a" && c == "aac" && !rejected {
+        return PlayPlan { play_ext: "m4a".into(), transcode: false, target: "m4a".into() };
+    }
+    let lossless = LOSSLESS_CODECS.contains(&c.as_str()) || LOSSLESS_CODECS.contains(&e.as_str());
+    let target = if lossless && !flac_rejected && !rejected { "flac" } else { "mp3" };
+    PlayPlan { play_ext: target.into(), transcode: true, target: target.into() }
+}
+
+fn content_type_of(play_ext: &str) -> &'static str {
+    match play_ext {
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        _ => "application/octet-stream",
+    }
+}
+
+// ---------------------------------------------------------------- 持久化结构
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XiaomiConfig {
+    #[serde(default)]
+    pub username: String,
+    /// 小米账号密码（仅保存在服务端 data 目录，不下发浏览器；和小爱点歌台 config.json 同样做法）
+    #[serde(default)]
+    pub password: String,
+    /// 登录用的模拟设备 ID（32 位 hex；换一个等于换台设备，可能触发风控）
+    #[serde(default)]
+    pub device_seed: String,
+    #[serde(default)]
+    pub device_id: String,
+    #[serde(default)]
+    pub device_name: String,
+    #[serde(default)]
+    pub device_model: String,
+    /// 音箱访问本服务的地址覆盖（如 http://192.168.5.6:58300）；留空自动取请求 Host 或本机局域网 IP
+    #[serde(default)]
+    pub cast_base: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MinaSession {
+    #[serde(default)]
+    pub user_id: String,
+    #[serde(default)]
+    pub pass_token: String,
+    #[serde(default)]
+    pub service_token: String,
+    #[serde(default)]
+    pub ssecurity: String,
+    /// 毫秒时间戳
+    #[serde(default)]
+    pub obtained_at: i64,
+    #[serde(default)]
+    pub account: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingCaptcha {
+    pub jar: HashMap<String, String>,
+    pub ick: Option<String>,
+    pub expires_at_ms: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingVerify {
+    pub jar: HashMap<String, String>,
+    pub notification_url: String,
+    pub expires_at_ms: i64,
+    pub account: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastMedia {
+    pub token: String,
+    pub track_id: String,
+    /// 推给音箱的格式：mp3 / flac / m4a
+    pub format: String,
+    pub transcode: bool,
+    pub content_type: String,
+    pub title: String,
+    pub artist: String,
+    pub duration_ms: i64,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastCast {
+    pub track_id: String,
+    pub title: String,
+    pub artist: String,
+    pub format: String,
+    pub token: String,
+    pub url: String,
+    pub started_at: i64,
+    pub duration_ms: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastStatusInfo {
+    /// 0=停止 1=播放中 2=暂停 3=空闲
+    pub status: i64,
+    pub playing: bool,
+    pub volume: i64,
+    pub audio_id: String,
+    /// 音箱正在播的是我们推的流
+    pub is_ours: bool,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XiaomiDevice {
+    pub device_id: String,
+    pub name: String,
+    pub alias: String,
+    pub model: String,
+    pub hardware: String,
+    pub miot_did: String,
+    pub presence: String,
+    pub ip: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum LoginResult {
+    Ok,
+    Captcha {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
+        message: String,
+    },
+    Verify {
+        message: String,
+    },
+}
+
+pub struct XiaomiState {
+    pub cfg: XiaomiConfig,
+    pub session: Option<MinaSession>,
+    pub pending_captcha: Option<PendingCaptcha>,
+    pub pending_verify: Option<PendingVerify>,
+    pub media: HashMap<String, CastMedia>,
+    pub last_cast: Option<LastCast>,
+    pub last_status: Option<CastStatusInfo>,
+    pub data_dir: PathBuf,
+}
+
+impl XiaomiState {
+    pub fn load(data_dir: &Path) -> Self {
+        let cfg: XiaomiConfig = std::fs::read_to_string(data_dir.join("xiaomi.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let session: Option<MinaSession> = std::fs::read_to_string(data_dir.join("xiaomi-session.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok());
+        Self {
+            cfg,
+            session,
+            pending_captcha: None,
+            pending_verify: None,
+            media: HashMap::new(),
+            last_cast: None,
+            last_status: None,
+            data_dir: data_dir.to_path_buf(),
+        }
+    }
+
+    fn save_json(&self, file: &str, text: &str) -> Result<(), String> {
+        let tmp = self.data_dir.join(format!("{file}.tmp"));
+        let dst = self.data_dir.join(file);
+        std::fs::write(&tmp, text).map_err(|e| format!("写入 {file} 失败：{e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+        std::fs::rename(&tmp, &dst).map_err(|e| format!("保存 {file} 失败：{e}"))
+    }
+
+    fn save_cfg(&self) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(&self.cfg).map_err(|e| e.to_string())?;
+        self.save_json("xiaomi.json", &text)
+    }
+
+    fn save_session(&self) -> Result<(), String> {
+        match &self.session {
+            Some(s) => {
+                let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+                self.save_json("xiaomi-session.json", &text)
+            }
+            None => {
+                let _ = std::fs::remove_file(self.data_dir.join("xiaomi-session.json"));
+                Ok(())
+            }
+        }
+    }
+
+    fn seed(&mut self) -> String {
+        if self.cfg.device_seed.trim().is_empty() {
+            self.cfg.device_seed = uuid::Uuid::new_v4().simple().to_string();
+            let _ = self.save_cfg();
+        }
+        self.cfg.device_seed.clone()
+    }
+
+    pub fn configured(&self) -> bool {
+        !self.cfg.username.trim().is_empty() && !self.cfg.password.is_empty()
+    }
+    pub fn logged_in(&self) -> bool {
+        self.session.as_ref().map(|s| !s.service_token.is_empty()).unwrap_or(false)
+    }
+}
+
+// ---------------------------------------------------------------- HTTP 基础（Xiaomi 专用客户端：手动跟随重定向、手动收 Cookie）
+
+fn http() -> &'static reqwest::Client {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    C.get_or_init(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+fn ua_for(seed: &str) -> String {
+    format!("Android-7.1.1-1.0.0-ONEPLUS A3010-136-{seed} APP/xiaomi.smarthome APPV/62830")
+}
+
+fn base_cookie(seed: &str) -> String {
+    format!("sdkVersion={SDK_VERSION}; deviceId={seed}")
+}
+
+async fn follow_redirects(ua: &str, jar: &mut HashMap<String, String>, start: &str, max_hops: usize) -> Result<Option<reqwest::Response>, String> {
+    let mut cur = start.to_string();
+    let mut last: Option<reqwest::Response> = None;
+    for _ in 0..max_hops {
+        let r = http()
+            .get(&cur)
+            .header(reqwest::header::USER_AGENT, ua)
+            .header(reqwest::header::COOKIE, cookie_header(jar))
+            .send()
+            .await
+            .map_err(|e| format!("连接小米服务失败：{e}"))?;
+        collect_cookies(r.headers(), jar);
+        let loc = r.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+        let redirecting = r.status().is_redirection();
+        if redirecting {
+            if let Some(l) = loc {
+                cur = join_url(&cur, &l);
+                last = Some(r);
+                continue;
+            }
+        }
+        return Ok(Some(r));
+    }
+    let _ = last;
+    Err("小米登录重定向次数过多".into())
+}
+
+async fn fetch_json_text(r: reqwest::Response, what: &str) -> Result<String, String> {
+    let status = r.status();
+    let text = r.text().await.map_err(|e| format!("{what}读取失败：{e}"))?;
+    if status.as_u16() == 401 {
+        return Err(format!("{what}返回 401（登录已失效）"));
+    }
+    Ok(text)
+}
+
+// ---------------------------------------------------------------- 认证
+
+/// 密码三步登录（内部实现）。`capt_code` 为 Some 时带上验证码重试。
+async fn login_inner(g: &mut XiaomiState, username: &str, password: &str, capt_code: Option<&str>) -> Result<LoginResult, String> {
+    let seed = g.seed();
+    let ua = ua_for(&seed);
+    let account = account_base();
+    let mut jar: HashMap<String, String> = match &g.pending_captcha {
+        Some(p) if now_ms() < p.expires_at_ms => p.jar.clone(),
+        _ => HashMap::new(),
+    };
+    let pending_ick = g.pending_captcha.as_ref().and_then(|p| p.ick.clone());
+
+    // ① 拿登录表单参数
+    let r1 = http()
+        .get(format!("{account}/pass/serviceLogin?sid={SID}&_json=true"))
+        .header(reqwest::header::USER_AGENT, &ua)
+        .header(reqwest::header::COOKIE, base_cookie(&seed))
+        .send()
+        .await
+        .map_err(|e| format!("连接小米账号服务失败：{e}"))?;
+    collect_cookies(r1.headers(), &mut jar);
+    let t1 = fetch_json_text(r1, "小米登录表单").await?;
+    let j1: Value = serde_json::from_str(strip_xiaomi_prefix(&t1)).unwrap_or_else(|_| json!({}));
+
+    // ② 提交账号 + MD5(密码)
+    let mut form: Vec<(&str, String)> = vec![
+        ("user", username.to_string()),
+        ("hash", md5_upper_hex(password)),
+        ("callback", j1["callback"].as_str().unwrap_or("").to_string()),
+        ("sid", SID.to_string()),
+        ("qs", j1["qs"].as_str().unwrap_or("").to_string()),
+        ("_sign", j1["_sign"].as_str().unwrap_or("").to_string()),
+    ];
+    if let Some(code) = capt_code {
+        form.push(("captCode", code.to_string()));
+        if let Some(ick) = pending_ick {
+            jar.insert("ick".into(), ick);
+        }
+    }
+    let body = form.iter().map(|(k, v)| format!("{}={}", k, percent_encode(v))).collect::<Vec<_>>().join("&");
+    let r2 = http()
+        .post(format!("{account}/pass/serviceLoginAuth2?_json=true"))
+        .header(reqwest::header::USER_AGENT, &ua)
+        .header(reqwest::header::COOKIE, cookie_header(&jar))
+        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("提交小米账号失败：{e}"))?;
+    collect_cookies(r2.headers(), &mut jar);
+    let raw2 = fetch_json_text(r2, "小米登录结果").await?;
+    let j2: Value = serde_json::from_str(strip_xiaomi_prefix(&raw2)).unwrap_or_else(|_| json!({}));
+
+    // 图形验证码
+    let captcha_url = j2["captchaUrl"].as_str().unwrap_or("").trim().to_string();
+    let code = j2["code"].as_i64().unwrap_or(-1);
+    let need_refresh_captcha = !captcha_url.is_empty() || (code == 87001 && g.pending_captcha.is_some());
+    if need_refresh_captcha {
+        let mut img: Option<String> = None;
+        let img_url = if !captcha_url.is_empty() {
+            captcha_url.clone()
+        } else {
+            format!("{account}/captcha.jpg?ts={}&sid={SID}", now_ms())
+        };
+        if let Ok(ir) = http().get(&img_url).header(reqwest::header::USER_AGENT, &ua).header(reqwest::header::COOKIE, cookie_header(&jar)).send().await {
+            collect_cookies(ir.headers(), &mut jar);
+            if ir.status().is_success() {
+                if let Ok(b) = ir.bytes().await {
+                    if !b.is_empty() {
+                        img = Some(base64::engine::general_purpose::STANDARD.encode(&b));
+                    }
+                }
+            }
+        }
+        let ick = jar.get("ick").cloned();
+        let message = if capt_code.is_some() { "验证码不对，已换一张，请重新输入" } else { "小米要求图形验证码" };
+        g.pending_captcha = Some(PendingCaptcha { jar, ick, expires_at_ms: now_ms() + 5 * 60 * 1000 });
+        return Ok(LoginResult::Captcha { image: img, message: message.into() });
+    }
+
+    if code != 0 {
+        let desc = j2["desc"].as_str().unwrap_or("").trim().to_string();
+        let why = match code {
+            70016 => "账号或密码错误".to_string(),
+            70002 => "账号不存在".to_string(),
+            87001 => "验证码错误".to_string(),
+            _ => format!("code={code}{}", if desc.is_empty() { String::new() } else { format!("（{desc}）") }),
+        };
+        g.pending_captcha = None;
+        return Err(format!("小米账号登录失败：{why}"));
+    }
+    g.pending_captcha = None;
+
+    // 短信 / 邮箱二次验证
+    let notif = j2["notificationUrl"].as_str().unwrap_or("").trim().to_string();
+    if !notif.is_empty() {
+        g.pending_verify = Some(PendingVerify { jar, notification_url: notif, expires_at_ms: now_ms() + 10 * 60 * 1000, account: username.to_string() });
+        return Ok(LoginResult::Verify { message: "小米要求短信/邮箱二次验证，验证码已发送到该账号绑定的手机/邮箱".into() });
+    }
+
+    // ③ clientSign + 重定向链收 serviceToken
+    let loc = j2["location"].as_str().unwrap_or("").trim().to_string();
+    if loc.is_empty() {
+        return Err("小米登录响应缺少 location".into());
+    }
+    let nonce = extract_big_nonce(&raw2)
+        .or_else(|| j2["nonce"].as_str().map(|s| s.to_string()))
+        .or_else(|| j2["nonce"].as_i64().map(|n| n.to_string()))
+        .unwrap_or_default();
+    let ssecurity = j2["ssecurity"].as_str().unwrap_or("").to_string();
+    if nonce.is_empty() || ssecurity.is_empty() {
+        return Err("小米登录响应缺少 nonce/ssecurity".into());
+    }
+    let cs = client_sign(&nonce, &ssecurity);
+    let sep = if loc.contains('?') { '&' } else { '?' };
+    let final_url = format!("{loc}{sep}_userIdNeedEncrypt=true&clientSign={}", percent_encode(&cs));
+    let _ = follow_redirects(&ua, &mut jar, &final_url, 10).await?;
+    let service_token = jar.get("serviceToken").cloned().unwrap_or_default();
+    if service_token.is_empty() {
+        return Err("登录重定向链未返回 serviceToken".into());
+    }
+    let user_id = j2["userId"]
+        .as_i64()
+        .map(|v| v.to_string())
+        .or_else(|| j2["userId"].as_str().map(|s| s.to_string()))
+        .or_else(|| jar.get("userId").cloned())
+        .unwrap_or_default();
+    let sess = MinaSession {
+        user_id,
+        pass_token: jar.get("passToken").cloned().unwrap_or_default(),
+        service_token,
+        ssecurity,
+        obtained_at: now_ms(),
+        account: username.to_string(),
+    };
+    g.cfg.username = username.to_string();
+    g.cfg.password = password.to_string();
+    g.session = Some(sess);
+    g.pending_verify = None;
+    let _ = g.save_cfg();
+    let _ = g.save_session();
+    tracing::info!("小爱音箱：小米账号登录成功（{}）", mask_account(username));
+    Ok(LoginResult::Ok)
+}
+
+/// 登录成功后如果还没选过音箱，顺手按「在线 L17A → 在线 → 第一台」自动选一台并保存
+async fn auto_pick_after_login(g: &mut XiaomiState) {
+    if g.cfg.device_id.trim().is_empty() {
+        if let Err(e) = pick_device_inner(g, true).await {
+            tracing::warn!("小爱音箱：登录后自动挑选设备失败（稍后重试）：{e}");
+        }
+    }
+}
+
+/// 首次登录（账号 + 密码）
+pub async fn login_password(st: &AppState, username: &str, password: &str) -> Result<LoginResult, String> {
+    let username = username.trim();
+    if username.is_empty() || password.is_empty() {
+        return Err("请输入小米账号和密码".into());
+    }
+    let mut g = st.xiaomi.lock().await;
+    // 换账号登录：丢掉旧的验证码会话
+    if g.cfg.username != username {
+        g.pending_captcha = None;
+        g.pending_verify = None;
+    }
+    // 尝试中的账号密码先放进内存（不落盘）：图形验证码 / 二次验证的后续请求要用；
+    // 失败则还原成之前已绑定的凭据，不破坏原有绑定
+    let prev_user = g.cfg.username.clone();
+    let prev_pass = g.cfg.password.clone();
+    g.cfg.username = username.to_string();
+    g.cfg.password = password.to_string();
+    let r = login_inner(&mut g, username, password, None).await;
+    match r {
+        Ok(LoginResult::Ok) => {
+            auto_pick_after_login(&mut g).await;
+            Ok(LoginResult::Ok)
+        }
+        Ok(other) => Ok(other),
+        Err(e) => {
+            g.cfg.username = prev_user;
+            g.cfg.password = prev_pass;
+            g.pending_captcha = None;
+            Err(e)
+        }
+    }
+}
+
+/// 提交图形验证码（需要之前 login_password 已把账号密码暂存到 cfg）
+pub async fn login_captcha(st: &AppState, code: &str) -> Result<LoginResult, String> {
+    let code = code.trim();
+    if code.is_empty() {
+        return Err("请输入图中的验证码".into());
+    }
+    let mut g = st.xiaomi.lock().await;
+    let user = g.cfg.username.clone();
+    let pass = g.cfg.password.clone();
+    if user.is_empty() || pass.is_empty() {
+        return Err("验证会话已失效，请重新输入小米账号和密码".into());
+    }
+    if g.pending_captcha.as_ref().map(|p| now_ms() >= p.expires_at_ms).unwrap_or(true) {
+        return Err("验证码已过期（5 分钟），请重新点击登录".into());
+    }
+    let r = login_inner(&mut g, &user, &pass, Some(code)).await;
+    match r {
+        Ok(LoginResult::Ok) => {
+            auto_pick_after_login(&mut g).await;
+            Ok(LoginResult::Ok)
+        }
+        Ok(other) => Ok(other),
+        Err(e) => {
+            g.cfg.password.clear();
+            Err(e)
+        }
+    }
+}
+
+/// 重新拉一张验证码图
+pub async fn refresh_captcha(st: &AppState) -> Result<LoginResult, String> {
+    let mut g = st.xiaomi.lock().await;
+    let Some(p) = g.pending_captcha.clone() else { return Err("没有进行中的验证码会话".into()) };
+    if now_ms() >= p.expires_at_ms {
+        return Err("验证码已过期（5 分钟），请重新点击登录".into());
+    }
+    let seed = g.seed();
+    let ua = ua_for(&seed);
+    let mut jar = p.jar.clone();
+    let url = format!("{}/captcha.jpg?ts={}&sid={SID}", account_base(), now_ms());
+    let r = http()
+        .get(&url)
+        .header(reqwest::header::USER_AGENT, &ua)
+        .header(reqwest::header::COOKIE, cookie_header(&jar))
+        .send()
+        .await
+        .map_err(|e| format!("拉取验证码失败：{e}"))?;
+    collect_cookies(r.headers(), &mut jar);
+    let ick = jar.get("ick").cloned();
+    if !r.status().is_success() {
+        return Err(format!("拉取验证码失败：HTTP {}", r.status().as_u16()));
+    }
+    let b = r.bytes().await.map_err(|e| format!("拉取验证码失败：{e}"))?;
+    g.pending_captcha = Some(PendingCaptcha { jar, ick, expires_at_ms: now_ms() + 5 * 60 * 1000 });
+    Ok(LoginResult::Captcha { image: Some(base64::engine::general_purpose::STANDARD.encode(&b)), message: "已换一张验证码".into() })
+}
+
+/// 提交短信 / 邮箱二次验证码
+pub async fn login_verify(st: &AppState, code: &str) -> Result<LoginResult, String> {
+    let code = code.trim();
+    if code.is_empty() {
+        return Err("请输入短信/邮箱验证码".into());
+    }
+    let mut g = st.xiaomi.lock().await;
+    let Some(pv) = g.pending_verify.clone() else { return Err("没有进行中的二次验证，请重新登录".into()) };
+    if now_ms() >= pv.expires_at_ms {
+        return Err("验证会话已过期（10 分钟），请重新输入账号密码".into());
+    }
+    let seed = g.seed();
+    let ua = ua_for(&seed);
+    let account = account_base();
+    let mut jar = pv.jar.clone();
+    let mut notif = pv.notification_url.clone();
+    if !notif.starts_with("http") {
+        notif = format!("{account}{notif}");
+    }
+    if notif.contains("/fe/service/identity/authStart") {
+        let list_url = notif.replace("/fe/service/identity/authStart", "/identity/list");
+        let _ = follow_redirects(&ua, &mut jar, &list_url, 8).await;
+    }
+    let is_email = notif.to_lowercase().contains("email");
+    let (path, flag) = if is_email { ("/identity/auth/verifyEmail", "8") } else { ("/identity/auth/verifyPhone", "4") };
+    let url = format!("{account}{path}?_dc={}", now_ms());
+    let body = format!("ticket={}&trust=true&_json=true&_flag={flag}", percent_encode(code));
+    let r = http()
+        .post(&url)
+        .header(reqwest::header::USER_AGENT, &ua)
+        .header(reqwest::header::COOKIE, cookie_header(&jar))
+        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("提交二次验证失败：{e}"))?;
+    collect_cookies(r.headers(), &mut jar);
+    let raw = fetch_json_text(r, "二次验证结果").await?;
+    let j: Value = serde_json::from_str(strip_xiaomi_prefix(&raw)).unwrap_or_else(|_| json!({}));
+    let c = j["code"].as_i64().unwrap_or(-1);
+    if c != 0 {
+        let msg = j["message"].as_str().or_else(|| j["desc"].as_str()).unwrap_or("");
+        return Err(format!("二次验证失败：code={c}{}", if msg.is_empty() { String::new() } else { format!("，{msg}") }));
+    }
+    let loc = j["location"].as_str().unwrap_or("").trim().to_string();
+    if loc.is_empty() {
+        return Err("二次验证响应缺少 location".into());
+    }
+    let _ = follow_redirects(&ua, &mut jar, &loc, 10).await?;
+    let pass_token = jar.get("passToken").cloned().unwrap_or_default();
+    if pass_token.is_empty() {
+        return Err("二次验证重定向链未返回 passToken，请重试".into());
+    }
+    let user_id_jar = jar.get("userId").cloned().unwrap_or_default();
+    let mut jar2: HashMap<String, String> = HashMap::new();
+    jar2.insert("passToken".into(), pass_token.clone());
+    jar2.insert("userId".into(), user_id_jar.clone());
+    jar2.insert("deviceId".into(), seed.clone());
+    jar2.insert("sdkVersion".into(), SDK_VERSION.into());
+    if let Some(c) = jar.get("cUserId") {
+        jar2.insert("cUserId".into(), c.clone());
+    }
+    // 用 passToken 换 serviceToken
+    let r1 = http()
+        .get(format!("{account}/pass/serviceLogin?sid={SID}&_json=true"))
+        .header(reqwest::header::USER_AGENT, &ua)
+        .header(reqwest::header::COOKIE, cookie_header(&jar2))
+        .send()
+        .await
+        .map_err(|e| format!("换取登录凭据失败：{e}"))?;
+    collect_cookies(r1.headers(), &mut jar2);
+    let raw1 = fetch_json_text(r1, "换取登录凭据").await?;
+    let j1: Value = serde_json::from_str(strip_xiaomi_prefix(&raw1)).unwrap_or_else(|_| json!({}));
+    let loc1 = j1["location"].as_str().unwrap_or("").trim().to_string();
+    if j1["code"].as_i64().unwrap_or(0) != 0 || loc1.is_empty() {
+        return Err("二次验证通过，但换取登录凭据失败，请重新登录".into());
+    }
+    let nonce = extract_big_nonce(&raw1)
+        .or_else(|| j1["nonce"].as_str().map(|s| s.to_string()))
+        .or_else(|| j1["nonce"].as_i64().map(|n| n.to_string()))
+        .unwrap_or_default();
+    let ssecurity = j1["ssecurity"].as_str().unwrap_or("").to_string();
+    if nonce.is_empty() || ssecurity.is_empty() {
+        return Err("换取登录凭据缺少 nonce/ssecurity".into());
+    }
+    let cs = client_sign(&nonce, &ssecurity);
+    let sep = if loc1.contains('?') { '&' } else { '?' };
+    let final_url = format!("{loc1}{sep}_userIdNeedEncrypt=true&clientSign={}", percent_encode(&cs));
+    let _ = follow_redirects(&ua, &mut jar2, &final_url, 10).await?;
+    let service_token = jar2.get("serviceToken").cloned().unwrap_or_default();
+    if service_token.is_empty() {
+        return Err("二次验证后未拿到 serviceToken，请重试".into());
+    }
+    let user_id = if user_id_jar.is_empty() { j2_uid(&raw1) } else { user_id_jar };
+    g.session = Some(MinaSession {
+        user_id,
+        pass_token,
+        service_token,
+        ssecurity,
+        obtained_at: now_ms(),
+        account: pv.account.clone(),
+    });
+    g.pending_verify = None;
+    g.pending_captcha = None;
+    let _ = g.save_session();
+    tracing::info!("小爱音箱：二次验证通过，小米账号已绑定（{}）", mask_account(&pv.account));
+    auto_pick_after_login(&mut g).await;
+    Ok(LoginResult::Ok)
+}
+
+fn j2_uid(raw: &str) -> String {
+    let v: Value = serde_json::from_str(strip_xiaomi_prefix(raw)).unwrap_or_else(|_| json!({}));
+    v["userId"].as_i64().map(|x| x.to_string()).or_else(|| v["userId"].as_str().map(|s| s.to_string())).unwrap_or_default()
+}
+
+/// 用 passToken 静默续期 serviceToken
+async fn refresh_with_pass_token(g: &mut XiaomiState, seed: &str, ua: &str) -> bool {
+    let Some(sess) = g.session.clone() else { return false };
+    if sess.pass_token.is_empty() {
+        return false;
+    }
+    let account = account_base();
+    let mut jar: HashMap<String, String> = HashMap::new();
+    jar.insert("passToken".into(), sess.pass_token.clone());
+    jar.insert("userId".into(), sess.user_id.clone());
+    jar.insert("deviceId".into(), seed.to_string());
+    jar.insert("sdkVersion".into(), SDK_VERSION.into());
+    let Ok(r1) = http()
+        .get(format!("{account}/pass/serviceLogin?sid={SID}&_json=true"))
+        .header(reqwest::header::USER_AGENT, ua)
+        .header(reqwest::header::COOKIE, cookie_header(&jar))
+        .send()
+        .await
+    else {
+        return false;
+    };
+    collect_cookies(r1.headers(), &mut jar);
+    let Ok(raw1) = r1.text().await else { return false };
+    let j1: Value = serde_json::from_str(strip_xiaomi_prefix(&raw1)).unwrap_or_else(|_| json!({}));
+    let loc = j1["location"].as_str().unwrap_or("").trim().to_string();
+    if j1["code"].as_i64().unwrap_or(0) != 0 || loc.is_empty() {
+        return false;
+    }
+    let nonce = extract_big_nonce(&raw1)
+        .or_else(|| j1["nonce"].as_str().map(|s| s.to_string()))
+        .or_else(|| j1["nonce"].as_i64().map(|n| n.to_string()))
+        .unwrap_or_default();
+    let ssecurity = j1["ssecurity"].as_str().unwrap_or("").to_string();
+    if nonce.is_empty() || ssecurity.is_empty() {
+        return false;
+    }
+    let cs = client_sign(&nonce, &ssecurity);
+    let sep = if loc.contains('?') { '&' } else { '?' };
+    let final_url = format!("{loc}{sep}_userIdNeedEncrypt=true&clientSign={}", percent_encode(&cs));
+    if follow_redirects(ua, &mut jar, &final_url, 10).await.is_err() {
+        return false;
+    }
+    let Some(service_token) = jar.get("serviceToken").cloned() else { return false };
+    if service_token.is_empty() {
+        return false;
+    }
+    let new_sess = MinaSession {
+        user_id: if sess.user_id.is_empty() { jar.get("userId").cloned().unwrap_or_default() } else { sess.user_id.clone() },
+        pass_token: jar.get("passToken").cloned().filter(|s| !s.is_empty()).unwrap_or(sess.pass_token.clone()),
+        service_token,
+        ssecurity,
+        obtained_at: now_ms(),
+        account: sess.account.clone(),
+    };
+    g.session = Some(new_sess);
+    let _ = g.save_session();
+    tracing::info!("小爱音箱：serviceToken 已通过 passToken 续期");
+    true
+}
+
+/// 确保有可用的 serviceToken（未过期直接用；过期先 passToken 续期，再不行用保存的账号密码重登）
+async fn ensure_token_inner(g: &mut XiaomiState) -> Result<MinaSession, String> {
+    if let Some(s) = &g.session {
+        if !s.service_token.is_empty() && now_ms() - s.obtained_at < TOKEN_LIFETIME_MS - TOKEN_REFRESH_MARGIN_MS {
+            return Ok(s.clone());
+        }
+    }
+    let seed = g.seed();
+    let ua = ua_for(&seed);
+    if g.session.is_some() && refresh_with_pass_token(g, &seed, &ua).await {
+        if let Some(s) = &g.session {
+            return Ok(s.clone());
+        }
+    }
+    let user = g.cfg.username.clone();
+    let pass = g.cfg.password.clone();
+    if user.is_empty() || pass.is_empty() {
+        return Err("小米账号登录已失效，请到「设置 → 小爱音箱」重新登录".into());
+    }
+    match login_inner(g, &user, &pass, None).await? {
+        LoginResult::Ok => g.session.clone().ok_or_else(|| "小米账号登录失败".to_string()),
+        LoginResult::Captcha { .. } => Err("小米账号登录需要图形验证码，请到「设置 → 小爱音箱」重新登录".into()),
+        LoginResult::Verify { .. } => Err("小米账号登录需要短信/邮箱二次验证，请到「设置 → 小爱音箱」重新登录".into()),
+    }
+}
+
+/// 解除绑定：清掉账号密码、会话、流转记录
+pub async fn unbind(st: &AppState) -> Result<(), String> {
+    let mut g = st.xiaomi.lock().await;
+    g.session = None;
+    g.pending_captcha = None;
+    g.pending_verify = None;
+    g.cfg.username.clear();
+    g.cfg.password.clear();
+    g.cfg.device_id.clear();
+    g.cfg.device_name.clear();
+    g.cfg.device_model.clear();
+    g.media.clear();
+    g.last_cast = None;
+    g.last_status = None;
+    g.save_cfg()?;
+    g.save_session()?;
+    tracing::info!("小爱音箱：已解除小米账号绑定");
+    Ok(())
+}
+
+pub async fn set_cast_base(st: &AppState, base: &str) -> Result<String, String> {
+    let v = base.trim().trim_end_matches('/').to_string();
+    if !v.is_empty() && !(v.starts_with("http://") || v.starts_with("https://")) {
+        return Err("访问地址需以 http:// 或 https:// 开头，例如 http://192.168.5.6:58300".into());
+    }
+    let mut g = st.xiaomi.lock().await;
+    g.cfg.cast_base = v.clone();
+    g.save_cfg()?;
+    Ok(v)
+}
+
+// ---------------------------------------------------------------- 设备发现与 UBus
+
+fn api_cookie(sess: &MinaSession) -> String {
+    format!("userId={}; serviceToken={}; channel=MI_APP_STORE", sess.user_id, sess.service_token)
+}
+
+/// 小米接口返回的错误是不是「登录凭据失效」（需要刷新 serviceToken 重试）
+fn is_auth_error(status: u16, msg: &str) -> bool {
+    if status == 401 {
+        return true;
+    }
+    let lc = msg.to_lowercase();
+    lc.contains("token") || lc.contains("auth") || lc.contains("login") || msg.contains("登录") || lc.contains("session")
+}
+
+/// 把会话标记为过期（保留 passToken，下次 ensure_token 先静默续期，不行再用账号密码重登）
+fn mark_session_stale(g: &mut XiaomiState) {
+    if let Some(s) = &mut g.session {
+        s.obtained_at = 0;
+        s.service_token.clear();
+    }
+}
+
+async fn devices_inner(g: &mut XiaomiState) -> Result<Vec<XiaomiDevice>, String> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let sess = ensure_token_inner(g).await?;
+        let seed = g.seed();
+        let ua = ua_for(&seed);
+        let url = format!("{}/admin/v2/device_list?master=1&requestId={}", api_base(), request_id());
+        let r = http()
+            .get(&url)
+            .header(reqwest::header::USER_AGENT, &ua)
+            .header(reqwest::header::COOKIE, api_cookie(&sess))
+            .send()
+            .await
+            .map_err(|e| format!("连接小米设备服务失败：{e}"))?;
+        let status = r.status().as_u16();
+        if status == 401 {
+            if attempt == 1 {
+                // token 失效：把会话标记为过期（保留 passToken），下一轮先静默续期、不行再用账号密码重登
+                mark_session_stale(g);
+                continue;
+            }
+            return Err("小米设备服务返回 401（登录已失效），请到设置里重新登录".into());
+        }
+        let body: Value = r.json().await.map_err(|e| format!("设备列表解析失败：{e}"))?;
+        if body["code"].as_i64().unwrap_or(-1) != 0 {
+            let msg = body["message"].as_str().unwrap_or("");
+            if attempt == 1 && is_auth_error(status, msg) {
+                mark_session_stale(g);
+                continue;
+            }
+            return Err(format!("设备列表获取失败：{}", if msg.is_empty() { "小米接口返回异常".to_string() } else { msg.to_string() }));
+        }
+        let mut out = Vec::new();
+        for d in body["data"].as_array().cloned().unwrap_or_default() {
+            let s = |v: &str| d[v].as_str().unwrap_or("").trim().to_string();
+            let device_id = {
+                let x = s("deviceID");
+                if x.is_empty() { s("deviceId") } else { x }
+            };
+            if device_id.is_empty() {
+                continue;
+            }
+            let name = {
+                let x = s("name");
+                if x.is_empty() { s("alias") } else { x }
+            };
+            let alias = {
+                let x = s("alias");
+                if x.is_empty() { name.clone() } else { x }
+            };
+            let hardware = {
+                let x = s("hardware");
+                if x.is_empty() { s("model") } else { x }
+            };
+            let mut miot_did = s("miotDID");
+            if miot_did.is_empty() {
+                miot_did = s("miot_did");
+            }
+            out.push(XiaomiDevice {
+                device_id,
+                name: if name.is_empty() { "未知设备".into() } else { name },
+                alias,
+                model: s("model"),
+                hardware,
+                miot_did,
+                presence: {
+                    let p = s("presence");
+                    if p.is_empty() { "unknown".into() } else { p }
+                },
+                ip: s("ip"),
+            });
+        }
+        return Ok(out);
+    }
+}
+
+/// 确保选中了一台音箱：没选过就自动挑（在线 L17A → 在线 → 第一台）并写回配置
+async fn ensure_device_inner(g: &mut XiaomiState) -> Result<XiaomiDevice, String> {
+    if !g.cfg.device_id.trim().is_empty() {
+        return Ok(XiaomiDevice {
+            device_id: g.cfg.device_id.clone(),
+            name: g.cfg.device_name.clone(),
+            alias: g.cfg.device_name.clone(),
+            model: g.cfg.device_model.clone(),
+            hardware: g.cfg.device_model.clone(),
+            miot_did: String::new(),
+            presence: String::new(),
+            ip: String::new(),
+        });
+    }
+    pick_device_inner(g, true).await
+}
+
+async fn pick_device_inner(g: &mut XiaomiState, persist: bool) -> Result<XiaomiDevice, String> {
+    let devices = devices_inner(g).await?;
+    let want = g.cfg.device_id.trim().to_string();
+    let mut pick: Option<XiaomiDevice> = if want.is_empty() { None } else { devices.iter().find(|d| d.device_id == want).cloned() };
+    if pick.is_none() {
+        pick = devices
+            .iter()
+            .find(|d| d.presence == "online" && d.hardware.to_uppercase().contains("L17A"))
+            .cloned()
+            .or_else(|| devices.iter().find(|d| d.presence == "online").cloned())
+            .or_else(|| devices.first().cloned());
+    }
+    let Some(d) = pick else { return Err("米家账号下没有找到小爱音箱（设备列表为空）".into()) };
+    if persist && (g.cfg.device_id != d.device_id || g.cfg.device_name != d.name || g.cfg.device_model != d.hardware) {
+        g.cfg.device_id = d.device_id.clone();
+        g.cfg.device_name = d.name.clone();
+        g.cfg.device_model = d.hardware.clone();
+        let _ = g.save_cfg();
+    }
+    Ok(d)
+}
+
+pub async fn list_devices(st: &AppState) -> Result<Vec<XiaomiDevice>, String> {
+    let mut g = st.xiaomi.lock().await;
+    if !g.configured() {
+        return Err("还没有绑定小米账号".into());
+    }
+    devices_inner(&mut g).await
+}
+
+/// 选择目标音箱（deviceId 必须存在于当前账号的设备列表里）
+pub async fn select_device(st: &AppState, device_id: &str) -> Result<XiaomiDevice, String> {
+    let device_id = device_id.trim();
+    if device_id.is_empty() {
+        return Err("缺少 deviceId".into());
+    }
+    let mut g = st.xiaomi.lock().await;
+    let devices = devices_inner(&mut g).await?;
+    let Some(d) = devices.into_iter().find(|d| d.device_id == device_id) else {
+        return Err("设备列表里没有这台音箱，请刷新后重试".into());
+    };
+    g.cfg.device_id = d.device_id.clone();
+    g.cfg.device_name = d.name.clone();
+    g.cfg.device_model = d.hardware.clone();
+    g.save_cfg()?;
+    Ok(d)
+}
+
+fn uses_music_api(hardware: &str) -> bool {
+    let h = hardware.trim();
+    !h.is_empty() && MUSIC_API_MODELS.iter().any(|m| m.eq_ignore_ascii_case(h))
+}
+
+async fn ubus_inner(g: &mut XiaomiState, method: &str, ubus_path: &str, message: Value) -> Result<Value, String> {
+    let msg_json = message.to_string();
+    let mut last_err = String::new();
+    // 凭据失效（serviceToken 过期 / 云端重启后失效）时静默续期或重登一次再试
+    for attempt in 0..2 {
+        let _ = ensure_device_inner(g).await?;
+        let sess = ensure_token_inner(g).await?;
+        let seed = g.seed();
+        let ua = ua_for(&seed);
+        let device_id = g.cfg.device_id.clone();
+        let body = format!(
+            "deviceId={}&method={}&path={}&message={}&requestId={}",
+            percent_encode(&device_id),
+            percent_encode(method),
+            percent_encode(ubus_path),
+            percent_encode(&msg_json),
+            percent_encode(&request_id())
+        );
+        let r = http()
+            .post(format!("{}/remote/ubus", api_base()))
+            .header(reqwest::header::USER_AGENT, &ua)
+            .header(reqwest::header::COOKIE, api_cookie(&sess))
+            .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| format!("连接小爱云端失败：{e}"))?;
+        let status = r.status().as_u16();
+        let out: Value = r.json().await.unwrap_or_else(|_| json!({}));
+        let code = out["code"].as_i64().unwrap_or(-1);
+        if code != 0 {
+            let msg = out["message"].as_str().unwrap_or("");
+            last_err = format!("ubus {method} 云端未受理：{}", if msg.is_empty() { format!("HTTP {status}") } else { msg.to_string() });
+            if attempt == 0 && is_auth_error(status, msg) {
+                mark_session_stale(g);
+                continue;
+            }
+            return Err(last_err);
+        }
+        if let Some(dc) = out["data"].get("code").and_then(|v| v.as_i64()) {
+            if dc != 0 {
+                return Err(format!("ubus {method} 音箱执行失败：code={dc}"));
+            }
+        }
+        return Ok(out["data"].clone());
+    }
+    Err(last_err)
+}
+
+fn value_to_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// 推流：触屏型号走 player_play_music（Music API），失败回退 player_play_url
+async fn play_url_inner(g: &mut XiaomiState, url: &str) -> Result<(), String> {
+    let _ = ensure_device_inner(g).await?;
+    if uses_music_api(&g.cfg.device_model) {
+        let music = json!({
+            "payload": {
+                "audio_type": "",
+                "audio_items": [{
+                    "item_id": {
+                        "audio_id": OUR_AUDIO_ID,
+                        "cp": { "album_id": "-1", "episode_index": 0, "id": "355454500", "name": "xiaowei" }
+                    },
+                    "stream": { "url": url }
+                }],
+                "list_params": { "listId": "-1", "loadmore_offset": 0, "origin": "xiaowei", "type": "MUSIC" }
+            },
+            "play_behavior": "REPLACE_ALL"
+        })
+        .to_string();
+        let msg = json!({ "startaudioid": OUR_AUDIO_ID, "music": music });
+        match ubus_inner(g, "player_play_music", "mediaplayer", msg).await {
+            Ok(_) => return Ok(()),
+            Err(e) => tracing::warn!("小爱音箱：player_play_music 失败（{e}），回退 player_play_url"),
+        }
+    }
+    ubus_inner(g, "player_play_url", "mediaplayer", json!({ "url": url, "type": 2, "media": "app_ios" }))
+        .await
+        .map(|_| ())
+}
+
+async fn status_inner(g: &mut XiaomiState) -> Result<CastStatusInfo, String> {
+    let data = ubus_inner(g, "player_get_play_status", "mediaplayer", json!({})).await?;
+    let info: Value = match data.get("info") {
+        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
+        Some(v) => v.clone(),
+        None => json!({}),
+    };
+    let detail = &info["play_song_detail"];
+    let status = info["status"].as_i64().unwrap_or(0);
+    let volume = info["volume"].as_i64().or_else(|| info["volume"].as_f64().map(|f| f as i64)).unwrap_or(-1);
+    let audio_id = detail.get("audio_id").map(value_to_string).unwrap_or_default();
+    let position_ms = detail["position"].as_i64().unwrap_or(0);
+    let duration_ms = detail["duration"].as_i64().unwrap_or(0);
+    // 识别「音箱在播我们的流」：触屏型号会回报哨兵 audio_id；部分型号走 player_play_url 时 audio_id 为空，
+    // 这时只要正在播放且我们刚推过流，也算我们的（避免把其它来源误判成我们的）
+    let is_ours = audio_id == OUR_AUDIO_ID || (audio_id.is_empty() && status == 1 && g.last_cast.is_some());
+    Ok(CastStatusInfo { status, playing: status == 1, volume, audio_id, is_ours, position_ms, duration_ms })
+}
+
+async fn probe_best_effort(g: &mut XiaomiState) -> CastStatusInfo {
+    match status_inner(g).await {
+        Ok(s) => s,
+        Err(_) => CastStatusInfo::default(),
+    }
+}
+
+// ---------------------------------------------------------------- 流转媒体（签发拉流令牌 / 转码缓存）
+
+pub async fn issue_media(st: &AppState, track_id: &str) -> Result<CastMedia, String> {
+    let row: Option<(String, String, String, String, String, i64)> = st
+        .db
+        .call(|c| {
+            use rusqlite::OptionalExtension;
+            c.query_row(
+                "SELECT path, title, artist_name, format, codec, duration_ms FROM tracks WHERE id = ?1 AND missing = 0",
+                [track_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )
+            .optional()
+        })
+        .map_err(|e| e.to_string())?;
+    let Some((path, title, artist, format, codec, duration_ms)) = row else {
+        return Err("曲目不存在".into());
+    };
+    let mut ext = format.trim().to_lowercase();
+    if ext.is_empty() {
+        ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    }
+    let plan = plan_playback(&ext, &codec, DIRECT_FORMATS, None, false);
+    let media = CastMedia {
+        token: new_cast_token(),
+        track_id: track_id.to_string(),
+        format: plan.play_ext.clone(),
+        transcode: plan.transcode,
+        content_type: content_type_of(&plan.play_ext).to_string(),
+        title,
+        artist,
+        duration_ms,
+        created_at: now_secs(),
+        expires_at: now_secs() + CAST_TOKEN_TTL,
+    };
+    let mut g = st.xiaomi.lock().await;
+    let now = now_secs();
+    g.media.retain(|_, m| m.expires_at > now);
+    if g.media.len() >= 800 {
+        let mut keys: Vec<(String, i64)> = g.media.iter().map(|(k, m)| (k.clone(), m.created_at)).collect();
+        keys.sort_by_key(|x| x.1);
+        let drop_n = g.media.len() + 1 - 800;
+        for (k, _) in keys.into_iter().take(drop_n) {
+            g.media.remove(&k);
+        }
+    }
+    g.media.insert(media.token.clone(), media.clone());
+    Ok(media)
+}
+
+pub async fn get_media(st: &AppState, token: &str) -> Option<CastMedia> {
+    let g = st.xiaomi.lock().await;
+    g.media.get(token).filter(|m| m.expires_at > now_secs()).cloned()
+}
+
+fn cast_cache_dir(st: &AppState) -> PathBuf {
+    st.data_dir.join("cast_cache")
+}
+
+async fn prune_cast_cache(dir: &Path, max_bytes: u64, max_files: usize) {
+    let mut items: Vec<(PathBuf, std::time::SystemTime, u64)> = Vec::new();
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if let Ok(md) = e.metadata() {
+            if md.is_file() {
+                items.push((p, md.modified().unwrap_or(std::time::UNIX_EPOCH), md.len()));
+            }
+        }
+    }
+    let mut total: u64 = items.iter().map(|x| x.2).sum();
+    if total <= max_bytes && items.len() <= max_files {
+        return;
+    }
+    items.sort_by_key(|x| x.1); // 旧的先删
+    let mut n = items.len();
+    for (p, _, len) in items {
+        if total <= max_bytes && n <= max_files {
+            break;
+        }
+        if std::fs::remove_file(&p).is_ok() {
+            total = total.saturating_sub(len);
+            n -= 1;
+        }
+    }
+}
+
+fn cast_cache_file(st: &AppState, media: &CastMedia) -> PathBuf {
+    cast_cache_dir(st).join(format!("{}.{}", media.track_id, media.format))
+}
+
+/// 非直通格式：转码到 `data_dir/cast_cache/<trackId>.<format>`（已有缓存直接用）
+pub async fn ensure_media_ready(st: &AppState, media: &CastMedia) -> Result<(), String> {
+    if !media.transcode {
+        return Ok(());
+    }
+    let dir = cast_cache_dir(st);
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("无法创建转码缓存目录：{e}"))?;
+    let out = cast_cache_file(st, media);
+    if tokio::fs::metadata(&out).await.map(|m| m.len() > 1024).unwrap_or(false) {
+        return Ok(());
+    }
+    // 源文件路径从曲库取（CastMedia 不冗余存 path，避免泄漏到接口响应）
+    let src: Option<String> = st
+        .db
+        .call(|c| {
+            use rusqlite::OptionalExtension;
+            c.query_row("SELECT path FROM tracks WHERE id = ?1", [&media.track_id], |r| r.get(0)).optional()
+        })
+        .map_err(|e| e.to_string())?;
+    let Some(src) = src else { return Err("曲目文件不存在".into()) };
+    if !Path::new(&src).is_file() {
+        return Err("音频文件不存在".into());
+    }
+    let mut cmd = tokio::process::Command::new(&st.cfg.ffmpeg);
+    cmd.args(["-y", "-v", "error", "-nostdin", "-i", &src, "-vn", "-map", "0:a:0", "-c:a"]);
+    if media.format == "flac" {
+        cmd.args(["flac", "-f", "flac"]);
+    } else {
+        cmd.args(["libmp3lame", "-b:a", CAST_MP3_BITRATE, "-f", "mp3"]);
+    }
+    cmd.arg(&out);
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+    let fut = cmd.output();
+    match tokio::time::timeout(Duration::from_secs(120), fut).await {
+        Ok(Ok(o)) if o.status.success() && tokio::fs::metadata(&out).await.map(|m| m.len() > 1024).unwrap_or(false) => {
+            prune_cast_cache(&dir, CAST_CACHE_MAX_BYTES, CAST_CACHE_MAX_FILES).await;
+            Ok(())
+        }
+        Ok(Ok(o)) => {
+            let _ = tokio::fs::remove_file(&out).await;
+            let err = String::from_utf8_lossy(&o.stderr);
+            let msg: String = err.trim().chars().take(160).collect();
+            Err(format!("转码为 {} 失败：{}", media.format.to_uppercase(), if msg.is_empty() { "ffmpeg 返回错误".into() } else { msg }))
+        }
+        Ok(Err(e)) => {
+            let _ = tokio::fs::remove_file(&out).await;
+            Err(format!("无法启动 ffmpeg（{}）：{e}", st.cfg.ffmpeg))
+        }
+        Err(_) => {
+            let _ = tokio::fs::remove_file(&out).await;
+            Err("转码超时（120 秒）".into())
+        }
+    }
+}
+
+/// 拉流时解析真实要发送的文件路径：直通 = 曲库原文件；转码 = 缓存文件（缺了就补转）
+pub async fn audio_path(st: &AppState, media: &CastMedia) -> Result<PathBuf, String> {
+    if media.transcode {
+        ensure_media_ready(st, media).await?;
+        return Ok(cast_cache_file(st, media));
+    }
+    let src: Option<String> = st
+        .db
+        .call(|c| {
+            use rusqlite::OptionalExtension;
+            c.query_row("SELECT path FROM tracks WHERE id = ?1", [&media.track_id], |r| r.get(0)).optional()
+        })
+        .map_err(|e| e.to_string())?;
+    let Some(src) = src else { return Err("曲目不存在".into()) };
+    if !Path::new(&src).is_file() {
+        return Err("音频文件不存在".into());
+    }
+    Ok(PathBuf::from(src))
+}
+
+// ---------------------------------------------------------------- 对外地址（音箱访问本服务用）
+
+pub fn detect_lan_ip() -> Option<String> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    sock.local_addr().ok().map(|a| a.ip().to_string())
+}
+
+/// 音箱拉流地址：配置了覆盖地址优先；否则用前端访问时的 Host（非 localhost 时）；再否则取本机局域网 IP + 监听端口
+pub async fn public_base(st: &AppState, host: Option<&str>) -> String {
+    let override_base = {
+        let g = st.xiaomi.lock().await;
+        g.cfg.cast_base.trim().trim_end_matches('/').to_string()
+    };
+    if !override_base.is_empty() {
+        return override_base;
+    }
+    if let Some(h) = host {
+        let h = h.trim();
+        let hostname = h.split(':').next().unwrap_or("");
+        if !h.is_empty() && !matches!(hostname, "localhost" | "127.0.0.1" | "[::1]" | "::1") {
+            return format!("http://{h}");
+        }
+    }
+    let ip = detect_lan_ip().unwrap_or_else(|| "127.0.0.1".into());
+    let port = st.cfg.bind.rsplit(':').next().unwrap_or("58300").trim().to_string();
+    format!("http://{ip}:{port}")
+}
+
+// ---------------------------------------------------------------- 控制与状态
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushOutcome {
+    pub device_name: String,
+    pub last_cast: LastCast,
+    pub status: CastStatusInfo,
+}
+
+/// 把一首已备好的媒体推给音箱
+pub async fn push_cast(st: &AppState, media: &CastMedia, url: &str) -> Result<PushOutcome, String> {
+    let mut g = st.xiaomi.lock().await;
+    if !g.configured() && !g.logged_in() {
+        return Err("还没有绑定小米账号，请到「设置 → 小爱音箱」登录".into());
+    }
+    play_url_inner(&mut g, url).await?;
+    let device_name = if g.cfg.device_name.is_empty() { "小爱音箱".to_string() } else { g.cfg.device_name.clone() };
+    let last = LastCast {
+        track_id: media.track_id.clone(),
+        title: media.title.clone(),
+        artist: media.artist.clone(),
+        format: media.format.clone(),
+        token: media.token.clone(),
+        url: url.to_string(),
+        started_at: now_ms(),
+        duration_ms: media.duration_ms,
+    };
+    g.last_cast = Some(last.clone());
+    let status = CastStatusInfo { status: 1, playing: true, volume: -1, audio_id: String::new(), is_ours: true, position_ms: 0, duration_ms: media.duration_ms };
+    g.last_status = Some(status.clone());
+    Ok(PushOutcome { device_name, last_cast: last, status })
+}
+
+pub async fn pause_cast(st: &AppState) -> Result<CastStatusInfo, String> {
+    let mut g = st.xiaomi.lock().await;
+    ubus_inner(&mut g, "player_play_operation", "mediaplayer", json!({ "action": "pause", "media": "app_ios" })).await?;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    let status = probe_best_effort(&mut g).await;
+    g.last_status = Some(status.clone());
+    Ok(status)
+}
+
+pub async fn resume_cast(st: &AppState) -> Result<CastStatusInfo, String> {
+    let mut g = st.xiaomi.lock().await;
+    let Some(lc) = g.last_cast.clone() else {
+        return Err("小爱音箱当前没有正在流转的歌曲".into());
+    };
+    // 先试 player_play_operation("play")；若 1 秒后并没在播放，就按原地址重新推流（从头播放，保证有声）
+    let ok_play = ubus_inner(&mut g, "player_play_operation", "mediaplayer", json!({ "action": "play", "media": "app_ios" })).await.is_ok();
+    if ok_play {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        let s = probe_best_effort(&mut g).await;
+        if s.playing {
+            g.last_status = Some(s.clone());
+            return Ok(s);
+        }
+    }
+    play_url_inner(&mut g, &lc.url).await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let s = probe_best_effort(&mut g).await;
+    g.last_status = Some(s.clone());
+    Ok(s)
+}
+
+async fn player_op(g: &mut XiaomiState, action: &str) -> Result<Value, String> {
+    ubus_inner(g, "player_play_operation", "mediaplayer", json!({ "action": action, "media": "app_ios" })).await
+}
+
+/// 停止：部分型号对单独 stop 无响应，按 TrackFerry 的做法连发两轮 pause + stop（中间 600ms）
+pub async fn stop_cast(st: &AppState) -> Result<CastStatusInfo, String> {
+    let mut g = st.xiaomi.lock().await;
+    let mut any_ok = false;
+    let mut last_err = String::new();
+    for round in 0..2 {
+        for action in ["pause", "stop"] {
+            match player_op(&mut g, action).await {
+                Ok(_) => any_ok = true,
+                Err(e) => last_err = e,
+            }
+        }
+        if round == 0 {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        }
+    }
+    if !any_ok && !last_err.is_empty() {
+        return Err(last_err);
+    }
+    g.last_cast = None;
+    let status = CastStatusInfo { status: 0, playing: false, volume: g.last_status.as_ref().map(|s| s.volume).unwrap_or(-1), ..Default::default() };
+    g.last_status = Some(status.clone());
+    Ok(status)
+}
+
+pub async fn set_volume_cast(st: &AppState, volume: i64) -> Result<i64, String> {
+    let v = volume.clamp(0, 100);
+    let mut g = st.xiaomi.lock().await;
+    ubus_inner(&mut g, "player_set_volume", "mediaplayer", json!({ "volume": v, "media": "app_ios" })).await?;
+    if let Some(s) = &mut g.last_status {
+        s.volume = v;
+    }
+    Ok(v)
+}
+
+/// 实时探测音箱状态（云端调用）；同时刷新缓存的 last_status
+pub async fn live_status(st: &AppState) -> Result<Value, String> {
+    let mut g = st.xiaomi.lock().await;
+    if !g.configured() && !g.logged_in() {
+        return Err("还没有绑定小米账号".into());
+    }
+    let status = status_inner(&mut g).await?;
+    g.last_status = Some(status.clone());
+    Ok(json!({ "status": status, "lastCast": g.last_cast }))
+}
+
+/// 本地快照（不访问小米云端）：设置页/弹层首屏用
+pub async fn snapshot(st: &AppState) -> Value {
+    let g = st.xiaomi.lock().await;
+    json!({
+        "configured": g.configured(),
+        "loggedIn": g.logged_in(),
+        "account": mask_account(&g.cfg.username),
+        "deviceId": g.cfg.device_id,
+        "deviceName": g.cfg.device_name,
+        "deviceModel": g.cfg.device_model,
+        "castBaseOverride": g.cfg.cast_base,
+        "lastCast": g.last_cast,
+        "status": g.last_status,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crypto_vectors() {
+        assert_eq!(md5_upper_hex("123456"), "E10ADC3949BA59ABBE56E057F20F883E");
+        assert_eq!(client_sign("1234567890123456789", "ssecurity=abcXYZ"), "iabvYNFAlw+G4ohe6OjfHFin9p8=");
+        assert_eq!(percent_encode("a b+c/="), "a%20b%2Bc%2F%3D");
+    }
+
+    #[test]
+    fn nonce_and_cookie_parsing() {
+        let raw = r#"&&&START&&&{"code":0,"nonce":1234567890123456789,"ssecurity":"abcXYZ","location":"https://x"}"#;
+        assert_eq!(extract_big_nonce(raw).as_deref(), Some("1234567890123456789"));
+        assert_eq!(strip_xiaomi_prefix(raw).chars().take(1).collect::<String>(), "{");
+        assert_eq!(parse_set_cookie("serviceToken=abc123; Path=/; HttpOnly"), Some(("serviceToken".into(), "abc123".into())));
+        assert_eq!(parse_set_cookie("ick=; Path=/"), None);
+        assert_eq!(parse_set_cookie("noequals"), None);
+    }
+
+    #[test]
+    fn playback_plan_matches_jukebox() {
+        let d = DIRECT_FORMATS;
+        assert_eq!(plan_playback("MP3", "mp3", d, None, false), PlayPlan { play_ext: "mp3".into(), transcode: false, target: "mp3".into() });
+        assert_eq!(plan_playback("FLAC", "flac", d, None, false), PlayPlan { play_ext: "flac".into(), transcode: false, target: "flac".into() });
+        assert_eq!(plan_playback("M4A", "aac", d, None, false), PlayPlan { play_ext: "m4a".into(), transcode: false, target: "m4a".into() });
+        // ALAC 容器必须转码，且是转无损 FLAC
+        assert_eq!(plan_playback("M4A", "alac", d, None, false), PlayPlan { play_ext: "flac".into(), transcode: true, target: "flac".into() });
+        assert_eq!(plan_playback("APE", "ape", d, None, false).target, "flac");
+        assert_eq!(plan_playback("WAV", "pcm", d, None, false).target, "flac");
+        // 有损非直通源 → mp3
+        assert_eq!(plan_playback("OGG", "vorbis", d, None, false), PlayPlan { play_ext: "mp3".into(), transcode: true, target: "mp3".into() });
+        assert_eq!(plan_playback("AAC", "aac", d, None, false).target, "mp3");
+        // 设备拒过 FLAC：无损也退 mp3
+        assert_eq!(plan_playback("M4A", "alac", d, None, true).target, "mp3");
+        assert_eq!(mask_account("13800138000"), "138****00");
+        assert_eq!(mask_account(""), "");
+    }
+}

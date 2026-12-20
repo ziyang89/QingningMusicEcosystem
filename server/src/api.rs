@@ -1,0 +1,774 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use axum::body::Body;
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value as JsonValue};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::io::ReaderStream;
+
+use crate::auth::{new_token, token_from_headers, verify_password, AdminUser, AuthUser};
+use crate::cover::{find_cover_file, is_valid_cover_id, make_thumb};
+use crate::error::{AppError, AppResult};
+use crate::library;
+use crate::models::{now_secs, track_from_row, AlbumDto, ArtistDto, TrackDto, TRACK_COLS};
+use crate::state::AppState;
+
+fn ok(data: JsonValue) -> Json<JsonValue> {
+    Json(json!({ "code": 0, "msg": "ok", "data": data }))
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/health", get(health))
+        .route("/api/v1/auth/login", post(login))
+        .route("/api/v1/auth/logout", post(logout))
+        .route("/api/v1/me", get(me))
+        .route("/api/v1/tracks", get(list_tracks))
+        .route("/api/v1/tracks/{id}", get(get_track))
+        .route("/api/v1/albums", get(list_albums))
+        .route("/api/v1/albums/{id}", get(get_album))
+        .route("/api/v1/artists", get(list_artists))
+        .route("/api/v1/artists/{id}/tracks", get(artist_tracks))
+        .route("/api/v1/search", get(search))
+        .route("/api/v1/stream/{id}", get(stream_audio))
+        .route("/api/v1/transcode/{id}", get(transcode_audio))
+        .route("/api/v1/cover/{id}", get(get_cover))
+        .route("/api/v1/lyrics/{id}", get(get_lyrics))
+        .route("/api/v1/favorites", get(list_favorites))
+        .route("/api/v1/favorites/{track_id}", post(add_favorite).delete(remove_favorite))
+        .route("/api/v1/history", get(list_history))
+        .route("/api/v1/history/{track_id}", post(add_history))
+        .route("/api/v1/library/scan", post(start_scan))
+        .route("/api/v1/library/status", get(scan_status))
+        .route("/api/v1/library/stats", get(stats))
+}
+
+// ---------------------------------------------------------------- system
+
+async fn health(State(st): State<AppState>) -> Json<JsonValue> {
+    ok(json!({
+        "name": "xiaocheng-music",
+        "version": env!("CARGO_PKG_VERSION"),
+        "time": now_secs(),
+        "musicDirs": st.cfg.music_dirs.iter().map(|p| library::path_string(p)).collect::<Vec<_>>(),
+        "transcode": st.cfg.transcode_enabled,
+        "publicBase": st.cfg.public_base,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginReq {
+    username: String,
+    password: String,
+    #[serde(default)]
+    device_id: String,
+}
+
+async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> AppResult<Response> {
+    let username = req.username.trim().to_string();
+    if username.is_empty() || req.password.is_empty() {
+        return Err(AppError::bad_request("请输入用户名和密码"));
+    }
+    let row = st
+        .db
+        .call(|c| {
+            c.query_row(
+                "SELECT id, username, password_hash, is_admin FROM users WHERE username = ?1",
+                [&username],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)),
+            )
+            .optional()
+        })
+        .map_err(AppError::from)?;
+    let Some((id, uname, hash, is_admin)) = row else {
+        return Err(AppError::unauthorized("用户名或密码错误"));
+    };
+    let pw = req.password.clone();
+    let valid = tokio::task::spawn_blocking(move || verify_password(&hash, &pw)).await.unwrap_or(false);
+    if !valid {
+        return Err(AppError::unauthorized("用户名或密码错误"));
+    }
+    let token = new_token();
+    let now = now_secs();
+    let device = req.device_id.clone();
+    st.db.call(|c| {
+        c.execute(
+            "INSERT INTO sessions(token, user_id, device_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![token, id, device, now],
+        )
+    })?;
+    let cookie = format!("xc_token={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000");
+    let mut resp = ok(json!({
+        "token": token,
+        "user": { "id": id, "username": uname, "isAdmin": is_admin != 0 }
+    }))
+    .into_response();
+    if let Ok(v) = HeaderValue::from_str(&cookie) {
+        resp.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    Ok(resp)
+}
+
+async fn logout(State(st): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    if let Some(t) = token_from_headers(&headers, None) {
+        let _ = st.db.call(|c| c.execute("DELETE FROM sessions WHERE token = ?1", [&t]));
+    }
+    let mut resp = ok(json!({ "ok": true })).into_response();
+    resp.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("xc_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"));
+    Ok(resp)
+}
+
+async fn me(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let count: i64 = st.db.call(|c| c.query_row("SELECT COUNT(*) FROM favorites WHERE user_id = ?1", [&user.user_id], |r| r.get(0)))?;
+    Ok(ok(json!({
+        "user": { "id": user.user_id, "username": user.username, "isAdmin": user.is_admin },
+        "favoriteCount": count,
+    })))
+}
+
+// ---------------------------------------------------------------- library browse
+
+fn fav_set(st: &AppState, user_id: &str) -> AppResult<HashSet<String>> {
+    let ids = st.db.call(|c| {
+        let mut stmt = c.prepare("SELECT track_id FROM favorites WHERE user_id = ?1")?;
+        let rows = stmt.query_map([user_id], |r| r.get::<_, String>(0))?;
+        let mut set = HashSet::new();
+        for x in rows {
+            set.insert(x?);
+        }
+        Ok(set)
+    })?;
+    Ok(ids)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TracksQuery {
+    page: Option<i64>,
+    size: Option<i64>,
+    sort: Option<String>,
+    favorite: Option<i64>,
+    artist_id: Option<String>,
+    album_id: Option<String>,
+}
+
+fn tracks_page(st: &AppState, user_id: &str, q: &TracksQuery) -> AppResult<JsonValue> {
+    let page = q.page.unwrap_or(1).max(1);
+    let size = q.size.unwrap_or(100).clamp(1, 500);
+    let order = match q.sort.as_deref().unwrap_or("") {
+        "title,asc" | "title" => "t.title COLLATE NOCASE ASC, t.id ASC",
+        "artist,asc" | "artist" => "t.artist_name COLLATE NOCASE ASC, t.album_name COLLATE NOCASE ASC, t.track_no ASC, t.title ASC",
+        "album,asc" | "album" => "t.album_name COLLATE NOCASE ASC, t.disc_no ASC, t.track_no ASC, t.title ASC",
+        "random" => "RANDOM()",
+        _ => "t.created_at DESC, t.id DESC",
+    };
+    let mut wh: Vec<String> = vec!["t.missing = 0".into()];
+    let mut vals: Vec<Value> = Vec::new();
+    if q.favorite == Some(1) {
+        wh.push("t.id IN (SELECT track_id FROM favorites WHERE user_id = ?)".into());
+        vals.push(Value::Text(user_id.to_string()));
+    }
+    if let Some(a) = q.artist_id.as_ref().filter(|s| !s.is_empty()) {
+        wh.push("t.artist_id = ?".into());
+        vals.push(Value::Text(a.clone()));
+    }
+    if let Some(a) = q.album_id.as_ref().filter(|s| !s.is_empty()) {
+        wh.push("t.album_id = ?".into());
+        vals.push(Value::Text(a.clone()));
+    }
+    let where_sql = wh.join(" AND ");
+    let total: i64 = st.db.call(|c| {
+        c.query_row(&format!("SELECT COUNT(*) FROM tracks t WHERE {where_sql}"), params_from_iter(vals.iter()), |r| r.get(0))
+    })?;
+    let mut vals2 = vals.clone();
+    vals2.push(Value::Integer(size));
+    vals2.push(Value::Integer((page - 1) * size));
+    let sql = format!("SELECT {TRACK_COLS} FROM tracks t WHERE {where_sql} ORDER BY {order} LIMIT ? OFFSET ?");
+    let mut list: Vec<TrackDto> = st.db.call(|c| {
+        let mut stmt = c.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(vals2.iter()), |r| track_from_row(r, false))?;
+        let mut v = Vec::new();
+        for x in rows {
+            v.push(x?);
+        }
+        Ok(v)
+    })?;
+    let favs = fav_set(st, user_id)?;
+    for t in &mut list {
+        t.is_favorite = favs.contains(&t.id);
+    }
+    Ok(json!({ "total": total, "page": page, "size": size, "list": list }))
+}
+
+async fn list_tracks(State(st): State<AppState>, user: AuthUser, Query(q): Query<TracksQuery>) -> AppResult<Json<JsonValue>> {
+    Ok(ok(tracks_page(&st, &user.user_id, &q)?))
+}
+
+async fn get_track(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
+    let t: Option<TrackDto> = st.db.call(|c| {
+        c.query_row(&format!("SELECT {TRACK_COLS} FROM tracks t WHERE t.id = ?1"), [&id], |r| track_from_row(r, false)).optional()
+    })?;
+    let Some(mut t) = t else {
+        return Err(AppError::not_found("曲目不存在"));
+    };
+    let fav = fav_set(&st, &user.user_id)?.contains(&t.id);
+    t.is_favorite = fav;
+    Ok(ok(json!(t)))
+}
+
+#[derive(Deserialize)]
+struct AlbumQuery {
+    page: Option<i64>,
+    size: Option<i64>,
+}
+
+async fn list_albums(State(st): State<AppState>, _user: AuthUser, Query(q): Query<AlbumQuery>) -> AppResult<Json<JsonValue>> {
+    let page = q.page.unwrap_or(1).max(1);
+    let size = q.size.unwrap_or(100).clamp(1, 500);
+    let total: i64 = st.db.call(|c| {
+        c.query_row(
+            "SELECT COUNT(*) FROM albums a WHERE EXISTS(SELECT 1 FROM tracks t WHERE t.album_id = a.id AND t.missing = 0)",
+            [],
+            |r| r.get(0),
+        )
+    })?;
+    let list: Vec<AlbumDto> = st.db.call(|c| {
+        let mut stmt = c.prepare(
+            "SELECT a.id, a.name, a.artist_name, a.artist_id, a.year, a.cover_id, COUNT(t.id), COALESCE(SUM(t.duration_ms), 0), MAX(t.created_at) mx \
+             FROM albums a JOIN tracks t ON t.album_id = a.id AND t.missing = 0 \
+             GROUP BY a.id ORDER BY mx DESC, a.name COLLATE NOCASE ASC LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = stmt.query_map(params![size, (page - 1) * size], |r| {
+            let cover_id: Option<String> = r.get(5)?;
+            Ok(AlbumDto {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                artist: r.get(2)?,
+                artist_id: r.get(3)?,
+                year: r.get(4)?,
+                cover_uri: cover_id.as_ref().map(|c| format!("/api/v1/cover/{c}?size=480")),
+                cover_id,
+                track_count: r.get(6)?,
+                duration_ms: r.get(7)?,
+            })
+        })?;
+        let mut v = Vec::new();
+        for x in rows {
+            v.push(x?);
+        }
+        Ok(v)
+    })?;
+    Ok(ok(json!({ "total": total, "page": page, "size": size, "list": list })))
+}
+
+async fn get_album(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
+    let album: Option<AlbumDto> = st.db.call(|c| {
+        c.query_row(
+            "SELECT a.id, a.name, a.artist_name, a.artist_id, a.year, a.cover_id, COUNT(t.id), COALESCE(SUM(t.duration_ms), 0) \
+             FROM albums a JOIN tracks t ON t.album_id = a.id AND t.missing = 0 WHERE a.id = ?1 GROUP BY a.id",
+            [&id],
+            |r| {
+                let cover_id: Option<String> = r.get(5)?;
+                Ok(AlbumDto {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    artist: r.get(2)?,
+                    artist_id: r.get(3)?,
+                    year: r.get(4)?,
+                    cover_uri: cover_id.as_ref().map(|c| format!("/api/v1/cover/{c}?size=480")),
+                    cover_id,
+                    track_count: r.get(6)?,
+                    duration_ms: r.get(7)?,
+                })
+            },
+        )
+        .optional()
+    })?;
+    let Some(album) = album else {
+        return Err(AppError::not_found("专辑不存在"));
+    };
+    let mut tracks: Vec<TrackDto> = st.db.call(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {TRACK_COLS} FROM tracks t WHERE t.album_id = ?1 AND t.missing = 0 ORDER BY t.disc_no ASC, t.track_no ASC, t.title COLLATE NOCASE ASC"
+        ))?;
+        let rows = stmt.query_map([&id], |r| track_from_row(r, false))?;
+        let mut v = Vec::new();
+        for x in rows {
+            v.push(x?);
+        }
+        Ok(v)
+    })?;
+    let favs = fav_set(&st, &user.user_id)?;
+    for t in &mut tracks {
+        t.is_favorite = favs.contains(&t.id);
+    }
+    Ok(ok(json!({ "album": album, "tracks": tracks })))
+}
+
+async fn list_artists(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let list: Vec<ArtistDto> = st.db.call(|c| {
+        let mut stmt = c.prepare(
+            "SELECT ar.id, ar.name, \
+                    (SELECT COUNT(*) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) cnt, \
+                    (SELECT COUNT(DISTINCT t.album_id) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) albums \
+             FROM artists ar WHERE cnt > 0 ORDER BY cnt DESC, ar.name COLLATE NOCASE ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ArtistDto { id: r.get(0)?, name: r.get(1)?, track_count: r.get(2)?, album_count: r.get(3)? })
+        })?;
+        let mut v = Vec::new();
+        for x in rows {
+            v.push(x?);
+        }
+        Ok(v)
+    })?;
+    Ok(ok(json!(list)))
+}
+
+async fn artist_tracks(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
+    let q = TracksQuery { page: Some(1), size: Some(500), sort: Some("album,asc".into()), favorite: None, artist_id: Some(id), album_id: None };
+    Ok(ok(tracks_page(&st, &user.user_id, &q)?))
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: Option<String>,
+    limit: Option<i64>,
+}
+
+fn like_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
+async fn search(State(st): State<AppState>, user: AuthUser, Query(q): Query<SearchQuery>) -> AppResult<Json<JsonValue>> {
+    let raw = q.q.unwrap_or_default().trim().to_string();
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    if raw.is_empty() {
+        return Ok(ok(json!({ "tracks": [], "albums": [], "artists": [] })));
+    }
+    let terms: Vec<String> = raw.split_whitespace().map(|t| format!("%{}%", like_escape(t))).collect();
+    let mut twh: Vec<String> = vec!["t.missing = 0".into()];
+    let mut vals: Vec<Value> = Vec::new();
+    for term in &terms {
+        twh.push("(t.title LIKE ? ESCAPE '\\' OR t.artist_name LIKE ? ESCAPE '\\' OR t.album_name LIKE ? ESCAPE '\\')".into());
+        vals.push(Value::Text(term.clone()));
+        vals.push(Value::Text(term.clone()));
+        vals.push(Value::Text(term.clone()));
+    }
+    let where_sql = twh.join(" AND ");
+    let sql = format!(
+        "SELECT {TRACK_COLS} FROM tracks t WHERE {where_sql} ORDER BY (t.title LIKE ? ESCAPE '\\' ) DESC, t.created_at DESC LIMIT ?"
+    );
+    // SQL 中占位符按出现顺序：WHERE 里的 terms（每词 3 个）→ ORDER BY 的整串标题 → LIMIT
+    let mut params_t: Vec<Value> = vals.clone();
+    params_t.push(Value::Text(format!("%{}%", like_escape(&raw))));
+    params_t.push(Value::Integer(limit));
+    let mut tracks: Vec<TrackDto> = st.db.call(|c| {
+        let mut stmt = c.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(params_t.iter()), |r| track_from_row(r, false))?;
+        let mut v = Vec::new();
+        for x in rows {
+            v.push(x?);
+        }
+        Ok(v)
+    })?;
+    let favs = fav_set(&st, &user.user_id)?;
+    for t in &mut tracks {
+        t.is_favorite = favs.contains(&t.id);
+    }
+
+    // 专辑 / 歌手搜索
+    let mut avals: Vec<Value> = Vec::new();
+    let mut awh: Vec<String> = Vec::new();
+    for term in &terms {
+        awh.push("(a.name LIKE ? ESCAPE '\\' OR a.artist_name LIKE ? ESCAPE '\\')".into());
+        avals.push(Value::Text(term.clone()));
+        avals.push(Value::Text(term.clone()));
+    }
+    avals.push(Value::Integer(limit.min(30)));
+    let asql = format!(
+        "SELECT a.id, a.name, a.artist_name, a.artist_id, a.year, a.cover_id, COUNT(t.id), COALESCE(SUM(t.duration_ms), 0) \
+         FROM albums a JOIN tracks t ON t.album_id = a.id AND t.missing = 0 WHERE {} GROUP BY a.id ORDER BY COUNT(t.id) DESC LIMIT ?",
+        awh.join(" AND ")
+    );
+    let albums: Vec<AlbumDto> = st.db.call(|c| {
+        let mut stmt = c.prepare(&asql)?;
+        let rows = stmt.query_map(params_from_iter(avals.iter()), |r| {
+            let cover_id: Option<String> = r.get(5)?;
+            Ok(AlbumDto {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                artist: r.get(2)?,
+                artist_id: r.get(3)?,
+                year: r.get(4)?,
+                cover_uri: cover_id.as_ref().map(|c| format!("/api/v1/cover/{c}?size=480")),
+                cover_id,
+                track_count: r.get(6)?,
+                duration_ms: r.get(7)?,
+            })
+        })?;
+        let mut v = Vec::new();
+        for x in rows {
+            v.push(x?);
+        }
+        Ok(v)
+    })?;
+
+    let mut rvals: Vec<Value> = Vec::new();
+    let mut rwh: Vec<String> = Vec::new();
+    for term in &terms {
+        rwh.push("ar.name LIKE ? ESCAPE '\\'".into());
+        rvals.push(Value::Text(term.clone()));
+    }
+    rvals.push(Value::Integer(limit.min(30)));
+    let rsql = format!(
+        "SELECT ar.id, ar.name, (SELECT COUNT(*) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0), \
+                (SELECT COUNT(DISTINCT t.album_id) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) \
+         FROM artists ar WHERE {} ORDER BY 3 DESC LIMIT ?",
+        rwh.join(" AND ")
+    );
+    let artists: Vec<ArtistDto> = st.db.call(|c| {
+        let mut stmt = c.prepare(&rsql)?;
+        let rows = stmt.query_map(params_from_iter(rvals.iter()), |r| {
+            Ok(ArtistDto { id: r.get(0)?, name: r.get(1)?, track_count: r.get(2)?, album_count: r.get(3)? })
+        })?;
+        let mut v = Vec::new();
+        for x in rows {
+            v.push(x?);
+        }
+        Ok(v)
+    })?;
+
+    Ok(ok(json!({ "tracks": tracks, "albums": albums, "artists": artists })))
+}
+
+// ---------------------------------------------------------------- favorites / history
+
+#[derive(Deserialize)]
+struct PageQuery {
+    page: Option<i64>,
+    size: Option<i64>,
+}
+
+async fn list_favorites(State(st): State<AppState>, user: AuthUser, Query(q): Query<PageQuery>) -> AppResult<Json<JsonValue>> {
+    let page = q.page.unwrap_or(1).max(1);
+    let size = q.size.unwrap_or(100).clamp(1, 500);
+    let total: i64 = st.db.call(|c| c.query_row("SELECT COUNT(*) FROM favorites f JOIN tracks t ON t.id = f.track_id AND t.missing = 0 WHERE f.user_id = ?1", [&user.user_id], |r| r.get(0)))?;
+    let list: Vec<TrackDto> = st.db.call(|c| {
+        let sql = format!(
+            "SELECT {TRACK_COLS} FROM tracks t JOIN favorites f ON f.track_id = t.id AND f.user_id = ?1 WHERE t.missing = 0 ORDER BY f.created_at DESC LIMIT ?2 OFFSET ?3"
+        );
+        let mut stmt = c.prepare(&sql)?;
+        let rows = stmt.query_map(params![user.user_id, size, (page - 1) * size], |r| track_from_row(r, true))?;
+        let mut v = Vec::new();
+        for x in rows {
+            v.push(x?);
+        }
+        Ok(v)
+    })?;
+    Ok(ok(json!({ "total": total, "page": page, "size": size, "list": list })))
+}
+
+async fn add_favorite(State(st): State<AppState>, user: AuthUser, Path(track_id): Path<String>) -> AppResult<Json<JsonValue>> {
+    let exists: Option<String> = st.db.call(|c| c.query_row("SELECT id FROM tracks WHERE id = ?1 AND missing = 0", [&track_id], |r| r.get(0)).optional())?;
+    if exists.is_none() {
+        return Err(AppError::not_found("曲目不存在"));
+    }
+    st.db.call(|c| {
+        c.execute("INSERT OR IGNORE INTO favorites(user_id, track_id, created_at) VALUES (?1, ?2, ?3)", params![user.user_id, track_id, now_secs()])
+    })?;
+    Ok(ok(json!({ "trackId": track_id, "isFavorite": true })))
+}
+
+async fn remove_favorite(State(st): State<AppState>, user: AuthUser, Path(track_id): Path<String>) -> AppResult<Json<JsonValue>> {
+    st.db.call(|c| c.execute("DELETE FROM favorites WHERE user_id = ?1 AND track_id = ?2", params![user.user_id, track_id]))?;
+    Ok(ok(json!({ "trackId": track_id, "isFavorite": false })))
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    limit: Option<i64>,
+}
+
+async fn list_history(State(st): State<AppState>, user: AuthUser, Query(q): Query<HistoryQuery>) -> AppResult<Json<JsonValue>> {
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let list: Vec<TrackDto> = st.db.call(|c| {
+        let sql = format!(
+            "SELECT {TRACK_COLS} FROM tracks t JOIN (SELECT track_id, MAX(played_at) mp FROM play_history WHERE user_id = ?1 GROUP BY track_id) h ON h.track_id = t.id \
+             WHERE t.missing = 0 ORDER BY h.mp DESC LIMIT ?2"
+        );
+        let mut stmt = c.prepare(&sql)?;
+        let favs: HashSet<String> = {
+            let mut fs = c.prepare("SELECT track_id FROM favorites WHERE user_id = ?1")?;
+            let rows = fs.query_map([&user.user_id], |r| r.get::<_, String>(0))?;
+            let mut s = HashSet::new();
+            for x in rows {
+                s.insert(x?);
+            }
+            s
+        };
+        let rows = stmt.query_map(params![user.user_id, limit], |r| Ok((track_from_row(r, false)?,)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut v = Vec::new();
+        for (t,) in rows {
+            let mut t = t;
+            t.is_favorite = favs.contains(&t.id);
+            v.push(t);
+        }
+        Ok(v)
+    })?;
+    Ok(ok(json!({ "list": list })))
+}
+
+async fn add_history(State(st): State<AppState>, user: AuthUser, Path(track_id): Path<String>) -> AppResult<Json<JsonValue>> {
+    let exists: Option<String> = st.db.call(|c| c.query_row("SELECT id FROM tracks WHERE id = ?1", [&track_id], |r| r.get(0)).optional())?;
+    if exists.is_none() {
+        return Err(AppError::not_found("曲目不存在"));
+    }
+    st.db.call(|c| {
+        c.execute("INSERT INTO play_history(user_id, track_id, played_at) VALUES (?1, ?2, ?3)", params![user.user_id, track_id, now_secs()])
+    })?;
+    Ok(ok(json!({ "ok": true })))
+}
+
+// ---------------------------------------------------------------- streaming
+
+fn parse_range(header_val: &str, len: u64) -> Option<(u64, u64)> {
+    let s = header_val.trim().strip_prefix("bytes=")?;
+    let part = s.split(',').next()?.trim();
+    let (a, b) = part.split_once('-')?;
+    if a.is_empty() {
+        // suffix: bytes=-N
+        let n: u64 = b.trim().parse().ok()?;
+        if n == 0 || len == 0 {
+            return None;
+        }
+        let start = len.saturating_sub(n);
+        Some((start, len - 1))
+    } else {
+        let start: u64 = a.trim().parse().ok()?;
+        let end = if b.trim().is_empty() { len.checked_sub(1)? } else { b.trim().parse::<u64>().ok()?.min(len.saturating_sub(1)) };
+        if start > end || start >= len {
+            None
+        } else {
+            Some((start, end))
+        }
+    }
+}
+
+async fn stream_audio(
+    State(st): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> AppResult<Response> {
+    let row: Option<String> = st.db.call(|c| c.query_row("SELECT path FROM tracks WHERE id = ?1", [&id], |r| r.get(0)).optional())?;
+    let Some(path) = row else {
+        return Err(AppError::not_found("曲目不存在"));
+    };
+    let meta = tokio::fs::metadata(&path).await.map_err(|_| AppError::not_found("音频文件不存在"))?;
+    let len = meta.len();
+    let ctype = mime_guess::from_path(&path).first_raw().unwrap_or("application/octet-stream");
+    let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+
+    if len == 0 {
+        let mut resp = Response::new(Body::empty());
+        resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_str(ctype).unwrap());
+        resp.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from_static("0"));
+        resp.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        return Ok(resp);
+    }
+
+    let (start, end, status) = match range_hdr {
+        Some(r) => match parse_range(r, len) {
+            Some((s, e)) => (s, e, StatusCode::PARTIAL_CONTENT),
+            None => {
+                let mut resp = Response::new(Body::empty());
+                *resp.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+                resp.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{len}")).unwrap());
+                return Ok(resp);
+            }
+        },
+        None => (0, len - 1, StatusCode::OK),
+    };
+
+    let mut file = tokio::fs::File::open(&path).await?;
+    if start > 0 {
+        file.seek(std::io::SeekFrom::Start(start)).await?;
+    }
+    let take = file.take(end - start + 1);
+    let stream = ReaderStream::with_capacity(take, 64 * 1024);
+    let mut resp = Response::new(Body::from_stream(stream));
+    *resp.status_mut() = status;
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_str(ctype).unwrap_or(HeaderValue::from_static("application/octet-stream")));
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from_str(&(end - start + 1).to_string()).unwrap());
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if status == StatusCode::PARTIAL_CONTENT {
+        h.insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes {start}-{end}/{len}")).unwrap());
+    }
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(resp)
+}
+
+#[derive(Deserialize)]
+struct TranscodeQuery {
+    codec: Option<String>,
+    bitrate: Option<u32>,
+    start: Option<f64>,
+}
+
+async fn transcode_audio(
+    State(st): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<TranscodeQuery>,
+) -> AppResult<Response> {
+    if !st.cfg.transcode_enabled {
+        return Err(AppError::new(StatusCode::NOT_IMPLEMENTED, 50100, "服务端未启用转码"));
+    }
+    let row: Option<String> = st.db.call(|c| c.query_row("SELECT path FROM tracks WHERE id = ?1", [&id], |r| r.get(0)).optional())?;
+    let Some(path) = row else {
+        return Err(AppError::not_found("曲目不存在"));
+    };
+    if !std::path::Path::new(&path).is_file() {
+        return Err(AppError::not_found("音频文件不存在"));
+    }
+    let codec = q.codec.unwrap_or_else(|| "mp3".into()).to_ascii_lowercase();
+    let (encoder, muxer, ctype, default_br, max_br) = match codec.as_str() {
+        "mp3" => ("libmp3lame", "mp3", "audio/mpeg", 320u32, 320u32),
+        "flac" => ("flac", "flac", "audio/flac", 0u32, 0u32),
+        "aac" => ("aac", "adts", "audio/aac", 256u32, 320u32),
+        "opus" => ("libopus", "ogg", "audio/ogg", 128u32, 256u32),
+        other => return Err(AppError::bad_request(format!("不支持的转码格式: {other}（可选 mp3 / flac / aac / opus）"))),
+    };
+    let mut args: Vec<String> = vec!["-v".into(), "error".into(), "-nostdin".into()];
+    if let Some(s) = q.start {
+        if s > 0.0 {
+            args.push("-ss".into());
+            args.push(format!("{s:.3}"));
+        }
+    }
+    args.extend(["-i".into(), path.clone(), "-vn".into(), "-map".into(), "0:a:0".into(), "-c:a".into(), encoder.into()]);
+    if max_br > 0 {
+        let br = q.bitrate.unwrap_or(default_br).clamp(32, max_br);
+        args.push("-b:a".into());
+        args.push(format!("{br}k"));
+    }
+    args.extend(["-f".into(), muxer.into(), "pipe:1".into()]);
+
+    let mut cmd = tokio::process::Command::new(&st.cfg.ffmpeg);
+    cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|e| AppError::internal(format!("无法启动 ffmpeg（{}）: {e}", st.cfg.ffmpeg)))?;
+    let mut stdout = child.stdout.take().ok_or_else(|| AppError::internal("无法读取 ffmpeg 输出"))?;
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(16);
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 32 * 1024];
+        loop {
+            match stdout.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.send(Ok(bytes::Bytes::copy_from_slice(&buf[..n]))).await.is_err() {
+                        // 客户端断开：杀掉 ffmpeg
+                        let _ = child.kill().await;
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = child.wait().await;
+    });
+    let stream = ReceiverStream::new(rx);
+    let mut resp = Response::new(Body::from_stream(stream));
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ctype));
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("none"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
+}
+
+async fn get_cover(
+    State(st): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<CoverQuery>,
+) -> AppResult<Response> {
+    if !is_valid_cover_id(&id) {
+        return Err(AppError::not_found("封面不存在"));
+    }
+    let covers_dir = st.covers_dir();
+    let Some((src_path, mime)) = find_cover_file(&covers_dir, &id) else {
+        return Err(AppError::not_found("封面不存在"));
+    };
+    let size = q.size.unwrap_or(0).clamp(0, 1600);
+    let (bytes, ctype) = if size >= 64 {
+        let thumbs_dir = st.thumbs_dir();
+        let src2 = src_path.clone();
+        let id2 = id.clone();
+        let thumb = tokio::task::spawn_blocking(move || make_thumb(&thumbs_dir, &src2, &id2, size)).await.ok().flatten();
+        match thumb {
+            Some(p) => (tokio::fs::read(&p).await?, "image/jpeg"),
+            None => (tokio::fs::read(&src_path).await?, mime),
+        }
+    } else {
+        (tokio::fs::read(&src_path).await?, mime)
+    };
+    let mut resp = Response::new(Body::from(bytes));
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ctype));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400, immutable"));
+    Ok(resp)
+}
+
+#[derive(Deserialize)]
+struct CoverQuery {
+    size: Option<u32>,
+}
+
+async fn get_lyrics(State(st): State<AppState>, _user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
+    let row: Option<String> = st.db.call(|c| c.query_row("SELECT path FROM tracks WHERE id = ?1", [&id], |r| r.get(0)).optional())?;
+    let mut content = String::new();
+    if let Some(p) = row {
+        let path = PathBuf::from(p);
+        if let (Some(parent), Some(stem)) = (path.parent(), path.file_stem()) {
+            for ext in ["lrc", "LRC"] {
+                let lrc = parent.join(format!("{}.{ext}", stem.to_string_lossy()));
+                if let Ok(bytes) = std::fs::read(&lrc) {
+                    let text = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string();
+                    if !text.trim().is_empty() {
+                        content = text;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    Ok(ok(json!({ "content": content })))
+}
+
+// ---------------------------------------------------------------- library tasks
+
+async fn start_scan(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    let started = library::spawn_scan(st.clone());
+    let status = library::get_status(&st);
+    Ok(ok(json!({ "started": started, "status": status })))
+}
+
+async fn scan_status(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
+    Ok(ok(json!(library::get_status(&st))))
+}
+
+async fn stats(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let (tracks, albums, artists) = st.db.call(|c| library::library_stats(c))?;
+    Ok(ok(json!({ "tracks": tracks, "albums": albums, "artists": artists })))
+}

@@ -1,0 +1,104 @@
+# 小橙音乐 API v1 契约
+
+> 面向：青柠音乐 4 端客户端适配（P4）、小爱点歌台适配（P3）、第三方脚本。
+> 基地址：`http(s)://<host>:58300`；除 `/api/v1/health` 与 `/api/v1/auth/login` 外均需登录。
+
+## 0. 约定
+
+- 响应统一信封：`{ "code": 0, "msg": "ok", "data": <payload> }`；失败时 `code != 0` 且 HTTP 状态码为 400/401/403/404/416/500。
+- 错误码：`40000` 参数错误 · `40100` 未登录/登录失效 · `40300` 无权限 · `40400` 不存在 · `50000` 内部错误。
+- 鉴权三选一（`AuthUser` 提取器）：
+  1. `Authorization: Bearer <token>`
+  2. `Cookie: xc_token=<token>`（登录响应自动 `Set-Cookie`，`HttpOnly; SameSite=Lax; Max-Age=1年`）
+  3. 查询参数 `?token=<token>`（给 `<audio>`/`<img>` 等不能带头部的场景）
+- 二进制接口（`stream` / `transcode` / `cover`）成功时直接返回字节流，不套信封；失败仍是 JSON 信封。
+- 媒体路径返回**相对路径**（如 `/api/v1/stream/<id>`）；客户端自行拼上服务端 base。若启动配置了 `--public-base`，`/api/v1/health` 里可读到。
+
+## 1. 系统与鉴权
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/health` | 公开。`{ name, version, time, musicDirs, transcode, publicBase }` |
+| POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, isAdmin } }` + `Set-Cookie: xc_token` |
+| POST | `/api/v1/auth/logout` | 删除当前 token 会话并清 Cookie |
+| GET | `/api/v1/me` | `{ user: {...}, favoriteCount }` |
+
+## 2. 曲库浏览
+
+曲目对象 `Track`：
+
+```json
+{
+  "id": "uuid32", "title": "这些那些", "artist": "林忆莲", "artistId": "…",
+  "album": "Love, Sandy", "albumId": "…", "durationMs": 6000,
+  "format": "FLAC", "codec": "flac", "genre": "国语流行",
+  "bitrateBps": 135600, "sampleRateHz": 44100, "channels": 1, "bitDepth": 16, "sizeBytes": 101681,
+  "coverId": "766df64e2307437b", "coverUri": "/api/v1/cover/766df64e2307437b?size=480",
+  "streamUri": "/api/v1/stream/<id>",
+  "isFavorite": false, "missing": false, "trackNo": 1, "year": 1995
+}
+```
+
+`codec` 取值：`flac / mp3 / aac / alac / vorbis / opus / pcm / ape / wavpack / dsd / musepack`。
+`format`：`FLAC / MP3 / M4A / OGG / OPUS / WAV / AIFF / APE / WAVPACK / DSF / DFF / AAC / MP4`。
+缺标签时 `artist="未知歌手"`、`album="未知专辑"`，缺标题用文件名兜底。
+
+| 方法 | 路径 | 参数 | 返回 data |
+| --- | --- | --- | --- |
+| GET | `/api/v1/tracks` | `page`(1) `size`(100, ≤500) `sort`=`createdAt,desc`\|`title,asc`\|`artist,asc`\|`album,asc`\|`random`；可选 `favorite=1`、`artistId`、`albumId` | `{ total, page, size, list: Track[] }`（只含未缺失曲目） |
+| GET | `/api/v1/tracks/{id}` | — | `Track` |
+| GET | `/api/v1/albums` | `page` `size` | `{ total, page, size, list: Album[] }`，按最近入库排序 |
+| GET | `/api/v1/albums/{id}` | — | `{ album: Album, tracks: Track[] }`（按 disc、trackNo 排序） |
+| GET | `/api/v1/artists` | — | `Artist[]`，按曲目数降序：`{ id, name, trackCount, albumCount }` |
+| GET | `/api/v1/artists/{id}/tracks` | — | 同 `/tracks`（该歌手全部曲目，按专辑排序） |
+| GET | `/api/v1/search` | `q` `limit`(50, ≤200) | `{ tracks: Track[], albums: Album[], artists: Artist[] }`；多关键词空格分隔（AND），匹配标题/歌手/专辑/歌名，整串命中标题优先；中文子串可用 |
+
+`Album`：`{ id, name, artist, artistId, year, coverId, coverUri, trackCount, durationMs }`
+
+## 3. 媒体
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/stream/{id}` | 原始音频流。支持 `Range: bytes=start-end`（206）、`bytes=start-`、`bytes=-suffix`、越界 416；`Accept-Ranges: bytes`；`Content-Type` 按扩展名 |
+| GET | `/api/v1/transcode/{id}` | 服务端转码，`codec=mp3`（32–320，默认 320）\| `flac` \| `aac`（默认 256）\| `opus`（默认 128），可选 `bitrate`、`start`（秒）。progressive 流，`Accept-Ranges: none`；未启用返回 501（`50100`） |
+| GET | `/api/v1/cover/{coverId}` | `size` 省略/0 = 原图；`size>=64` 返回懒生成的 JPEG 缩略图（≤1600）；`Cache-Control: immutable`。`coverId` 为 16 位十六进制内容哈希 |
+| GET | `/api/v1/lyrics/{id}` | `{ content }`：读取同目录同名 `.lrc`（无则空串） |
+
+## 4. 收藏 / 历史
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/favorites` | `page` `size` → `{ total, page, size, list: Track[] }`（`isFavorite=true`） |
+| POST | `/api/v1/favorites/{trackId}` | 收藏（幂等） |
+| DELETE | `/api/v1/favorites/{trackId}` | 取消收藏 |
+| GET | `/api/v1/history` | `limit`(50) → `{ list: Track[] }` 按最近播放去重排序 |
+| POST | `/api/v1/history/{trackId}` | 记录一次播放 |
+
+## 5. 曲库任务
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/v1/library/scan` | 管理员 | 启动后台扫描（已在扫描则 `started=false`）→ `{ started, status }` |
+| GET | `/api/v1/library/status` | 登录 | `ScanStatus`：`state`(idle/scanning/done/failed)、`startedAt`、`finishedAt`、`roots`、`totalFound`、`processed`、`added`、`updated`、`moved`、`skipped`、`missing`、`errors`、`message` |
+| GET | `/api/v1/library/stats` | 登录 | `{ tracks, albums, artists }`（不含缺失） |
+
+## 6. 与青柠客户端现有 `FnMusicApi` 的对应（P4 适配参考）
+
+| 青柠现有调用 | 小橙对应 | 备注 |
+| --- | --- | --- |
+| `POST /user/password-login` → `userToken` | `POST /api/v1/auth/login` → `data.token` | 返回结构不同，需在 provider 里映射 |
+| `Cookie: music-token` | `Authorization: Bearer` 或 Cookie `xc_token` | 新 token 机制 |
+| `GET /track/list` | `GET /api/v1/tracks?page=&size=&sort=createdAt,desc` | 字段基本对齐（`Track` DTO 见上） |
+| `GET /lyric/list?trackGUID=` | `GET /api/v1/lyrics/{id}` → `content` | 仅同名 `.lrc`；在线歌词补全仍由客户端现有逻辑处理 |
+| `GET /favorite-track/list`、`create`/`delete` | `GET/POST/DELETE /api/v1/favorites…` | — |
+| `GET /play-history/list` | `GET /api/v1/history`、`POST /api/v1/history/{id}` | 小橙带真实播放时间 |
+| `GET /track/stream?guid=` | `GET /api/v1/stream/{id}` | 同样支持 Range |
+| `POST /track/transcode` + HLS + heartbeat/quit | `GET /api/v1/transcode/{id}?codec=&bitrate=` | **语义不同**：小橙当前是 progressive（无 HLS/心跳）。客户端要么改走该直链（ExoPlayer 直接播、`start` 参数 seek），要么后续服务端补 HLS 会话实现 |
+| `GET /static/cover?coverId=&size=` | `GET /api/v1/cover/{coverId}?size=` | 封面 id 体系不同，需走 `Track.coverUri` |
+| 专辑/歌手列表 | `/api/v1/albums`、`/api/v1/artists` | — |
+
+## 7. 尚未实现（明确边界）
+
+- HLS 转码会话（`heartbeat`/`quit`）；当前先走 progressive。
+- 歌单 CRUD、多用户/权限细分、密码修改、在线歌词/封面刮削、删歌与写标签、搜索拼音/首字母（当前为子串 LIKE）。
+- 推荐算法接口（当前客户端本地 For You 可继续用客户端数据；后续可下沉到服务端）。

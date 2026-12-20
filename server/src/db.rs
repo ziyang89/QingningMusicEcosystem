@@ -1,0 +1,119 @@
+use std::sync::{Arc, Mutex};
+
+use rusqlite::Connection;
+
+/// 极简 SQLite 封装：单连接 + 互斥锁（WAL 模式下读写并发足够小橙这种个人 NAS 场景）
+#[derive(Clone)]
+pub struct Db {
+    conn: Arc<Mutex<Connection>>,
+}
+
+const SCHEMA: &str = r#"
+PRAGMA journal_mode=WAL;
+PRAGMA synchronous=NORMAL;
+PRAGMA foreign_keys=ON;
+PRAGMA busy_timeout=5000;
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  device_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS artists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS albums (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  artist_id TEXT,
+  artist_name TEXT NOT NULL DEFAULT '',
+  year INTEGER NOT NULL DEFAULT 0,
+  cover_id TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE(name, artist_name)
+);
+
+CREATE TABLE IF NOT EXISTS covers (
+  id TEXT PRIMARY KEY,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tracks (
+  id TEXT PRIMARY KEY,
+  path TEXT NOT NULL UNIQUE,
+  pid TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  artist_id TEXT,
+  artist_name TEXT NOT NULL DEFAULT '',
+  album_id TEXT,
+  album_name TEXT NOT NULL DEFAULT '',
+  track_no INTEGER NOT NULL DEFAULT 0,
+  disc_no INTEGER NOT NULL DEFAULT 0,
+  year INTEGER NOT NULL DEFAULT 0,
+  genre TEXT NOT NULL DEFAULT '',
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  format TEXT NOT NULL DEFAULT '',
+  codec TEXT NOT NULL DEFAULT '',
+  bitrate_bps INTEGER NOT NULL DEFAULT 0,
+  sample_rate_hz INTEGER NOT NULL DEFAULT 0,
+  channels INTEGER NOT NULL DEFAULT 0,
+  bit_depth INTEGER NOT NULL DEFAULT 0,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  mtime INTEGER NOT NULL DEFAULT 0,
+  cover_id TEXT,
+  missing INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_pid ON tracks(pid);
+CREATE INDEX IF NOT EXISTS idx_tracks_missing ON tracks(missing);
+CREATE INDEX IF NOT EXISTS idx_tracks_created ON tracks(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS favorites (
+  user_id TEXT NOT NULL,
+  track_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, track_id)
+);
+
+CREATE TABLE IF NOT EXISTS play_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  track_id TEXT NOT NULL,
+  played_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_history_user ON play_history(user_id, played_at DESC);
+"#;
+
+impl Db {
+    pub fn open(path: &std::path::Path) -> anyhow::Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
+    }
+
+    /// 同步访问数据库（在 async 中只做很快的单条/小批查询；扫描等大活在阻塞线程里做）
+    pub fn call<T>(&self, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+        let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut c)
+    }
+}

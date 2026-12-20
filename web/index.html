@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小橙音乐</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="loginView" class="login-wrap hidden">
+  <div class="login-card">
+    <div class="brand-big"><span class="brand-dot"></span><span>小橙音乐</span></div>
+    <p class="login-sub">自建 NAS 音乐服务 · 开发预览</p>
+    <label class="field"><span>用户名</span><input id="loginUser" type="text" autocomplete="username" placeholder="admin"></label>
+    <label class="field"><span>密码</span><input id="loginPass" type="password" autocomplete="current-password" placeholder="请输入密码"></label>
+    <div id="loginErr" class="err"></div>
+    <button id="loginBtn" class="btn primary block">登录</button>
+    <p class="login-foot">青柠音乐隔离项目 · 小橙音乐（代号）</p>
+  </div>
+</div>
+
+<div id="appView" class="app hidden">
+  <header class="topbar">
+    <div class="brand"><span class="brand-dot"></span><span>小橙音乐</span><span class="tag">开发预览</span></div>
+    <nav class="nav" id="nav">
+      <button data-view="tracks" class="nav-btn active">歌曲</button>
+      <button data-view="albums" class="nav-btn">专辑</button>
+      <button data-view="artists" class="nav-btn">歌手</button>
+      <button data-view="favorites" class="nav-btn">收藏</button>
+    </nav>
+    <div class="search-box"><input id="searchInput" type="search" placeholder="搜索歌名 / 歌手 / 专辑" autocomplete="off"></div>
+    <div class="top-right">
+      <button id="scanBtn" class="btn ghost" title="扫描音乐目录">扫描曲库</button>
+      <span id="userName" class="muted"></span>
+      <button id="logoutBtn" class="btn ghost">退出</button>
+    </div>
+  </header>
+  <div id="scanBar" class="scan-bar hidden"><span id="scanText"></span></div>
+
+  <main class="content" id="content">
+    <div id="listArea"></div>
+  </main>
+
+  <footer class="player" id="player">
+    <div class="p-info">
+      <img id="pCover" class="p-cover" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
+      <div class="p-meta"><div id="pTitle" class="p-title">未在播放</div><div id="pArtist" class="p-artist">选择一首歌开始</div></div>
+    </div>
+    <div class="p-center">
+      <div class="p-btns">
+        <button id="btnPrev" class="icon-btn" title="上一首">&#9198;</button>
+        <button id="btnPlay" class="icon-btn play" title="播放/暂停">&#9654;</button>
+        <button id="btnNext" class="icon-btn" title="下一首">&#9197;</button>
+      </div>
+      <div class="p-progress">
+        <span id="tCur">0:00</span>
+        <input id="progress" type="range" min="0" max="1000" value="0" step="1">
+        <span id="tDur">0:00</span>
+      </div>
+    </div>
+    <div class="p-right">
+      <span id="pFmt" class="badge"></span>
+      <button id="btnVol" class="icon-btn" title="静音">&#128266;</button>
+      <input id="volume" type="range" min="0" max="100" value="100">
+    </div>
+  </footer>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<audio id="audio" preload="metadata"></audio>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,751 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
+
+use lofty::prelude::*;
+use lofty::probe::Probe;
+use rayon::prelude::*;
+use rusqlite::{params, Connection};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+use walkdir::WalkDir;
+
+use crate::cover::store_cover;
+use crate::models::now_secs;
+use crate::state::AppState;
+
+const AUDIO_EXTS: &[&str] = &[
+    "mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "aiff", "aif", "ape", "wv", "dsf",
+    "dff", "mpc",
+];
+const DIR_COVER_NAMES: &[&str] = &[
+    "cover.jpg", "cover.jpeg", "cover.png", "cover.webp", "folder.jpg", "folder.jpeg", "folder.png",
+    "front.jpg", "front.jpeg", "front.png", "albumart.jpg", "albumart.png",
+];
+const UNKNOWN_ARTIST: &str = "未知歌手";
+const UNKNOWN_ALBUM: &str = "未知专辑";
+const MAX_COVER_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanStatus {
+    pub state: String,
+    pub started_at: i64,
+    pub finished_at: i64,
+    pub roots: Vec<String>,
+    pub total_found: i64,
+    pub processed: i64,
+    pub added: i64,
+    pub updated: i64,
+    pub moved: i64,
+    pub skipped: i64,
+    pub missing: i64,
+    pub errors: i64,
+    pub message: String,
+}
+
+impl Default for ScanStatus {
+    fn default() -> Self {
+        Self {
+            state: "idle".into(),
+            started_at: 0,
+            finished_at: 0,
+            roots: Vec::new(),
+            total_found: 0,
+            processed: 0,
+            added: 0,
+            updated: 0,
+            moved: 0,
+            skipped: 0,
+            missing: 0,
+            errors: 0,
+            message: "尚未扫描".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Entry {
+    path: PathBuf,
+    size: i64,
+    mtime: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Parsed {
+    title: String,
+    artist: String,
+    album: String,
+    track_no: i64,
+    disc_no: i64,
+    year: i64,
+    genre: String,
+    duration_ms: i64,
+    bitrate_bps: i64,
+    sample_rate_hz: i64,
+    channels: i64,
+    bit_depth: i64,
+    format: String,
+    codec: String,
+    cover: Option<Vec<u8>>,
+    cover_mime: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct Summary {
+    total_found: i64,
+    processed: i64,
+    added: i64,
+    updated: i64,
+    moved: i64,
+    skipped: i64,
+    missing: i64,
+    errors: i64,
+}
+
+pub fn path_string(p: &Path) -> String {
+    let s = p.to_string_lossy().to_string();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
+fn ext_lower(p: &Path) -> String {
+    p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).unwrap_or_default()
+}
+
+fn is_audio(p: &Path) -> bool {
+    AUDIO_EXTS.contains(&ext_lower(p).as_str())
+}
+
+fn format_label(ext: &str) -> String {
+    match ext {
+        "mp3" => "MP3",
+        "flac" => "FLAC",
+        "m4a" => "M4A",
+        "mp4" => "MP4",
+        "aac" => "AAC",
+        "ogg" | "oga" => "OGG",
+        "opus" => "OPUS",
+        "wav" => "WAV",
+        "aiff" | "aif" => "AIFF",
+        "ape" => "APE",
+        "wv" => "WAVPACK",
+        "dsf" => "DSF",
+        "dff" => "DFF",
+        "mpc" => "MPC",
+        other => other,
+    }
+    .to_ascii_uppercase()
+}
+
+fn codec_guess(ext: &str) -> &'static str {
+    match ext {
+        "mp3" => "mp3",
+        "flac" => "flac",
+        "m4a" | "mp4" | "aac" => "aac",
+        "ogg" | "oga" => "vorbis",
+        "opus" => "opus",
+        "wav" => "pcm",
+        "aiff" | "aif" => "pcm",
+        "ape" => "ape",
+        "wv" => "wavpack",
+        "dsf" | "dff" => "dsd",
+        "mpc" => "musepack",
+        _ => "",
+    }
+}
+
+fn clean(s: String) -> String {
+    s.trim().trim_matches('\0').trim().to_string()
+}
+
+fn title_from_filename(p: &Path) -> (String, String) {
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    // "歌手 - 歌名" / "01. 歌手 - 歌名" 之类的常见命名
+    let mut s = stem.trim().to_string();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.' || bytes[i] == b' ' || bytes[i] == b'-' || bytes[i] == b'_') {
+        i += 1;
+    }
+    if i > 0 && i < s.len() && i <= 5 {
+        let rest = s[i..].trim().to_string();
+        if !rest.is_empty() {
+            s = rest;
+        }
+    }
+    if let Some((a, t)) = s.split_once(" - ") {
+        (t.trim().to_string(), a.trim().to_string())
+    } else if let Some((a, t)) = s.split_once('-') {
+        if !a.trim().is_empty() && !t.trim().is_empty() && a.chars().count() <= 24 {
+            (t.trim().to_string(), a.trim().to_string())
+        } else {
+            (s, String::new())
+        }
+    } else {
+        (s, String::new())
+    }
+}
+
+fn pid_of(p: &Parsed) -> String {
+    if p.title.is_empty() || p.duration_ms <= 0 {
+        return String::new();
+    }
+    let raw = format!(
+        "{}|{}|{}|{}|{}",
+        p.title.to_lowercase(),
+        p.artist.to_lowercase(),
+        p.album.to_lowercase(),
+        p.duration_ms / 1000,
+        p.track_no
+    );
+    hex::encode(Sha256::digest(raw.as_bytes()))[..24].to_string()
+}
+
+fn probe_fallback(p: &Path, ffprobe: &str) -> Option<Parsed> {
+    let out = std::process::Command::new(ffprobe)
+        .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
+        .arg(p)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let fmt = &v["format"];
+    let ext = ext_lower(p);
+    let mut r = Parsed {
+        format: format_label(&ext),
+        codec: codec_guess(&ext).to_string(),
+        ..Default::default()
+    };
+    if let Some(d) = fmt["duration"].as_str().and_then(|s| s.parse::<f64>().ok()) {
+        r.duration_ms = (d * 1000.0) as i64;
+    }
+    if let Some(br) = fmt["bit_rate"].as_str().and_then(|s| s.parse::<i64>().ok()) {
+        r.bitrate_bps = br;
+    }
+    let tag = |keys: &[&str]| -> String {
+        for k in keys {
+            if let Some(s) = fmt["tags"].get(*k).and_then(|x| x.as_str()) {
+                if !s.trim().is_empty() {
+                    return clean(s.to_string());
+                }
+            }
+        }
+        String::new()
+    };
+    r.title = tag(&["title", "TITLE", "Title"]);
+    r.artist = tag(&["artist", "ARTIST", "Artist", "album_artist", "ALBUM_ARTIST"]);
+    r.album = tag(&["album", "ALBUM", "Album"]);
+    r.genre = tag(&["genre", "GENRE", "Genre"]);
+    if let Some(streams) = v["streams"].as_array() {
+        if let Some(a) = streams.iter().find(|s| s["codec_type"] == "audio") {
+            if let Some(c) = a["codec_name"].as_str() {
+                r.codec = c.to_string();
+            }
+            if let Some(sr) = a["sample_rate"].as_str().and_then(|s| s.parse::<i64>().ok()) {
+                r.sample_rate_hz = sr;
+            }
+            if let Some(ch) = a["channels"].as_i64() {
+                r.channels = ch;
+            }
+            let bd = a["bits_per_sample"].as_i64().filter(|x| *x > 0).or_else(|| a["bits_per_raw_sample"].as_str().and_then(|s| s.parse::<i64>().ok()));
+            if let Some(bd) = bd {
+                r.bit_depth = bd;
+            }
+        }
+    }
+    Some(r)
+}
+
+fn read_tagged(p: &Path) -> Option<lofty::file::TaggedFile> {
+    let pr = Probe::open(p).ok()?;
+    let pr = pr.guess_file_type().ok()?;
+    pr.read().ok()
+}
+
+fn parse_file(p: &Path, ffprobe: &str) -> Result<Parsed, String> {
+    let ext = ext_lower(p);
+    let mut r = Parsed {
+        format: format_label(&ext),
+        codec: codec_guess(&ext).to_string(),
+        ..Default::default()
+    };
+    let mut ok = false;
+    if let Some(tagged) = read_tagged(p) {
+        ok = true;
+        let props = tagged.properties();
+        r.duration_ms = props.duration().as_millis() as i64;
+        if let Some(br) = props.audio_bitrate() {
+            r.bitrate_bps = br as i64 * 1000;
+        }
+        if let Some(sr) = props.sample_rate() {
+            r.sample_rate_hz = sr as i64;
+        }
+        if let Some(ch) = props.channels() {
+            r.channels = ch as i64;
+        }
+        if let Some(bd) = props.bit_depth() {
+            r.bit_depth = bd as i64;
+        }
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            if let Some(v) = tag.title() {
+                r.title = clean(v.to_string());
+            }
+            if let Some(v) = tag.artist() {
+                r.artist = clean(v.to_string());
+            }
+            if let Some(v) = tag.album() {
+                r.album = clean(v.to_string());
+            }
+            if let Some(v) = tag.genre() {
+                r.genre = clean(v.to_string());
+            }
+            r.year = tag.date().map(|d| d.year as i64).unwrap_or(0);
+            r.track_no = tag.track().map(|v| v as i64).unwrap_or(0);
+            r.disc_no = tag.disk().map(|v| v as i64).unwrap_or(0);
+            if r.title.is_empty() {
+                // 部分格式标题在别的 key 里（如 TIT2 已被映射，此处兜底 ItemKey::TrackTitle）
+                if let Some(v) = tag.get_string(ItemKey::TrackTitle) {
+                    r.title = clean(v.to_string());
+                }
+            }
+            if let Some(pic) = tag.pictures().first() {
+                let data = pic.data();
+                if !data.is_empty() && data.len() <= MAX_COVER_BYTES {
+                    r.cover = Some(data.to_vec());
+                    r.cover_mime = pic.mime_type().map(|m| m.to_string());
+                }
+            }
+        }
+        // MP4/M4A 容器里可能是 AAC 也可能是 ALAC：用 lofty 的 Mp4Properties 精确区分
+        if ext == "m4a" || ext == "mp4" {
+            if let Ok(mut f) = std::fs::File::open(p) {
+                if let Ok(mp4) = lofty::mp4::Mp4File::read_from(&mut f, lofty::config::ParseOptions::new()) {
+                    if let Some(codec) = mp4.properties().codec() {
+                        let c = match codec {
+                            lofty::mp4::Mp4Codec::AAC => "aac",
+                            lofty::mp4::Mp4Codec::ALAC => "alac",
+                            lofty::mp4::Mp4Codec::MP3 => "mp3",
+                            lofty::mp4::Mp4Codec::FLAC => "flac",
+                            _ => "",
+                        };
+                        if !c.is_empty() {
+                            r.codec = c.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !ok {
+        match probe_fallback(p, ffprobe) {
+            Some(fb) => {
+                // ffprobe 的标签/编码更准，直接采用
+                r = fb;
+            }
+            None => {
+                return Err("无法解析音频文件（lofty/ffprobe 都失败）".into());
+            }
+        }
+    }
+    if r.title.is_empty() {
+        let (t, a) = title_from_filename(p);
+        r.title = if t.is_empty() { "未知曲目".into() } else { t };
+        if r.artist.is_empty() {
+            r.artist = a;
+        }
+    }
+    Ok(r)
+}
+
+fn dir_cover(p: &Path, cache: &Mutex<HashMap<PathBuf, Option<(Vec<u8>, String)>>>) -> Option<(Vec<u8>, String)> {
+    let dir = p.parent()?.to_path_buf();
+    let mut g = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = g.get(&dir) {
+        return v.clone();
+    }
+    let mut found: Option<(Vec<u8>, String)> = None;
+    if let Ok(rd) = fs::read_dir(&dir) {
+        let mut names: HashMap<String, PathBuf> = HashMap::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            names.insert(name, e.path());
+        }
+        for want in DIR_COVER_NAMES {
+            if let Some(path) = names.get(*want) {
+                if let Ok(md) = fs::metadata(path) {
+                    if md.is_file() && md.len() > 0 && md.len() <= MAX_COVER_BYTES as u64 {
+                        if let Ok(bytes) = fs::read(path) {
+                            let mime = mime_guess::from_path(path).first_raw().unwrap_or("image/jpeg").to_string();
+                            found = Some((bytes, mime));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    g.insert(dir, found.clone());
+    found
+}
+
+#[derive(Clone)]
+struct Existing {
+    id: String,
+    mtime: i64,
+    size: i64,
+    missing: i64,
+}
+
+struct UpsertCtx<'a> {
+    tx: &'a Connection,
+    covers_dir: &'a Path,
+    now: i64,
+    artist_cache: HashMap<String, String>,
+    album_cache: HashMap<(String, String), String>,
+}
+
+impl<'a> UpsertCtx<'a> {
+    fn artist_id(&mut self, name: &str) -> rusqlite::Result<String> {
+        if let Some(id) = self.artist_cache.get(name) {
+            return Ok(id.clone());
+        }
+        let existing: Option<String> = self
+            .tx
+            .query_row("SELECT id FROM artists WHERE name = ?1", [name], |r| r.get(0))
+            .ok();
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                let id = Uuid::new_v4().simple().to_string();
+                self.tx.execute("INSERT INTO artists(id, name, created_at) VALUES (?1, ?2, ?3)", params![id, name, self.now])?;
+                id
+            }
+        };
+        self.artist_cache.insert(name.to_string(), id.clone());
+        Ok(id)
+    }
+
+    fn album_id(&mut self, name: &str, artist_name: &str, artist_id: &str, year: i64, cover_id: Option<&str>) -> rusqlite::Result<String> {
+        let key = (name.to_string(), artist_name.to_string());
+        if let Some(id) = self.album_cache.get(&key) {
+            if let Some(c) = cover_id {
+                let _ = self.tx.execute("UPDATE albums SET cover_id = ?1 WHERE id = ?2 AND (cover_id IS NULL OR cover_id = '')", params![c, id]);
+            }
+            return Ok(id.clone());
+        }
+        let existing: Option<(String, i64, Option<String>)> = self
+            .tx
+            .query_row("SELECT id, year, cover_id FROM albums WHERE name = ?1 AND artist_name = ?2", params![name, artist_name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .ok();
+        let id = match existing {
+            Some((id, old_year, old_cover)) => {
+                if year > 0 && old_year == 0 {
+                    let _ = self.tx.execute("UPDATE albums SET year = ?1 WHERE id = ?2", params![year, id]);
+                }
+                if let Some(c) = cover_id {
+                    if old_cover.as_deref().unwrap_or("").is_empty() {
+                        let _ = self.tx.execute("UPDATE albums SET cover_id = ?1 WHERE id = ?2", params![c, id]);
+                    }
+                }
+                id
+            }
+            None => {
+                let id = Uuid::new_v4().simple().to_string();
+                self.tx.execute(
+                    "INSERT INTO albums(id, name, artist_id, artist_name, year, cover_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![id, name, artist_id, artist_name, year, cover_id, self.now],
+                )?;
+                id
+            }
+        };
+        self.album_cache.insert(key, id.clone());
+        Ok(id)
+    }
+}
+
+pub fn get_status(state: &AppState) -> ScanStatus {
+    state.scan.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+/// 启动一次后台扫描（已在扫描中则忽略），返回是否成功启动
+pub fn spawn_scan(state: AppState) -> bool {
+    {
+        let mut st = state.scan.lock().unwrap_or_else(|e| e.into_inner());
+        if st.state == "scanning" {
+            return false;
+        }
+        let roots: Vec<String> = state.cfg.music_dirs.iter().map(|p| path_string(p)).collect();
+        *st = ScanStatus { state: "scanning".into(), started_at: now_secs(), roots, message: "正在扫描曲库…".into(), ..Default::default() };
+    }
+    tokio::task::spawn_blocking(move || {
+        let res = run_scan_sync(&state);
+        let mut st = state.scan.lock().unwrap_or_else(|e| e.into_inner());
+        st.finished_at = now_secs();
+        match res {
+            Ok(s) => {
+                st.state = "done".into();
+                st.total_found = s.total_found;
+                st.processed = s.processed;
+                st.added = s.added;
+                st.updated = s.updated;
+                st.moved = s.moved;
+                st.skipped = s.skipped;
+                st.missing = s.missing;
+                st.errors = s.errors;
+                st.message = format!(
+                    "扫描完成：共 {} 个文件，新增 {}，更新 {}（其中移动/改名保留 {}），跳过 {}，缺失 {}，失败 {}",
+                    s.total_found, s.added, s.updated, s.moved, s.skipped, s.missing, s.errors
+                );
+                tracing::info!("{}", st.message);
+            }
+            Err(e) => {
+                st.state = "failed".into();
+                st.message = format!("扫描失败：{e}");
+                tracing::error!("{}", st.message);
+            }
+        }
+    });
+    true
+}
+
+fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
+    let cfg = &state.cfg;
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for d in &cfg.music_dirs {
+        if d.is_dir() {
+            roots.push(fs::canonicalize(d).unwrap_or_else(|_| d.clone()));
+        } else {
+            tracing::warn!("音乐目录不存在，跳过：{}", path_string(d));
+        }
+    }
+    if roots.is_empty() {
+        return Err("没有可用的音乐目录：请用 --music-dirs 或 XC_MUSIC_DIRS 指定，且目录需存在".into());
+    }
+    let root_strings: Vec<String> = roots.iter().map(|r| path_string(r)).collect();
+    let root_lower: Vec<String> = root_strings.iter().map(|s| s.to_ascii_lowercase()).collect();
+
+    // 1) 收集音频文件
+    let mut entries: Vec<Entry> = Vec::new();
+    for root in &roots {
+        for e in WalkDir::new(root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                if e.depth() == 0 {
+                    return true;
+                }
+                let n = e.file_name().to_string_lossy();
+                !(n.starts_with('.') || n.starts_with('$') || n.eq_ignore_ascii_case("System Volume Information") || n.eq_ignore_ascii_case("#recycle"))
+            })
+            .flatten()
+        {
+            if !e.file_type().is_file() {
+                continue;
+            }
+            let p = e.path();
+            if !is_audio(p) {
+                continue;
+            }
+            let md = match e.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            let mtime = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+            entries.push(Entry { path: p.to_path_buf(), size: md.len() as i64, mtime });
+        }
+    }
+    let total_found = entries.len() as i64;
+    tracing::info!("扫描：找到 {} 个音频文件（{} 个目录）", total_found, roots.len());
+
+    // 2) 读现有索引
+    let existing: HashMap<String, Existing> = state
+        .db
+        .call(|c| {
+            let mut stmt = c.prepare("SELECT path, id, mtime, size_bytes, missing FROM tracks")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    Existing { id: r.get::<_, String>(1)?, mtime: r.get::<_, i64>(2)?, size: r.get::<_, i64>(3)?, missing: r.get::<_, i64>(4)? },
+                ))
+            })?;
+            let mut m = HashMap::new();
+            for row in rows {
+                let (k, v) = row?;
+                m.insert(k, v);
+            }
+            Ok(m)
+        })
+        .map_err(|e| format!("读取曲库索引失败: {e}"))?;
+
+    let mut to_parse: Vec<&Entry> = Vec::new();
+    let mut skipped = 0i64;
+    let mut seen: HashSet<String> = HashSet::with_capacity(entries.len());
+    for e in &entries {
+        let ps = path_string(&e.path);
+        seen.insert(ps.clone());
+        match existing.get(&ps) {
+            Some(x) if x.mtime == e.mtime && x.size == e.size => {
+                skipped += 1;
+            }
+            _ => to_parse.push(e),
+        }
+    }
+
+    // 3) 并行解析
+    let ffprobe = cfg.ffprobe.clone();
+    let dir_cache: Mutex<HashMap<PathBuf, Option<(Vec<u8>, String)>>> = Mutex::new(HashMap::new());
+    let parsed: Vec<Result<(PathBuf, i64, i64, Parsed), (PathBuf, String)>> = to_parse
+        .par_iter()
+        .map(|e| match parse_file(&e.path, &ffprobe) {
+            Ok(mut p) => {
+                if p.cover.is_none() {
+                    if let Some((bytes, mime)) = dir_cover(&e.path, &dir_cache) {
+                        p.cover = Some(bytes);
+                        p.cover_mime = Some(mime);
+                    }
+                }
+                Ok((e.path.clone(), e.size, e.mtime, p))
+            }
+            Err(msg) => Err((e.path.clone(), msg)),
+        })
+        .collect();
+
+    let processed = parsed.len() as i64;
+    let mut summary = Summary { total_found, processed, skipped, ..Default::default() };
+
+    // 4) 写库（单事务）
+    let covers_dir = state.covers_dir();
+    let res: rusqlite::Result<()> = state.db.call(|conn| {
+        let tx = conn.transaction()?;
+        let now = now_secs();
+        let mut ctx = UpsertCtx {
+            tx: &tx,
+            covers_dir: &covers_dir,
+            now,
+            artist_cache: HashMap::new(),
+            album_cache: HashMap::new(),
+        };
+        for item in &parsed {
+            let (path, size, mtime, p) = match item {
+                Ok(x) => x,
+                Err((path, msg)) => {
+                    tracing::warn!("解析失败 {}：{}", path_string(path), msg);
+                    summary.errors += 1;
+                    continue;
+                }
+            };
+            let ps = path_string(path);
+            let artist_name = if p.artist.trim().is_empty() { UNKNOWN_ARTIST.to_string() } else { p.artist.clone() };
+            let album_name = if p.album.trim().is_empty() { UNKNOWN_ALBUM.to_string() } else { p.album.clone() };
+            let cover_id = match &p.cover {
+                Some(bytes) => store_cover(&tx, ctx.covers_dir, bytes, p.cover_mime.as_deref()),
+                None => None,
+            };
+            let artist_id = ctx.artist_id(&artist_name)?;
+            let album_id = ctx.album_id(&album_name, &artist_name, &artist_id, p.year, cover_id.as_deref())?;
+            let pid = pid_of(p);
+
+            match existing.get(&ps) {
+                Some(x) => {
+                    ctx.tx.execute(
+                        "UPDATE tracks SET pid=?2, title=?3, artist_id=?4, artist_name=?5, album_id=?6, album_name=?7, track_no=?8, disc_no=?9, year=?10, genre=?11, duration_ms=?12, format=?13, codec=?14, bitrate_bps=?15, sample_rate_hz=?16, channels=?17, bit_depth=?18, size_bytes=?19, mtime=?20, cover_id=COALESCE(?21, cover_id), missing=0, updated_at=?22 WHERE id=?1",
+                        params![
+                            x.id, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
+                            p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
+                            size, mtime, cover_id, now
+                        ],
+                    )?;
+                    summary.updated += 1;
+                }
+                None => {
+                    // 搬家/改名检测：PID 相同且旧路径已不存在（或已被标缺失）的曲目，保留原 id 与收藏/历史
+                    let mut moved_id: Option<String> = None;
+                    if !pid.is_empty() {
+                        let mut stmt = ctx.tx.prepare("SELECT id, path, missing FROM tracks WHERE pid = ?1")?;
+                        let cands: Vec<(String, String, i64)> = stmt
+                            .query_map([&pid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                            .flatten()
+                            .collect();
+                        for (id, old_path, missing) in cands {
+                            if !existing.contains_key(&old_path) {
+                                continue;
+                            }
+                            if missing != 0 || !Path::new(&old_path).exists() {
+                                moved_id = Some(id);
+                                break;
+                            }
+                        }
+                    }
+                    match moved_id {
+                        Some(id) => {
+                            ctx.tx.execute(
+                                "UPDATE tracks SET path=?2, pid=?3, title=?4, artist_id=?5, artist_name=?6, album_id=?7, album_name=?8, track_no=?9, disc_no=?10, year=?11, genre=?12, duration_ms=?13, format=?14, codec=?15, bitrate_bps=?16, sample_rate_hz=?17, channels=?18, bit_depth=?19, size_bytes=?20, mtime=?21, cover_id=COALESCE(?22, cover_id), missing=0, updated_at=?23 WHERE id=?1",
+                                params![
+                                    id, ps, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
+                                    p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
+                                    size, mtime, cover_id, now
+                                ],
+                            )?;
+                            summary.moved += 1;
+                            summary.updated += 1;
+                        }
+                        None => {
+                            let id = Uuid::new_v4().simple().to_string();
+                            ctx.tx.execute(
+                                "INSERT INTO tracks(id, path, pid, title, artist_id, artist_name, album_id, album_name, track_no, disc_no, year, genre, duration_ms, format, codec, bitrate_bps, sample_rate_hz, channels, bit_depth, size_bytes, mtime, cover_id, missing, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,0,?23,?23)",
+                                params![
+                                    id, ps, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
+                                    p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
+                                    size, mtime, cover_id, now
+                                ],
+                            )?;
+                            summary.added += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5) 缺失对账：只对「本次实际扫到文件」的根目录标记缺失，未挂载/不存在的根目录不动
+        let mut stmt = tx.prepare("SELECT id, path, missing FROM tracks WHERE missing = 0")?;
+        let all: Vec<(String, String, i64)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.flatten().collect();
+        stmt.finalize()?;
+        let mut mark: Vec<String> = Vec::new();
+        for (id, path, _) in &all {
+            let lower = path.to_ascii_lowercase();
+            let in_scanned_root = root_lower.iter().any(|r| {
+                lower.starts_with(r.as_str()) && lower.as_bytes().get(r.len()).map(|b| *b == b'\\' || *b == b'/').unwrap_or(false)
+            });
+            if in_scanned_root && !seen.contains(path) {
+                mark.push(id.clone());
+            }
+        }
+        for id in &mark {
+            tx.execute("UPDATE tracks SET missing = 1, updated_at = ?2 WHERE id = ?1", params![id, now])?;
+        }
+        summary.missing = mark.len() as i64;
+        // 之前缺失（missing=1）、本次文件又在了（未变化被跳过的那批）：恢复 missing=0
+        for (path, ex) in &existing {
+            if ex.missing != 0 && seen.contains(path) {
+                tx.execute("UPDATE tracks SET missing = 0, updated_at = ?2 WHERE id = ?1", params![ex.id, now])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    });
+    res.map_err(|e| format!("写入数据库失败: {e}"))?;
+    Ok(summary)
+}
+
+/// 供 API 使用的简单统计
+pub fn library_stats(conn: &Connection) -> rusqlite::Result<(i64, i64, i64)> {
+    let tracks: i64 = conn.query_row("SELECT COUNT(*) FROM tracks WHERE missing = 0", [], |r| r.get(0))?;
+    let albums: i64 = conn.query_row("SELECT COUNT(*) FROM albums a WHERE EXISTS(SELECT 1 FROM tracks t WHERE t.album_id = a.id AND t.missing = 0)", [], |r| r.get(0))?;
+    let artists: i64 = conn.query_row("SELECT COUNT(*) FROM artists a WHERE EXISTS(SELECT 1 FROM tracks t WHERE t.artist_id = a.id AND t.missing = 0)", [], |r| r.get(0))?;
+    Ok((tracks, albums, artists))
+}

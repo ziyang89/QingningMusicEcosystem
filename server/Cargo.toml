@@ -1,0 +1,39 @@
+[package]
+name = "xiaocheng-music"
+version = "0.1.0"
+edition = "2021"
+description = "小橙音乐 · 自建 NAS 音乐服务端（开发代号，与青柠音乐隔离）"
+license = "CC-BY-SA-4.0"
+
+[[bin]]
+name = "xiaocheng-music"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bytes = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+lofty = "0.26"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
+argon2 = "0.6"
+sha2 = "0.11"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+walkdir = "3"
+rayon = "1"
+clap = { version = "4", features = ["derive", "env"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+mime_guess = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

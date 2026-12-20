@@ -230,6 +230,14 @@ console.log('settings:', await page.evaluate(() => JSON.stringify({
   sw: document.getElementById('setAutoTranscode').getAttribute('aria-checked'),
   active: (document.querySelector('.nav-item[aria-current="page"]') || {}).id,
 })));
+console.log('accounts:', await page.evaluate(() => JSON.stringify({
+  adminUi: !!document.getElementById('acctList'),
+  items: document.querySelectorAll('.acct-item').length,
+  addBtn: !!document.getElementById('newUserAdd'),
+  nick: (document.getElementById('setNickname') || {}).value,
+  topName: document.getElementById('userName').textContent,
+  holes: document.querySelectorAll('.disc-hole, .vinyl-spindle').length,
+})));
 await page.evaluate(() => {
   document.querySelector('.seg-b[data-bitrate="256"]').click();
   document.getElementById('setAutoTranscode').click();

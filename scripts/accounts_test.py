@@ -1,0 +1,87 @@
+import subprocess, time, json, urllib.request, urllib.error, os, shutil, sys
+ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.chdir(ROOT)
+EXE=os.path.join(ROOT,'server','target','release','qingning-music.exe')
+dd='.hallmark/acctdata'
+if os.path.isdir(dd): shutil.rmtree(dd)
+port=58312; base=f'http://127.0.0.1:{port}'
+env=dict(os.environ, QN_BIND=f'127.0.0.1:{port}', QN_DATA_DIR=dd, QN_MUSIC_DIRS='testdata/music', QN_ADMIN_PASSWORD='test1234', QN_SCAN_ON_START='true')
+def call(method, path, token=None, body=None):
+    r=urllib.request.Request(base+path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={'Content-Type':'application/json', **({'Authorization':'Bearer '+token} if token else {})})
+    try:
+        with urllib.request.urlopen(r, timeout=30) as x: return x.status, json.loads(x.read().decode())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode())
+ok=0; bad=0
+def chk(name, cond, info=''):
+    global ok,bad
+    if cond: ok+=1; print('  PASS', name)
+    else: bad+=1; print('  FAIL', name, info)
+log=open('.hallmark/acct-server.log','w')
+p=subprocess.Popen([EXE], env=env, stdout=log, stderr=subprocess.STDOUT)
+try:
+    for _ in range(60):
+        try: call('GET','/api/v1/health'); break
+        except Exception: time.sleep(0.2)
+    _, j=call('POST','/api/v1/auth/login', body={'username':'admin','password':'test1234'}); adm=j['data']['token']
+    chk('login user has displayName/avatar', j['data']['user'].get('displayName')=='admin' and 'avatar' in j['data']['user'], str(j['data']['user']))
+    # wait scan
+    for _ in range(80):
+        _, s=call('GET','/api/v1/library/status', adm)
+        if s['data']['state']!='scanning': break
+        time.sleep(0.2)
+    _, tr=call('GET','/api/v1/tracks?size=20', adm); tracks=tr['data']['list']; t1, t2 = tracks[0]['id'], tracks[1]['id']
+    # admin creates bob
+    st, j=call('POST','/api/v1/users', adm, {'username':'bob','password':'bob12345','displayName':'小鲍'})
+    chk('admin create user', st==200 and j['data']['user']['username']=='bob' and j['data']['user']['displayName']=='小鲍' and j['data']['user']['isAdmin']==False, str(j)[:200])
+    bob_id=j['data']['user']['id']
+    st, j=call('POST','/api/v1/users', adm, {'username':'bob','password':'bob12345'}); chk('duplicate username rejected', st==400, f'{st} {j}')
+    st, j=call('POST','/api/v1/users', adm, {'username':'x','password':'bob12345'}); chk('short username rejected', st==400, f'{st} {j}')
+    st, j=call('POST','/api/v1/users', adm, {'username':'carl','password':'123'}); chk('short password rejected', st==400, f'{st} {j}')
+    st, j=call('POST','/api/v1/users', adm, {'username':'bad name','password':'123456'}); chk('space in username rejected', st==400, f'{st} {j}')
+    # bob login
+    _, j=call('POST','/api/v1/auth/login', body={'username':'bob','password':'bob12345'}); bob=j['data']['token']
+    chk('bob login', bool(bob))
+    st, j=call('POST','/api/v1/users', bob, {'username':'eve','password':'eve12345'}); chk('non-admin cannot create user (403)', st==403, f'{st} {j}')
+    st, j=call('GET','/api/v1/users', bob); chk('non-admin cannot list users (403)', st==403, f'{st} {j}')
+    st, j=call('DELETE', f'/api/v1/users/{bob_id}', bob); chk('non-admin cannot delete user (403)', st==403, f'{st} {j}')
+    # profile
+    av='data:image/png;base64,'+('A'*120)
+    st, j=call('POST','/api/v1/me/profile', bob, {'displayName':'鲍勃','avatar':av})
+    chk('bob updates own profile', st==200 and j['data']['user']['displayName']=='鲍勃' and j['data']['user']['avatar']==av, str(j)[:160])
+    st, j=call('POST','/api/v1/me/profile', bob, {'displayName':'x'*40}); chk('long displayName rejected', st==400, f'{st}')
+    st, j=call('POST','/api/v1/me/profile', bob, {'avatar':'data:text/html;base64,AAAA'}); chk('non-image avatar rejected', st==400, f'{st}')
+    # favorites / history isolation
+    call('POST', f'/api/v1/favorites/{t1}', adm); call('POST', f'/api/v1/favorites/{t2}', bob)
+    _, fa=call('GET','/api/v1/favorites', adm); _, fb=call('GET','/api/v1/favorites', bob)
+    chk('favorites isolated per account', [x['id'] for x in fa['data']['list']]==[t1] and [x['id'] for x in fb['data']['list']]==[t2], f"{fa['data']['list']} | {fb['data']['list']}")
+    call('POST', f'/api/v1/history/{t2}', adm); call('POST', f'/api/v1/history/{t1}', bob)
+    _, ha=call('GET','/api/v1/history', adm); _, hb=call('GET','/api/v1/history', bob)
+    chk('history isolated per account', [x['id'] for x in ha['data']['list']]==[t2] and [x['id'] for x in hb['data']['list']]==[t1], f"{[x['id'] for x in ha['data']['list']]} | {[x['id'] for x in hb['data']['list']]}")
+    _, ta=call('GET','/api/v1/tracks?size=20', bob); chk('library shared (same track count)', ta['data']['total']==tr['data']['total'], f"{ta['data']['total']} vs {tr['data']['total']}")
+    # users list shows counts
+    _, ul=call('GET','/api/v1/users', adm); ub=[u for u in ul['data']['users'] if u['id']==bob_id][0]
+    chk('users list counts/profile', ub['favoriteCount']==1 and ub['playCount']==1 and ub['displayName']=='鲍勃' and ub['avatar'].startswith('data:image/png'), str(ub)[:160])
+    # role change
+    st, j=call('POST', f'/api/v1/users/{bob_id}/role', adm, {'isAdmin':True}); chk('promote bob', st==200 and j['data']['user']['isAdmin']==True, f'{st} {j}')
+    st, j=call('POST','/api/v1/users', bob, {'username':'eve','password':'eve12345'}); chk('promoted bob can create user', st==200, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{bob_id}/role', bob, {'isAdmin':False}); chk('cannot change own role', st==400, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{bob_id}/role', adm, {'isAdmin':False}); chk('demote bob', st==200 and j['data']['user']['isAdmin']==False, f'{st}')
+    # reset password revokes sessions
+    st, j=call('POST', f'/api/v1/users/{bob_id}/password', adm, {'password':'newpass99'}); chk('admin resets bob password', st==200, f'{st} {j}')
+    st, j=call('GET','/api/v1/me', bob); chk('bob old session revoked after reset (401)', st==401, f'{st}')
+    st, j=call('POST','/api/v1/auth/login', body={'username':'bob','password':'newpass99'}); chk('bob login with new password', st==200, f'{st}'); bob=j['data']['token']
+    # admin cannot delete self
+    _, me=call('GET','/api/v1/me', adm); admin_id=me['data']['user']['id']
+    st, j=call('DELETE', f'/api/v1/users/{admin_id}', adm); chk('admin cannot delete self', st==400, f'{st}')
+    st, j=call('POST', f'/api/v1/users/{admin_id}/role', adm, {'isAdmin':False}); chk('admin cannot change own role', st==400, f'{st}')
+    # delete bob
+    st, j=call('DELETE', f'/api/v1/users/{bob_id}', adm); chk('admin deletes bob', st==200, f'{st} {j}')
+    st, j=call('GET','/api/v1/me', bob); chk('deleted bob session invalid', st==401, f'{st}')
+    st, j=call('POST','/api/v1/auth/login', body={'username':'bob','password':'newpass99'}); chk('deleted bob cannot login', st==401, f'{st}')
+    print(f'结果：PASS {ok} / FAIL {bad}')
+finally:
+    p.terminate()
+    try: p.wait(timeout=5)
+    except Exception: p.kill()
+    log.close()

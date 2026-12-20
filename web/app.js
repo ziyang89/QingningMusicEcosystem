@@ -438,6 +438,29 @@
     } catch (e) { toast(e.message); }
   }
 
+  /* 把用户选的图片居中裁成正方形并缩到 size×size，返回 JPEG data URL（头像上传用） */
+  function resizeAvatar(file, size) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas');
+          c.width = size; c.height = size;
+          const x = c.getContext('2d');
+          const s = Math.min(img.naturalWidth || size, img.naturalHeight || size);
+          const sx = ((img.naturalWidth || size) - s) / 2;
+          const sy = ((img.naturalHeight || size) - s) / 2;
+          x.drawImage(img, sx, sy, s, s, 0, 0, size, size);
+          URL.revokeObjectURL(url);
+          resolve(c.toDataURL('image/jpeg', 0.86));
+        } catch (err) { URL.revokeObjectURL(url); reject(err); }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('无法读取这张图片')); };
+      img.src = url;
+    });
+  }
+
   // ------------------------------------------------------------ 播放页
   function syncPlayerFav(t) {
     const on = !!(t && state.favs.has(t.id));
@@ -619,11 +642,31 @@
     document.title = '登录 - 青柠音乐';
     $('loginUser').focus();
   }
+  function userDisplayName(u) {
+    if (!u) return '';
+    return String(u.displayName || u.username || '').trim();
+  }
+  /* 头像：有自定义头像用图片，否则用昵称首字 + 渐变小圆 */
+  function avatarHtml(u, cls) {
+    const name = userDisplayName(u) || '?';
+    if (u && u.avatar) return '<span class="' + cls + '"><img src="' + esc(u.avatar) + '" alt=""></span>';
+    return '<span class="' + cls + '" aria-hidden="true">' + esc(name.charAt(0).toUpperCase() || '?') + '</span>';
+  }
+  function applyUserChip() {
+    const u = state.user || {};
+    const name = userDisplayName(u);
+    const nm = $('userName');
+    if (nm) nm.textContent = name;
+    const av = $('userAvatar');
+    if (av) {
+      if (u.avatar) av.innerHTML = '<img src="' + esc(u.avatar) + '" alt="">';
+      else av.textContent = (name || '?').trim().charAt(0).toUpperCase() || '?';
+    }
+  }
   function showApp() {
     $('loginView').classList.add('hidden');
     $('appView').classList.remove('hidden');
-    $('userName').textContent = state.user ? state.user.username : '';
-    $('userAvatar').textContent = state.user && state.user.username ? state.user.username.trim().charAt(0).toUpperCase() : '?';
+    applyUserChip();
   }
   async function doLogin(ev) {
     if (ev) ev.preventDefault();
@@ -652,7 +695,16 @@
     localStorage.removeItem(TOKEN_KEY);
     audio.pause();
     audio.removeAttribute('src');
+    if (state.playerOpen) closePlayer();
     state.queue = []; state.qIndex = -1;
+    // 换账号登录时不带上一个账号的收藏、最近播放与首页推荐
+    state.favs = new Set();
+    state.recentTracks = [];
+    state.homeTracks = [];
+    state.homeAlbums = [];
+    state.homeChip = 'all';
+    state.viewTracks = [];
+    state.lyricsCache.clear();
     resetPlayerUi();
     showLogin();
   }
@@ -1012,13 +1064,25 @@
   }
 
   /* 推荐歌曲：收藏优先，其次无损，其余补齐；每组内打散后取前 6 首 */
+  /* 首页「为你推荐」按账号来：收藏优先 → 最近常听的歌手 → 其它无损 → 其余；不足 6 首再用最近听过的与整库补齐 */
   function pickRecSlides(tracks) {
     const arr = tracks || [];
     if (!arr.length) return [];
+    const recent = state.recentTracks || [];
+    const recentIds = new Set(recent.map((t) => t.id));
+    const tasteArtists = new Set(recent.map((t) => (t.artist || '').trim()).filter(Boolean));
     const favs = arr.filter((t) => state.favs.has(t.id));
-    const lossless = arr.filter((t) => !state.favs.has(t.id) && isLossless(t));
-    const rest = arr.filter((t) => !state.favs.has(t.id) && !isLossless(t));
-    return shuffleCopy(favs).concat(shuffleCopy(lossless), shuffleCopy(rest)).slice(0, 6);
+    const favIds = new Set(favs.map((t) => t.id));
+    const taste = arr.filter((t) => !favIds.has(t.id) && !recentIds.has(t.id) && tasteArtists.has((t.artist || '').trim()));
+    const tasteIds = new Set(taste.map((t) => t.id));
+    const lossless = arr.filter((t) => !favIds.has(t.id) && !tasteIds.has(t.id) && !recentIds.has(t.id) && isLossless(t));
+    const lossIds = new Set(lossless.map((t) => t.id));
+    const rest = arr.filter((t) => !favIds.has(t.id) && !tasteIds.has(t.id) && !lossIds.has(t.id) && !recentIds.has(t.id));
+    const out = shuffleCopy(favs).concat(shuffleCopy(taste), shuffleCopy(lossless), shuffleCopy(rest));
+    const seen = new Set(out.map((t) => t.id));
+    for (const t of shuffleCopy(arr.filter((x) => recentIds.has(x.id)))) { if (out.length >= 6) break; if (!seen.has(t.id)) { out.push(t); seen.add(t.id); } }
+    for (const t of shuffleCopy(arr)) { if (out.length >= 6) break; if (!seen.has(t.id)) { out.push(t); seen.add(t.id); } }
+    return out.slice(0, 6);
   }
 
   const REC_INTERVAL = 6000;
@@ -1845,28 +1909,31 @@
     document.title = '设置 - 青柠音乐';
     $('content').innerHTML = '<p class="loading" role="status">正在读取设置…</p>';
     try {
-      const [health, me, stats, st, dirsD, en] = await Promise.all([
+      const wantUsers = !!(state.user && state.user.isAdmin);
+      const [health, me, stats, st, dirsD, en, usersD] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         api('/api/v1/library/stats').catch(() => state.stats),
         api('/api/v1/library/status').catch(() => null),
         api('/api/v1/library/dirs').catch(() => null),
         api('/api/v1/library/enrich/status').catch(() => null),
+        wantUsers ? api('/api/v1/users').catch(() => null) : Promise.resolve(null),
       ]);
       state.health = health;
-      renderSettings(health, me, stats, st, dirsD, en);
+      if (me && me.user) { state.user = me.user; applyUserChip(); }
+      renderSettings(health, me, stats, st, dirsD, en, usersD);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
       $('content').innerHTML = '<section class="view">' + emptyHtml('note', '设置读取失败', e.message) + '</section>';
     }
   }
 
-  function renderSettings(health, me, stats, st, dirsD, en) {
+  function renderSettings(health, me, stats, st, dirsD, en, usersD) {
     const user = (me && me.user) || state.user || {};
+    const isAdmin = !!user.isAdmin;
     const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
     const p = state.prefs;
     const sts = stats || state.stats || {};
-    const initial = (user.username || '?').trim().charAt(0).toUpperCase() || '?';
     const role = user.isAdmin ? '管理员' : '普通用户';
     const favCount = (me && typeof me.favoriteCount === 'number') ? me.favoriteCount : state.favs.size;
     const dirHtml = dirList.length
@@ -1884,15 +1951,50 @@
     ].map(([k, v]) => '<div class="set-stat"><b>' + esc(v) + '</b><span>' + esc(k) + '</span></div>').join('');
     const segs = BITRATES.map((b) => '<button type="button" class="seg-b" data-bitrate="' + b + '" aria-pressed="' + (p.bitrate === b) + '">' + b + '</button>').join('');
     const kv = (k, v) => '<div class="set-row"><span class="set-k">' + esc(k) + '</span><span class="set-v">' + esc(v) + '</span></div>';
+    // 账号管理：只有管理员才渲染（服务端同样只允许管理员调用 /api/v1/users 相关接口）
+    let adminHtml = '';
+    if (isAdmin) {
+      const users = (usersD && usersD.users) || [];
+      const rows = users.map((u) => {
+        const self = u.id === user.id;
+        const dn = userDisplayName(u);
+        return '<div class="acct-item" data-user-row="' + esc(u.id) + '">'
+          + avatarHtml(u, 'acct-av')
+          + '<div class="acct-main"><b>' + esc(dn) + (self ? '（我）' : '') + '</b><span>@' + esc(u.username) + ' · 收藏 ' + fmtNum(u.favoriteCount || 0) + ' 首 · 播放 ' + fmtNum(u.playCount || 0) + ' 次'
+          + (u.lastSeenAt ? ' · 最近活跃 ' + esc(agoText(u.lastSeenAt)) : ' · 还没登录过') + '</span></div>'
+          + '<span class="acct-role' + (u.isAdmin ? '' : ' is-user') + '">' + (u.isAdmin ? '管理员' : '普通用户') + '</span>'
+          + (self ? '' : '<div class="acct-ops">'
+            + '<button type="button" class="set-btn" data-user-role="' + esc(u.id) + '" data-to-admin="' + (u.isAdmin ? '0' : '1') + '"><span>' + (u.isAdmin ? '取消管理员' : '设为管理员') + '</span></button>'
+            + '<button type="button" class="set-btn" data-user-pw="' + esc(u.id) + '" data-username="' + esc(u.username) + '"><span>重置密码</span></button>'
+            + '<button type="button" class="set-btn is-danger" data-user-del="' + esc(u.id) + '" data-username="' + esc(u.username) + '"><span>删除</span></button>'
+            + '</div>')
+          + '</div>';
+      }).join('');
+      adminHtml = '<div class="set-row set-row--col"><div class="k"><b>账号管理</b><span>曲库对所有账号共享；收藏、播放记录和首页「为你推荐」按账号分别保存。只有管理员可以新增账号、重置密码、改角色和删除账号</span></div>'
+        + '<div class="acct-list" id="acctList">' + (rows || '<div class="set-empty">还没有账号</div>') + '</div>'
+        + '<div class="acct-add"><div class="acct-add-row">'
+        + '<input id="newUserName" class="set-input" type="text" maxlength="24" placeholder="用户名（登录用，2–24 位）" autocomplete="off" spellcheck="false" aria-label="新账号用户名">'
+        + '<input id="newDisplayName" class="set-input" type="text" maxlength="24" placeholder="昵称（可选）" autocomplete="off" aria-label="新账号昵称">'
+        + '<input id="newUserPass" class="set-input" type="password" maxlength="64" placeholder="初始密码（至少 6 位）" autocomplete="new-password" aria-label="新账号初始密码">'
+        + '</div><div class="acct-add-row"><label class="acct-check"><input type="checkbox" id="newUserAdmin"><span>设为管理员</span></label>'
+        + '<button type="button" class="set-btn" id="newUserAdd"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>新增账号</span></button></div></div></div>';
+    }
 
     $('content').innerHTML = '<section class="view" id="view-settings">'
       + '<div class="set-head"><h1>设置</h1><p>账号、播放偏好、曲库与本地服务信息</p></div>'
       + '<div class="set">'
 
-      + '<section class="set-card" aria-labelledby="setHAccount"><div class="set-h"><h2 id="setHAccount">账号</h2></div><div class="set-list">'
-      + '<div class="set-row"><span class="set-av" aria-hidden="true">' + esc(initial) + '</span>'
-      + '<div class="k"><b>' + esc(user.username || '未登录') + '</b><span>' + esc(role) + ' · 已收藏 ' + fmtNum(favCount) + ' 首</span></div>'
-      + '<div class="v"><button type="button" class="set-btn" id="setLogout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button></div></div>'
+      + '<section class="set-card" aria-labelledby="setHAccount"><div class="set-h"><h2 id="setHAccount">账号</h2><span class="s">' + (isAdmin ? '管理员可在这里新增和管理账号' : '每个人都可以设置自己的头像和昵称') + '</span></div><div class="set-list">'
+      + '<div class="set-row"><div class="set-profile">' + avatarHtml(user, 'set-av')
+      + '<div class="set-profile-info"><div class="set-profile-row">'
+      + '<input id="setNickname" class="set-input" type="text" maxlength="24" value="' + esc(userDisplayName(user)) + '" placeholder="昵称" aria-label="昵称" autocomplete="off">'
+      + '<button type="button" class="set-btn" id="setNickSave"><span>保存昵称</span></button></div>'
+      + '<span class="set-profile-role">@' + esc(user.username || '未登录') + ' · ' + esc(role) + ' · 已收藏 ' + fmtNum(favCount) + ' 首</span></div>'
+      + '<div class="v"><button type="button" class="set-btn" id="setAvatarPick"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>' + (user.avatar ? '更换头像' : '设置头像') + '</span></button>'
+      + (user.avatar ? '<button type="button" class="set-btn" id="setAvatarClear"><span>移除头像</span></button>' : '')
+      + '<button type="button" class="set-btn" id="setLogout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button></div>'
+      + '<input type="file" id="setAvatarFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></div></div>'
+      + adminHtml
       + '</div></section>'
 
       + '<section class="set-card" aria-labelledby="setHPlay"><div class="set-h"><h2 id="setHPlay">播放</h2><span class="s">保存在这台设备的浏览器里</span></div><div class="set-list">'
@@ -1989,6 +2091,108 @@
       $('content').querySelectorAll('.seg-b[data-bitrate]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       toast('转码码率：' + state.prefs.bitrate + ' kbps');
     }));
+    // 个人资料：昵称
+    const nickInput = $('setNickname');
+    const nickBtn = $('setNickSave');
+    const saveNick = async () => {
+      const displayName = ((nickInput && nickInput.value) || '').trim();
+      if (nickBtn) nickBtn.disabled = true;
+      try {
+        const d = await api('/api/v1/me/profile', { method: 'POST', body: { displayName } });
+        state.user = d.user;
+        applyUserChip();
+        toast('昵称已保存');
+        await loadSettings();
+      } catch (e) { toast(e.message); if (nickBtn) nickBtn.disabled = false; }
+    };
+    if (nickBtn) nickBtn.addEventListener('click', saveNick);
+    if (nickInput) nickInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveNick(); } });
+    // 个人资料：头像（本地裁成 160×160 再上传，服务端存成压缩后的 data URL）
+    const avPick = $('setAvatarPick');
+    const avFile = $('setAvatarFile');
+    if (avPick && avFile) avPick.addEventListener('click', () => avFile.click());
+    if (avFile) avFile.addEventListener('change', async () => {
+      const f = avFile.files && avFile.files[0];
+      if (!f) return;
+      if (!/^image\//.test(f.type || '')) { toast('请选择图片文件（PNG / JPEG / WebP）'); avFile.value = ''; return; }
+      if (f.size > 8 * 1024 * 1024) { toast('图片太大，请选择 8MB 以内的图片'); avFile.value = ''; return; }
+      try {
+        const dataUrl = await resizeAvatar(f, 160);
+        const d = await api('/api/v1/me/profile', { method: 'POST', body: { avatar: dataUrl } });
+        state.user = d.user;
+        applyUserChip();
+        toast('头像已更新');
+        await loadSettings();
+      } catch (e) { toast(e.message || '头像处理失败'); }
+      avFile.value = '';
+    });
+    const avClear = $('setAvatarClear');
+    if (avClear) avClear.addEventListener('click', async () => {
+      try {
+        const d = await api('/api/v1/me/profile', { method: 'POST', body: { avatar: '' } });
+        state.user = d.user;
+        applyUserChip();
+        toast('已移除头像');
+        await loadSettings();
+      } catch (e) { toast(e.message); }
+    });
+    // 管理员：新增账号 / 改角色 / 重置密码 / 删除
+    const newUserAdd = $('newUserAdd');
+    const addUser = async () => {
+      const username = (($('newUserName') || {}).value || '').trim();
+      const displayName = (($('newDisplayName') || {}).value || '').trim();
+      const password = ($('newUserPass') || {}).value || '';
+      const asAdmin = !!(($('newUserAdmin') || {}).checked);
+      if (!username) { toast('请输入用户名'); if ($('newUserName')) $('newUserName').focus(); return; }
+      if (password.length < 6) { toast('初始密码至少 6 位'); if ($('newUserPass')) $('newUserPass').focus(); return; }
+      if (newUserAdd) newUserAdd.disabled = true;
+      try {
+        await api('/api/v1/users', { method: 'POST', body: { username, displayName, password, isAdmin: asAdmin } });
+        toast('已新增账号「' + username + '」');
+        await loadSettings();
+      } catch (e) { toast(e.message); if (newUserAdd) newUserAdd.disabled = false; }
+    };
+    if (newUserAdd) newUserAdd.addEventListener('click', addUser);
+    ['newUserName', 'newDisplayName', 'newUserPass'].forEach((id) => {
+      const el = $(id);
+      if (el) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addUser(); } });
+    });
+    const acctList = $('acctList');
+    if (acctList) acctList.addEventListener('click', async (e) => {
+      const roleB = e.target.closest('[data-user-role]');
+      if (roleB) {
+        const makeAdmin = roleB.dataset.toAdmin === '1';
+        roleB.disabled = true;
+        try {
+          await api('/api/v1/users/' + encodeURIComponent(roleB.dataset.userRole) + '/role', { method: 'POST', body: { isAdmin: makeAdmin } });
+          toast(makeAdmin ? '已设为管理员' : '已取消管理员');
+          await loadSettings();
+        } catch (err) { toast(err.message); roleB.disabled = false; }
+        return;
+      }
+      const pwB = e.target.closest('[data-user-pw]');
+      if (pwB) {
+        const pw = window.prompt('为「' + pwB.dataset.username + '」设置新密码（6–64 位）：', '');
+        if (pw === null) return;
+        if (pw.length < 6) { toast('密码至少 6 位'); return; }
+        try {
+          await api('/api/v1/users/' + encodeURIComponent(pwB.dataset.userPw) + '/password', { method: 'POST', body: { password: pw } });
+          toast('已重置「' + pwB.dataset.username + '」的密码，旧登录已失效');
+        } catch (err) { toast(err.message); }
+        return;
+      }
+      const delB = e.target.closest('[data-user-del]');
+      if (delB) {
+        if (!window.confirm('删除账号「' + delB.dataset.username + '」？它的收藏与播放记录会一并删除，曲库文件不受影响。')) return;
+        delB.disabled = true;
+        try {
+          await api('/api/v1/users/' + encodeURIComponent(delB.dataset.userDel), { method: 'DELETE' });
+          toast('已删除账号「' + delB.dataset.username + '」');
+          await loadSettings();
+        } catch (err) { toast(err.message); delB.disabled = false; }
+      }
+    });
+
     const so = $('setLogout');
     if (so) so.addEventListener('click', () => logout(false));
     const sc = $('setScan');

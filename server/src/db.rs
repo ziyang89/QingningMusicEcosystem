@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   is_admin INTEGER NOT NULL DEFAULT 0,
+  display_name TEXT NOT NULL DEFAULT '',
+  avatar TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
 
@@ -113,10 +115,36 @@ CREATE TABLE IF NOT EXISTS play_history (
 CREATE INDEX IF NOT EXISTS idx_history_user ON play_history(user_id, played_at DESC);
 "#;
 
+fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    let sql = format!("PRAGMA table_info({table})");
+    let Ok(mut stmt) = conn.prepare(&sql) else { return false };
+    let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(1)) else { return false };
+    let mut found = false;
+    for name in rows.flatten() {
+        if name == column {
+            found = true;
+        }
+    }
+    found
+}
+
+/// 老库增量迁移：CREATE TABLE IF NOT EXISTS 不会给已有表补列，这里逐列检查后 ALTER
+fn migrate(conn: &Connection) {
+    for (table, col, ddl) in [
+        ("users", "display_name", "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"),
+        ("users", "avatar", "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"),
+    ] {
+        if !has_column(conn, table, col) {
+            let _ = conn.execute(ddl, []);
+        }
+    }
+}
+
 impl Db {
     pub fn open(path: &std::path::Path) -> anyhow::Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn);
         Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
 

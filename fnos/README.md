@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.5`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.6`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
@@ -63,6 +63,11 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.6 更新记录（2026-12-20）
+
+- **多账号系统**：管理员可在「设置 → 账号 → 账号管理」新增账号（用户名、昵称、初始密码、是否管理员），并可设为/取消管理员、重置密码、删除账号；非管理员看不到账号管理入口，服务端接口也仅管理员可调用。所有用户可在「设置 → 账号」修改自己的昵称与头像（160×160 压缩后存库）。曲库全员共享，收藏、播放记录与首页「为你推荐」按账号分开保存。老数据库启动时自动补 `display_name` / `avatar` 列，无需手动迁移。
+- **右栏「正在播放」唱片去掉中心打孔**（封面完整显示）；播放页黑胶唱片中心的小孔也一并去掉。
 
 ### 0.1.5 更新记录（2026-12-20）
 

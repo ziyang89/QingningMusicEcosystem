@@ -4,7 +4,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, OptionalExtension};
@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::io::ReaderStream;
 
-use crate::auth::{new_token, token_from_headers, verify_password, AdminUser, AuthUser};
+use crate::auth::{hash_password, new_token, token_from_headers, verify_password, AdminUser, AuthUser};
 use crate::cover::{find_cover_file, is_valid_cover_id, make_thumb};
 use crate::error::{AppError, AppResult};
 use crate::library;
@@ -32,6 +32,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/me", get(me))
+        .route("/api/v1/me/profile", post(update_profile))
+        .route("/api/v1/users", get(list_users).post(create_user))
+        .route("/api/v1/users/{id}/password", post(reset_user_password))
+        .route("/api/v1/users/{id}/role", post(set_user_role))
+        .route("/api/v1/users/{id}", delete(delete_user))
         .route("/api/v1/tracks", get(list_tracks))
         .route("/api/v1/tracks/{id}", get(get_track))
         .route("/api/v1/albums", get(list_albums))
@@ -92,14 +97,14 @@ async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> AppResu
         .db
         .call(|c| {
             c.query_row(
-                "SELECT id, username, password_hash, is_admin FROM users WHERE username = ?1",
+                "SELECT id, username, password_hash, is_admin, display_name, avatar FROM users WHERE username = ?1",
                 [&username],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?)),
             )
             .optional()
         })
         .map_err(AppError::from)?;
-    let Some((id, uname, hash, is_admin)) = row else {
+    let Some((id, uname, hash, is_admin, display_name, avatar)) = row else {
         return Err(AppError::unauthorized("用户名或密码错误"));
     };
     let pw = req.password.clone();
@@ -117,9 +122,10 @@ async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> AppResu
         )
     })?;
     let cookie = format!("qn_token={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000");
+    let display = effective_display_name(&display_name, &uname);
     let mut resp = ok(json!({
         "token": token,
-        "user": { "id": id, "username": uname, "isAdmin": is_admin != 0 }
+        "user": { "id": id, "username": uname, "displayName": display, "avatar": avatar.unwrap_or_default(), "isAdmin": is_admin != 0 }
     }))
     .into_response();
     if let Ok(v) = HeaderValue::from_str(&cookie) {
@@ -137,12 +143,274 @@ async fn logout(State(st): State<AppState>, headers: HeaderMap) -> AppResult<Res
     Ok(resp)
 }
 
+// ---------------------------------------------------------------- 账号与个人资料
+
+fn effective_display_name(stored: &str, username: &str) -> String {
+    let t = stored.trim();
+    if t.is_empty() { username.to_string() } else { t.to_string() }
+}
+
+fn validate_username(raw: &str) -> Result<String, String> {
+    let u = raw.trim();
+    let n = u.chars().count();
+    if !(2..=24).contains(&n) {
+        return Err("用户名长度需为 2–24 个字符".into());
+    }
+    if u.chars().any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | ':' | '@' | '"' | '\'' | '<' | '>' | '&' | '=' | '?' | '#')) {
+        return Err("用户名不能包含空格或特殊符号（/ : @ 等）".into());
+    }
+    Ok(u.to_string())
+}
+
+fn validate_password(raw: &str) -> Result<(), String> {
+    let n = raw.chars().count();
+    if !(6..=64).contains(&n) {
+        return Err("密码长度需为 6–64 位".into());
+    }
+    Ok(())
+}
+
+fn validate_display_name(raw: &str) -> Result<String, String> {
+    let v = raw.trim();
+    if v.chars().count() > 24 {
+        return Err("昵称最多 24 个字符".into());
+    }
+    if v.chars().any(|c| c.is_control()) {
+        return Err("昵称包含非法字符".into());
+    }
+    Ok(v.to_string())
+}
+
+/// 头像只接受前端压缩后的 data URL（png/jpeg/webp，≤ 300KB 左右），空串表示用首字母头像
+fn validate_avatar(raw: &str) -> Result<String, String> {
+    let v = raw.trim();
+    if v.is_empty() {
+        return Ok(String::new());
+    }
+    let Some((head, b64)) = v.split_once(";base64,") else {
+        return Err("头像格式不正确".into());
+    };
+    if !matches!(head, "data:image/png" | "data:image/jpeg" | "data:image/webp") {
+        return Err("头像仅支持 PNG / JPEG / WebP 图片".into());
+    }
+    if b64.len() > 420_000 {
+        return Err("头像图片太大，请换一张小一点的".into());
+    }
+    if b64.is_empty() || !b64.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')) {
+        return Err("头像数据损坏，请重新选择图片".into());
+    }
+    Ok(v.to_string())
+}
+
+fn user_public_at(st: &AppState, id: &str) -> AppResult<Option<JsonValue>> {
+    let row = st.db.call(|c| {
+        c.query_row(
+            "SELECT id, username, display_name, avatar, is_admin, created_at FROM users WHERE id = ?1",
+            [id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?)),
+        )
+        .optional()
+    })?;
+    Ok(row.map(|(id, username, dn, avatar, is_admin, created_at)| {
+        let display = effective_display_name(&dn, &username);
+        json!({
+            "id": id,
+            "username": username,
+            "displayName": display,
+            "avatar": avatar.unwrap_or_default(),
+            "isAdmin": is_admin != 0,
+            "createdAt": created_at,
+        })
+    }))
+}
+
 async fn me(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
     let count: i64 = st.db.call(|c| c.query_row("SELECT COUNT(*) FROM favorites WHERE user_id = ?1", [&user.user_id], |r| r.get(0)))?;
-    Ok(ok(json!({
-        "user": { "id": user.user_id, "username": user.username, "isAdmin": user.is_admin },
-        "favoriteCount": count,
-    })))
+    let u = user_public_at(&st, &user.user_id)?.unwrap_or_else(|| json!({ "id": user.user_id, "username": user.username, "displayName": user.username, "avatar": "", "isAdmin": user.is_admin }));
+    Ok(ok(json!({ "user": u, "favoriteCount": count })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ProfileReq {
+    display_name: Option<String>,
+    avatar: Option<String>,
+}
+
+/// 所有登录用户都可以改自己的昵称和头像
+async fn update_profile(State(st): State<AppState>, user: AuthUser, Json(req): Json<ProfileReq>) -> AppResult<Json<JsonValue>> {
+    if let Some(dn) = req.display_name.as_deref() {
+        let v = validate_display_name(dn).map_err(AppError::bad_request)?;
+        st.db.call(|c| c.execute("UPDATE users SET display_name = ?1 WHERE id = ?2", params![v, user.user_id]))?;
+    }
+    if let Some(av) = req.avatar.as_deref() {
+        let v = validate_avatar(av).map_err(AppError::bad_request)?;
+        st.db.call(|c| c.execute("UPDATE users SET avatar = ?1 WHERE id = ?2", params![v, user.user_id]))?;
+    }
+    let u = user_public_at(&st, &user.user_id)?.ok_or_else(|| AppError::not_found("账号不存在"))?;
+    Ok(ok(json!({ "user": u })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateUserReq {
+    username: String,
+    password: String,
+    #[serde(default)]
+    display_name: String,
+    #[serde(default)]
+    is_admin: bool,
+}
+
+/// 账号列表（仅管理员）：带收藏数、播放次数、最近活跃时间
+async fn list_users(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    let users: Vec<JsonValue> = st.db.call(|c| {
+        let mut stmt = c.prepare(
+            "SELECT u.id, u.username, u.display_name, u.avatar, u.is_admin, u.created_at, \
+             (SELECT COUNT(*) FROM favorites f WHERE f.user_id = u.id), \
+             (SELECT COUNT(*) FROM play_history h WHERE h.user_id = u.id), \
+             (SELECT COALESCE(MAX(s.last_seen_at), 0) FROM sessions s WHERE s.user_id = u.id) \
+             FROM users u ORDER BY u.created_at ASC, u.username ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, i64>(8)?,
+            ))
+        })?;
+        let mut v = Vec::new();
+        for x in rows {
+            let (id, username, dn, avatar, is_admin, created_at, favs, plays, seen) = x?;
+            let display = effective_display_name(&dn, &username);
+            v.push(json!({
+                "id": id,
+                "username": username,
+                "displayName": display,
+                "avatar": avatar.unwrap_or_default(),
+                "isAdmin": is_admin != 0,
+                "createdAt": created_at,
+                "favoriteCount": favs,
+                "playCount": plays,
+                "lastSeenAt": seen,
+            }));
+        }
+        Ok(v)
+    })?;
+    Ok(ok(json!({ "users": users, "total": users.len() })))
+}
+
+/// 新增账号（仅管理员）
+async fn create_user(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<CreateUserReq>) -> AppResult<Json<JsonValue>> {
+    let username = validate_username(&req.username).map_err(AppError::bad_request)?;
+    validate_password(&req.password).map_err(AppError::bad_request)?;
+    let display = validate_display_name(&req.display_name).map_err(AppError::bad_request)?;
+    let exists: Option<String> = st.db.call(|c| c.query_row("SELECT id FROM users WHERE username = ?1", [&username], |r| r.get(0)).optional())?;
+    if exists.is_some() {
+        return Err(AppError::bad_request(format!("用户名「{username}」已被使用")));
+    }
+    let pw = req.password.clone();
+    let hash = tokio::task::spawn_blocking(move || hash_password(&pw))
+        .await
+        .map_err(|e| AppError::internal(format!("密码加密失败: {e}")))?
+        .map_err(|e| AppError::internal(e.message))?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let now = now_secs();
+    let r = st.db.call(|c| {
+        c.execute(
+            "INSERT INTO users(id, username, password_hash, is_admin, display_name, avatar, created_at) VALUES (?1, ?2, ?3, ?4, ?5, '', ?6)",
+            params![id, username, hash, if req.is_admin { 1 } else { 0 }, display, now],
+        )
+    });
+    if let Err(e) = r {
+        return Err(AppError::bad_request(format!("创建账号失败：{e}")));
+    }
+    let u = user_public_at(&st, &id)?.ok_or_else(|| AppError::internal("创建账号失败"))?;
+    tracing::info!("管理员新建账号「{}」（{}）", u["username"].as_str().unwrap_or(""), if req.is_admin { "管理员" } else { "普通用户" });
+    Ok(ok(json!({ "user": u })))
+}
+
+#[derive(Deserialize)]
+struct PasswordReq {
+    password: String,
+}
+
+/// 重置指定账号密码（仅管理员）：重置后该账号已有登录全部失效
+async fn reset_user_password(State(st): State<AppState>, admin: AdminUser, Path(id): Path<String>, Json(req): Json<PasswordReq>) -> AppResult<Json<JsonValue>> {
+    validate_password(&req.password).map_err(AppError::bad_request)?;
+    let target: Option<(String, String)> = st.db.call(|c| c.query_row("SELECT id, username FROM users WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).optional())?;
+    let Some((uid, uname)) = target else {
+        return Err(AppError::not_found("账号不存在"));
+    };
+    let pw = req.password.clone();
+    let hash = tokio::task::spawn_blocking(move || hash_password(&pw))
+        .await
+        .map_err(|e| AppError::internal(format!("密码加密失败: {e}")))?
+        .map_err(|e| AppError::internal(e.message))?;
+    st.db.call(|c| c.execute("UPDATE users SET password_hash = ?1 WHERE id = ?2", params![hash, uid]))?;
+    let keep = if uid == admin.0.user_id { 1 } else { 0 };
+    let _ = st.db.call(|c| c.execute("DELETE FROM sessions WHERE user_id = ?1 AND ?2 = 0", params![uid, keep]));
+    Ok(ok(json!({ "ok": true, "user": { "id": uid, "username": uname } })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoleReq {
+    is_admin: bool,
+}
+
+/// 设置/取消管理员（仅管理员；不能改自己的角色，不能取消最后一个管理员）
+async fn set_user_role(State(st): State<AppState>, admin: AdminUser, Path(id): Path<String>, Json(req): Json<RoleReq>) -> AppResult<Json<JsonValue>> {
+    let target: Option<(String, i64)> = st.db.call(|c| c.query_row("SELECT id, is_admin FROM users WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).optional())?;
+    let Some((uid, was_admin)) = target else {
+        return Err(AppError::not_found("账号不存在"));
+    };
+    if uid == admin.0.user_id {
+        return Err(AppError::bad_request("不能修改当前登录账号自己的角色"));
+    }
+    if was_admin != 0 && !req.is_admin {
+        let admins: i64 = st.db.call(|c| c.query_row("SELECT COUNT(*) FROM users WHERE is_admin = 1", [], |r| r.get(0)))?;
+        if admins <= 1 {
+            return Err(AppError::bad_request("至少需要保留一个管理员"));
+        }
+    }
+    st.db.call(|c| c.execute("UPDATE users SET is_admin = ?1 WHERE id = ?2", params![if req.is_admin { 1 } else { 0 }, uid]))?;
+    let u = user_public_at(&st, &uid)?.ok_or_else(|| AppError::not_found("账号不存在"))?;
+    Ok(ok(json!({ "user": u })))
+}
+
+/// 删除账号（仅管理员；不能删自己）：同时清掉它的登录会话、收藏、播放记录；曲库文件与其他账号数据不受影响
+async fn delete_user(State(st): State<AppState>, admin: AdminUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
+    let target: Option<(String, i64)> = st.db.call(|c| c.query_row("SELECT id, is_admin FROM users WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).optional())?;
+    let Some((uid, was_admin)) = target else {
+        return Err(AppError::not_found("账号不存在"));
+    };
+    if uid == admin.0.user_id {
+        return Err(AppError::bad_request("不能删除当前登录的账号"));
+    }
+    if was_admin != 0 {
+        let admins: i64 = st.db.call(|c| c.query_row("SELECT COUNT(*) FROM users WHERE is_admin = 1", [], |r| r.get(0)))?;
+        if admins <= 1 {
+            return Err(AppError::bad_request("至少需要保留一个管理员"));
+        }
+    }
+    st.db.call(|c| {
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&uid])?;
+        tx.execute("DELETE FROM favorites WHERE user_id = ?1", [&uid])?;
+        tx.execute("DELETE FROM play_history WHERE user_id = ?1", [&uid])?;
+        tx.execute("DELETE FROM users WHERE id = ?1", [&uid])?;
+        tx.commit()?;
+        Ok(())
+    })?;
+    tracing::info!("管理员删除账号「{}」", uid);
+    Ok(ok(json!({ "deleted": uid })))
 }
 
 // ---------------------------------------------------------------- library browse

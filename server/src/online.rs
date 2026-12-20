@@ -899,7 +899,8 @@ fn pending_artist_avatars(state: &AppState) -> Vec<(String, String)> {
         .call(|c| {
             let mut stmt = c.prepare(
                 "SELECT ar.id, ar.name FROM artists ar JOIN ( \
-                    SELECT artist_id, COUNT(*) cnt FROM tracks WHERE missing = 0 AND artist_id IS NOT NULL GROUP BY artist_id \
+                    SELECT ta.artist_id, COUNT(*) cnt FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0 \
+                    GROUP BY ta.artist_id \
                  ) x ON x.artist_id = ar.id \
                  WHERE (ar.avatar_id IS NULL OR ar.avatar_id = '') AND ar.avatar_done = 0 \
                  ORDER BY x.cnt DESC, ar.name COLLATE NOCASE ASC",

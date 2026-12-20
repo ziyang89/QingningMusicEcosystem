@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.15`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.16`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
@@ -63,6 +63,12 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.16 更新记录（2026-12-20）
+
+- **艺术家拆分（多对多）**：新增 `track_artists(track_id, artist_id, position)` 表与索引；扫描入库与老库迁移（`PRAGMA user_version` 0→2）都会按 `tidy::split_artists()` 把 `artist_name` 拆成多位独立艺术家：默认按 `/ ／ × ✕ & ＆ 、 ; ； , ，` 和 `feat./ft./featuring/with` 拆，括号内不拆；白名单保护 `AC/DC`、`Tyler, The Creator`、`Bob Marley & The Wailers`、`Earth, Wind & Fire` 等（支持前缀保护，如 `Tyler, The Creator & Kali Uchis`）；`Various Artists` 归为群星、`未知歌手` 原样不拆。
+- `tracks.artist_name` 与专辑署名仍保留原文（列表/播放页/队列显示不变）；`tracks.artist_id` 指向第一位主艺术家；艺术家列表、艺术家详情、艺术家曲目、搜索、曲库统计、待补头像列表全部改走 `track_artists` 关联，合唱曲目计入每位参与者。
+- 迁移后自动清理不再被引用的旧联合艺术家实体；拆出的新艺术家同样会进入后台头像自动获取队列。
 
 ### 0.1.15 更新记录（2026-12-20）
 

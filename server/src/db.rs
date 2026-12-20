@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use rusqlite::Connection;
+use rusqlite::{params, Connection, OptionalExtension};
 
 /// 极简 SQLite 封装：单连接 + 互斥锁（WAL 模式下读写并发足够青柠这种个人 NAS 场景）
 #[derive(Clone)]
@@ -93,6 +93,14 @@ CREATE INDEX IF NOT EXISTS idx_tracks_pid ON tracks(pid);
 CREATE INDEX IF NOT EXISTS idx_tracks_missing ON tracks(missing);
 CREATE INDEX IF NOT EXISTS idx_tracks_created ON tracks(created_at DESC);
 
+CREATE TABLE IF NOT EXISTS track_artists (
+  track_id TEXT NOT NULL,
+  artist_id TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (track_id, artist_id)
+);
+CREATE INDEX IF NOT EXISTS idx_track_artists_artist ON track_artists(artist_id, track_id);
+
 CREATE TABLE IF NOT EXISTS online_meta (
   track_id TEXT PRIMARY KEY,
   source TEXT NOT NULL DEFAULT '',
@@ -153,6 +161,74 @@ fn migrate(conn: &Connection) {
             [],
         );
     }
+    // v2：多艺术家拆分（曲目 ↔ 艺术家 多对多），老库启动时一次性重建
+    let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+    if ver < 2 {
+        rebuild_track_artist_links(conn);
+        let _ = conn.execute_batch("PRAGMA user_version = 2;");
+    }
+}
+
+/// v2 迁移：把每首歌的 artist_name 拆成多位独立艺术家写入 track_artists（如「张学友/周慧敏」拆成张学友、周慧敏，
+/// 同一首歌同时出现在两位艺术家名下）；tracks.artist_name 保留原文用于列表/播放页显示；tracks.artist_id 指向第一位主艺术家。
+fn rebuild_track_artist_links(conn: &Connection) {
+    let rows: Vec<(String, String)> = match conn
+        .prepare("SELECT id, artist_name FROM tracks")
+        .and_then(|mut stmt| {
+            let v: Vec<(String, String)> = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.flatten().collect();
+            Ok(v)
+        }) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    let now = crate::models::now_secs();
+    let _ = conn.execute("DELETE FROM track_artists", []);
+    for (tid, raw) in rows {
+        let raw = if raw.trim().is_empty() { "未知歌手".to_string() } else { raw };
+        let mut names = crate::tidy::split_artists(&raw);
+        if names.is_empty() {
+            names = vec![raw.clone()];
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for nm in &names {
+            let existing: Option<String> = conn.query_row("SELECT id FROM artists WHERE name = ?1", [nm], |r| r.get(0)).optional().unwrap_or(None);
+            let aid = match existing {
+                Some(x) => x,
+                None => {
+                    let id = uuid::Uuid::new_v4().simple().to_string();
+                    if conn.execute("INSERT INTO artists(id, name, created_at) VALUES (?1, ?2, ?3)", params![id, nm, now]).is_err() {
+                        continue;
+                    }
+                    id
+                }
+            };
+            if !ids.contains(&aid) {
+                ids.push(aid);
+            }
+        }
+        if ids.is_empty() {
+            continue;
+        }
+        let _ = conn.execute("UPDATE tracks SET artist_id = ?2 WHERE id = ?1", params![tid, ids[0]]);
+        for (pos, aid) in ids.iter().enumerate() {
+            let _ = conn.execute(
+                "INSERT OR IGNORE INTO track_artists(track_id, artist_id, position) VALUES (?1, ?2, ?3)",
+                params![tid, aid, pos as i64],
+            );
+        }
+    }
+    // 专辑的主艺术家跟随第一首曲目（专辑 artist_name 仍保留原文）
+    let _ = conn.execute(
+        "UPDATE albums SET artist_id = COALESCE((SELECT t.artist_id FROM tracks t WHERE t.album_id = albums.id AND t.missing = 0 ORDER BY t.disc_no, t.track_no, t.id LIMIT 1), artist_id)",
+        [],
+    );
+    // 清理不再被任何曲目/专辑引用的旧「组合名」艺术家实体
+    let _ = conn.execute(
+        "DELETE FROM artists WHERE id NOT IN (SELECT artist_id FROM track_artists) \
+         AND id NOT IN (SELECT artist_id FROM tracks WHERE artist_id IS NOT NULL) \
+         AND id NOT IN (SELECT artist_id FROM albums WHERE artist_id IS NOT NULL)",
+        [],
+    );
 }
 
 impl Db {

@@ -346,6 +346,118 @@ pub fn clean_artist(raw: &str) -> String {
     canonical_artists(&v).join(" / ")
 }
 
+/// 名字自带分隔符、但不应被拆开的乐队 / 艺人（整段命中或作为前缀时保留完整）
+const ARTIST_SPLIT_KEEP: &[&str] = &[
+    "AC/DC", "Tyler, The Creator", "Bob Marley & The Wailers", "Earth, Wind & Fire",
+    "Simon & Garfunkel", "Hall & Oates", "Mumford & Sons", "Above & Beyond", "Chase & Status",
+    "Dimitri Vegas & Like Mike", "W&W", "Crosby, Stills, Nash & Young", "Brooks & Dunn",
+    "Guns N' Roses", "Tegan and Sara", "Florence + the Machine", "Dan + Shay", "nobodyknows+",
+];
+
+fn artist_keep_placeholder(key: &str) -> bool {
+    matches!(key, "未知歌手" | "未知艺术家" | "未知" | "unknown" | "unknownartist")
+}
+
+/// 找第一个不在括号内的分隔符（字节区间）
+fn find_artist_sep(s: &str) -> Option<(usize, usize)> {
+    let mut depth = 0i32;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' | '（' | '[' | '【' => depth += 1,
+            ')' | '）' | ']' | '】' => depth = (depth - 1).max(0),
+            _ if depth == 0 && matches!(ch, '/' | '／' | '×' | '✕' | '&' | '＆' | '、' | ';' | '；' | ',' | '，') => {
+                return Some((i, i + ch.len_utf8()));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn push_artist_name(out: &mut Vec<String>, name: &str) {
+    let n = normalize_value(name);
+    let n = trim_separators(&n);
+    if !n.is_empty() && !out.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
+        out.push(n);
+    }
+}
+
+fn split_artist_piece(piece: &str, out: &mut Vec<String>) {
+    let t = piece.trim();
+    if t.is_empty() {
+        return;
+    }
+    let key = fold_key(t);
+    if key.is_empty() {
+        return;
+    }
+    if is_compilation_placeholder(t) {
+        push_artist_name(out, "群星");
+        return;
+    }
+    if artist_keep_placeholder(&key) {
+        push_artist_name(out, t);
+        return;
+    }
+    // 整段在白名单里 → 保留（如 AC/DC、Tyler, The Creator）
+    for keep in ARTIST_SPLIT_KEEP {
+        let kk = fold_key(keep);
+        if kk == key {
+            push_artist_name(out, t);
+            return;
+        }
+    }
+    // 以白名单名字开头且后面还跟着分隔符（如 "Tyler, The Creator & Kali Uchis"）→ 先取出白名单名字，剩余部分继续拆
+    for keep in ARTIST_SPLIT_KEEP {
+        let kl = keep.len();
+        if t.len() > kl && t.is_char_boundary(kl) && t[..kl].eq_ignore_ascii_case(keep) {
+            let rest = &t[kl..];
+            if rest.starts_with(|c: char| c.is_whitespace() || matches!(c, '/' | '／' | '×' | '✕' | '&' | '＆' | '、' | ';' | '；' | ',' | '，')) {
+                push_artist_name(out, &t[..kl]);
+                split_artist_piece(rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '/' | '／' | '×' | '✕' | '&' | '＆' | '、' | ';' | '；' | ',' | '，')), out);
+                return;
+            }
+        }
+    }
+    match find_artist_sep(t) {
+        Some((a, b)) => {
+            split_artist_piece(&t[..a], out);
+            split_artist_piece(&t[b..], out);
+        }
+        None => push_artist_name(out, t),
+    }
+}
+
+/// 把艺术家署名拆成多位独立艺术家（用于建立「曲目 ↔ 艺术家」多对多关联；歌曲行/播放页仍显示原始 artist_name）。
+///
+/// 「默认拆、白名单保护」：
+/// - 先按 `feat. / ft. / featuring / with`（两侧带空格）拆出主艺人与客串；
+/// - 再按不在括号内的 `/ ／ × ✕ & ＆ 、 ; ； , ，` 递归拆开（括号里的 `SawanoHiroyuki[nZk]`、`IVE (아이브)` 不动）；
+/// - 整段或前缀命中 [`ARTIST_SPLIT_KEEP`]（AC/DC、Tyler, The Creator、Bob Marley & The Wailers…）→ 保留完整；
+/// - 合辑占位（Various Artists…）→「群星」，未知占位（未知歌手…）→ 原样保留；
+/// - 每段做空白归一、去首尾分隔符，按原写法忽略大小写去重、保序；拆完为空时回退原串。
+pub fn split_artists(raw: &str) -> Vec<String> {
+    let fixed = repair_encoding(raw).unwrap_or_else(|| raw.to_string());
+    let v = normalize_value(&fixed);
+    let s = v.trim();
+    if s.is_empty() {
+        return Vec::new();
+    }
+    static RE_FEAT_SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)[\s\u{00A0}]+(?:feat\.?|ft\.?|featuring|with)[\s\u{00A0}]+").unwrap());
+    let mut out: Vec<String> = Vec::new();
+    let mut last = 0usize;
+    for m in RE_FEAT_SPLIT.find_iter(s) {
+        split_artist_piece(&s[last..m.start()], &mut out);
+        last = m.end();
+    }
+    split_artist_piece(&s[last..], &mut out);
+    if out.is_empty() {
+        vec![s.to_string()]
+    } else {
+        out
+    }
+}
+
 /// 曲名里已有的嘉宾，艺人署名里还没有的（按原顺序；逗号/& 写法也视为已有）
 pub fn missing_featured(artist: &str, guests: &[String]) -> Vec<String> {
     let existing: Vec<String> = canonical_artists(artist)
@@ -984,5 +1096,30 @@ mod tests {
         assert_eq!(title, "untagged track");
         assert_eq!(artist, "");
         assert_eq!(album, "");
+    }
+
+    #[test]
+    fn split_artists_default_split_with_whitelist() {
+        assert_eq!(split_artists("张学友/周慧敏"), vec!["张学友", "周慧敏"]);
+        assert_eq!(split_artists("周慧敏 & 林隆璇"), vec!["周慧敏", "林隆璇"]);
+        assert_eq!(split_artists("刘欢&范琳琳"), vec!["刘欢", "范琳琳"]);
+        assert_eq!(split_artists("徐良/小凌"), vec!["徐良", "小凌"]);
+        assert_eq!(split_artists("SawanoHiroyuki[nZk]/瑞葵"), vec!["SawanoHiroyuki[nZk]", "瑞葵"]);
+        assert_eq!(split_artists("Mariah Carey Feat. Busta Rhymes, DJ Clue & Fabolous"), vec!["Mariah Carey", "Busta Rhymes", "DJ Clue", "Fabolous"]);
+        assert_eq!(split_artists("言承旭, 吴建豪, 周渝民 & 五月天 阿信"), vec!["言承旭", "吴建豪", "周渝民", "五月天 阿信"]);
+        assert_eq!(split_artists("Bruno Mars/Anderson .Paak/Silk Sonic"), vec!["Bruno Mars", "Anderson .Paak", "Silk Sonic"]);
+        // 白名单：整段保护 + 前缀保护
+        assert_eq!(split_artists("AC/DC"), vec!["AC/DC"]);
+        assert_eq!(split_artists("Tyler, The Creator"), vec!["Tyler, The Creator"]);
+        assert_eq!(split_artists("Bob Marley & The Wailers"), vec!["Bob Marley & The Wailers"]);
+        assert_eq!(split_artists("Tyler, The Creator & Kali Uchis"), vec!["Tyler, The Creator", "Kali Uchis"]);
+        // 占位 / 单人 / 去重 / 去空白
+        assert_eq!(split_artists("群星"), vec!["群星"]);
+        assert_eq!(split_artists("Various Artists"), vec!["群星"]);
+        assert_eq!(split_artists("未知歌手"), vec!["未知歌手"]);
+        assert_eq!(split_artists("周杰伦"), vec!["周杰伦"]);
+        assert_eq!(split_artists(" 周慧敏 "), vec!["周慧敏"]);
+        assert_eq!(split_artists("A & A"), vec!["A"]);
+        assert!(split_artists("   ").is_empty());
     }
 }

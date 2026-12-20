@@ -782,9 +782,22 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
                 Some(bytes) => store_cover(&tx, ctx.covers_dir, bytes, p.cover_mime.as_deref()),
                 None => None,
             };
-            let artist_id = ctx.artist_id(&artist_name)?;
+            // 多艺术家：曲目显示仍保留原始 artist_name；实体按拆分后的名字分别建艺术家并写 track_artists 关联
+            let artist_names = {
+                let v = crate::tidy::split_artists(&artist_name);
+                if v.is_empty() { vec![artist_name.clone()] } else { v }
+            };
+            let mut artist_ids: Vec<String> = Vec::new();
+            for nm in &artist_names {
+                let aid = ctx.artist_id(nm)?;
+                if !artist_ids.contains(&aid) {
+                    artist_ids.push(aid);
+                }
+            }
+            let artist_id = artist_ids[0].clone();
             let album_id = ctx.album_id(&album_name, &artist_name, &artist_id, p.year, cover_id.as_deref())?;
             let pid = pid_of(p);
+            let track_id_used: String;
 
             match existing.get(&ps) {
                 Some(x) => {
@@ -796,6 +809,7 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
                             size, mtime, cover_id, now
                         ],
                     )?;
+                    track_id_used = x.id.clone();
                     summary.updated += 1;
                 }
                 None => {
@@ -827,6 +841,7 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
                                     size, mtime, cover_id, now
                                 ],
                             )?;
+                            track_id_used = id.clone();
                             summary.moved += 1;
                             summary.updated += 1;
                         }
@@ -840,10 +855,19 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
                                     size, mtime, cover_id, now
                                 ],
                             )?;
+                            track_id_used = id;
                             summary.added += 1;
                         }
                     }
                 }
+            }
+            // 重建该曲目的艺术家关联（拆分后的每位艺术家各一条，position 保持出现顺序）
+            ctx.tx.execute("DELETE FROM track_artists WHERE track_id = ?1", [&track_id_used])?;
+            for (pos, aid) in artist_ids.iter().enumerate() {
+                ctx.tx.execute(
+                    "INSERT OR IGNORE INTO track_artists(track_id, artist_id, position) VALUES (?1, ?2, ?3)",
+                    params![track_id_used, aid, pos as i64],
+                )?;
             }
         }
 
@@ -989,11 +1013,16 @@ pub fn remove_music_dir(state: &AppState, raw: &str) -> Result<Vec<String>, Stri
 /// 曲库统计：曲目/专辑/歌手数、总时长、总占用，以及按格式汇总 [(格式, 首数, 字节数)]（按首数降序）
 pub fn library_stats(conn: &Connection) -> rusqlite::Result<(i64, i64, i64, i64, i64, Vec<(String, i64, i64)>)> {
     // 单次扫描 tracks 同时算曲目数 / 总时长 / 总占用 / 专辑数 / 艺术家数（不再对 albums、artists 逐行 EXISTS 探测）
-    let (tracks, duration_ms, size_bytes, albums, artists): (i64, i64, i64, i64, i64) = conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(duration_ms), 0), COALESCE(SUM(size_bytes), 0), \
-                COUNT(DISTINCT album_id), COUNT(DISTINCT artist_id) FROM tracks WHERE missing = 0",
+    let (tracks, duration_ms, size_bytes, albums): (i64, i64, i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(duration_ms), 0), COALESCE(SUM(size_bytes), 0), COUNT(DISTINCT album_id) FROM tracks WHERE missing = 0",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    // 艺术家数按「曲目 ↔ 艺术家」多对多关联统计（合唱曲目计入每位参与者）
+    let artists: i64 = conn.query_row(
+        "SELECT COUNT(DISTINCT ta.artist_id) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0",
+        [],
+        |r| r.get(0),
     )?;
     let mut stmt = conn.prepare(
         "SELECT lower(CASE WHEN TRIM(COALESCE(format, '')) = '' THEN 'other' ELSE TRIM(format) END) AS f, COUNT(*), COALESCE(SUM(size_bytes), 0)          FROM tracks WHERE missing = 0 GROUP BY f ORDER BY COUNT(*) DESC, f ASC",

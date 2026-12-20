@@ -504,7 +504,8 @@ fn tracks_page(st: &AppState, user_id: &str, q: &TracksQuery) -> AppResult<JsonV
         vals.push(Value::Text(user_id.to_string()));
     }
     if let Some(a) = q.artist_id.as_ref().filter(|s| !s.is_empty()) {
-        wh.push("t.artist_id = ?".into());
+        // 多艺术家：按关联表取该艺术家参与的全部曲目（含合唱）
+        wh.push("t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?)".into());
         vals.push(Value::Text(a.clone()));
     }
     if let Some(a) = q.album_id.as_ref().filter(|s| !s.is_empty()) {
@@ -663,8 +664,9 @@ async fn list_artists(State(st): State<AppState>, _user: AuthUser) -> AppResult<
         let mut stmt = c.prepare(
             "SELECT ar.id, ar.name, x.cnt, x.albums, ar.avatar_id \
              FROM artists ar JOIN ( \
-                SELECT artist_id, COUNT(*) cnt, COUNT(DISTINCT album_id) albums \
-                FROM tracks WHERE missing = 0 AND artist_id IS NOT NULL GROUP BY artist_id \
+                SELECT ta.artist_id, COUNT(*) cnt, COUNT(DISTINCT t.album_id) albums \
+                FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0 \
+                GROUP BY ta.artist_id \
              ) x ON x.artist_id = ar.id \
              ORDER BY x.cnt DESC, ar.name COLLATE NOCASE ASC",
         )?;
@@ -675,7 +677,7 @@ async fn list_artists(State(st): State<AppState>, _user: AuthUser) -> AppResult<
         }
         let pending: i64 = c.query_row(
             "SELECT COUNT(*) FROM artists ar WHERE (ar.avatar_id IS NULL OR ar.avatar_id = '') AND ar.avatar_done = 0 \
-             AND ar.id IN (SELECT artist_id FROM tracks WHERE missing = 0 AND artist_id IS NOT NULL)",
+             AND ar.id IN (SELECT artist_id FROM track_artists)",
             [],
             |r| r.get(0),
         )?;
@@ -692,8 +694,8 @@ async fn get_artist(State(st): State<AppState>, _user: AuthUser, Path(id): Path<
     let dto: Option<ArtistDto> = st.db.call(|c| {
         c.query_row(
             "SELECT ar.id, ar.name, \
-                    (SELECT COUNT(*) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) cnt, \
-                    (SELECT COUNT(DISTINCT t.album_id) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) albums, \
+                    (SELECT COUNT(*) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0 WHERE ta.artist_id = ar.id) cnt, \
+                    (SELECT COUNT(DISTINCT t.album_id) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0 WHERE ta.artist_id = ar.id) albums, \
                     ar.avatar_id \
              FROM artists ar WHERE ar.id = ?1",
             [&id],
@@ -809,8 +811,9 @@ async fn search(State(st): State<AppState>, user: AuthUser, Query(q): Query<Sear
     }
     rvals.push(Value::Integer(limit.min(30)));
     let rsql = format!(
-        "SELECT ar.id, ar.name, (SELECT COUNT(*) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0), \
-                (SELECT COUNT(DISTINCT t.album_id) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0), ar.avatar_id \
+        "SELECT ar.id, ar.name, \
+                (SELECT COUNT(*) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0 WHERE ta.artist_id = ar.id), \
+                (SELECT COUNT(DISTINCT t.album_id) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0 WHERE ta.artist_id = ar.id), ar.avatar_id \
          FROM artists ar WHERE {} ORDER BY 3 DESC LIMIT ?",
         rwh.join(" AND ")
     );

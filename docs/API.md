@@ -55,9 +55,9 @@
 | GET | `/api/v1/tracks/{id}` | — | `Track` |
 | GET | `/api/v1/albums` | `page` `size` | `{ total, page, size, list: Album[] }`，按最近入库排序 |
 | GET | `/api/v1/albums/{id}` | — | `{ album: Album, tracks: Track[] }`（按 disc、trackNo 排序） |
-| GET | `/api/v1/artists` | — | `Artist[]`，按曲目数降序：`{ id, name, trackCount, albumCount, avatarId?, avatarUri? }`（`avatarId` 指向 `/api/v1/cover/{id}`；有缺头像的艺术家时会触发后台自动获取） |
+| GET | `/api/v1/artists` | — | `Artist[]`，按曲目数降序：`{ id, name, trackCount, albumCount, avatarId?, avatarUri? }`（`avatarId` 指向 `/api/v1/cover/{id}`；有缺头像的艺术家时会触发后台自动获取）。**合唱曲目已拆分为独立艺术家**（`track_artists` 多对多：`张学友/周慧敏` 分别计入张学友与周慧敏，歌曲 `artist` 仍返回原文） |
 | GET | `/api/v1/artists/{id}` | — | `Artist`（单个艺术家详情，含头像字段） |
-| GET | `/api/v1/artists/{id}/tracks` | — | 同 `/tracks`（该歌手全部曲目，按专辑排序） |
+| GET | `/api/v1/artists/{id}/tracks` | — | 同 `/tracks`（该艺术家参与的全部曲目，含合唱，按专辑排序） |
 | GET | `/api/v1/search` | `q` `limit`(50, ≤200) | `{ tracks: Track[], albums: Album[], artists: Artist[] }`；多关键词空格分隔（AND），匹配标题/歌手/专辑/歌名，整串命中标题优先；中文子串可用 |
 
 `Album`：`{ id, name, artist, artistId, year, coverId, coverUri, trackCount, durationMs }`

@@ -92,7 +92,7 @@
 | GET | `/api/v1/library/dirs` | 登录 | 当前生效的音乐目录 → `{ dirs: [{ path, exists }] }`（初始目录 + 设置页添加 − 设置页移除） |
 | POST | `/api/v1/library/dirs` | 管理员 | body `{ path }`；校验绝对路径 / 存在 / 可读 / 不重复，写入 `data_dir/settings.json` 后立即生效并自动重扫（无需重启）→ `{ dirs: string[], scanStarted }` |
 | POST | `/api/v1/library/dirs/remove` | 管理员 | body `{ path }`；把目录移出曲库（初始目录记入 disabled），其下曲目标记 missing（不删收藏/历史），自动重扫 → `{ dirs: string[], scanStarted }` |
-| GET | `/api/v1/library/enrich/status` | 登录 | 歌词/封面在线补全状态 → `{ enabled, state(idle/running/done/failed), total, done, covers, lyrics, avatars, current, startedAt, finishedAt, message }`（`avatars` = 自动获取到的艺术家头像数） |
+| GET | `/api/v1/library/enrich/status` | 登录 | 歌词/封面在线补全状态 → `{ enabled, state(idle/running/done/failed/cancelled), total, done, covers, lyrics, avatars, current, startedAt, finishedAt, message }`（用户主动取消 → `cancelled`）（`avatars` = 自动获取到的艺术家头像数） |
 | POST | `/api/v1/library/enrich/start` | 管理员 | 启动后台在线补全（未开启 / 正在运行 / 曲库为空时 `started=false`）→ `{ started, status, enabled }` |
 | POST | `/api/v1/library/enrich/cancel` | 管理员 | 请求停止在线补全 → `{ cancelled, status }` |
 | POST | `/api/v1/library/enrich/config` | 管理员 | body `{ enabled }`；开关「自动获取歌词、封面与头像」（写入 `data_dir/settings.json` 的 `onlineMeta`），开启时自动启动一轮补全 → `{ enabled, started, status }` |

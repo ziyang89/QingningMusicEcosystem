@@ -1019,6 +1019,12 @@ pub fn spawn_enrich(state: AppState) -> bool {
                 };
                 tracing::info!("{}", s.message);
             }
+            Err(e) if e == "已取消" => {
+                // 用户主动取消不算失败：单独一种状态，界面显示「已取消在线补全」
+                s.state = "cancelled".into();
+                s.message = "已取消在线补全".into();
+                tracing::info!("{}", s.message);
+            }
             Err(e) => {
                 s.state = "failed".into();
                 s.message = format!("在线补全失败：{e}");

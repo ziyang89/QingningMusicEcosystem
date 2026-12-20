@@ -107,14 +107,17 @@ pub fn make_thumb(thumbs_dir: &Path, src: &Path, id: &str, size: u32) -> Option<
 }
 
 
-/// 回收不再被任何曲目 / 专辑 / 艺术家引用的封面（删 covers 行、原图、缩略图），返回清理数量
+/// 回收不再被任何曲目 / 专辑 / 艺术家引用的封面（删 covers 行、原图、缩略图），返回清理数量。
+/// 只清理入库超过 1 小时的：正在被在线补全「刚存入 covers 行、还没来得及挂到曲目/艺术家上」的封面不能被误删
 pub fn gc_covers(conn: &rusqlite::Connection, covers_dir: &Path, thumbs_dir: &Path) -> usize {
+    let cutoff = crate::models::now_secs() - 3600;
     let ids: Vec<String> = match conn.prepare(
-        "SELECT id FROM covers WHERE id NOT IN (SELECT cover_id FROM tracks WHERE cover_id IS NOT NULL) \
+        "SELECT id FROM covers WHERE created_at < ?1 \
+         AND id NOT IN (SELECT cover_id FROM tracks WHERE cover_id IS NOT NULL) \
          AND id NOT IN (SELECT cover_id FROM albums WHERE cover_id IS NOT NULL) \
          AND id NOT IN (SELECT avatar_id FROM artists WHERE avatar_id IS NOT NULL)",
     ) {
-        Ok(mut stmt) => stmt.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default(),
+        Ok(mut stmt) => stmt.query_map([cutoff], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default(),
         Err(_) => return 0,
     };
     if ids.is_empty() {

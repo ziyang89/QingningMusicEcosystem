@@ -53,6 +53,7 @@
     token: localStorage.getItem(TOKEN_KEY) || '',
     user: null,
     view: 'home',
+    navSeq: 0,
     viewTracks: [],
     viewCache: {},
     tracks: [],
@@ -359,6 +360,7 @@
       return '正在补全 ' + fmtNum(e.done || 0) + ' / ' + fmtNum(e.total) + '（' + pct + '%）· 封面 ' + fmtNum(e.covers || 0) + ' · 歌词 ' + fmtNum(e.lyrics || 0) + ' · 头像 ' + fmtNum(e.avatars || 0) + (e.current ? ' · ' + e.current : '');
     }
     if (e.state === 'failed') return '上次补全失败：' + (e.message || '未知原因');
+    if (e.state === 'cancelled') return e.message || '已取消在线补全';
     if (e.state === 'done') return e.message || ('上次补全：封面 ' + fmtNum(e.covers || 0) + '，歌词 ' + fmtNum(e.lyrics || 0) + '，头像 ' + fmtNum(e.avatars || 0));
     return '还没有进行在线补全';
   }
@@ -407,6 +409,9 @@
       }
       const was = state.enrichWatching;
       state.enrichWatching = false;
+      if (was && e.state === 'cancelled') {
+        toast('已取消在线补全');
+      }
       if (was && e.state === 'done' && (e.covers || e.lyrics || e.avatars)) {
         toast(e.message || ('在线补全完成：封面 ' + e.covers + ' 张，歌词 ' + e.lyrics + ' 首'));
         refreshStats();
@@ -910,6 +915,8 @@
 
   async function setView(view) {
     state.view = view;
+    // 视图代次：每切一次菜单 +1；还在路上的旧视图请求返回后发现自己过期就直接丢弃，避免慢请求把新页面盖回去
+    state.navSeq = (state.navSeq || 0) + 1;
     stopRecTimer();
     closeUserMenu();
     $('searchInput').value = '';
@@ -986,11 +993,13 @@
   async function loadTracks(reset) {
     if (state.loading) return;
     state.loading = true;
+    const seq = state.navSeq;
     const hadCache = !!reset && paintCachedView('tracks');
     if (reset && !hadCache) $('content').innerHTML = '<p class="loading" role="status">正在读取全部歌曲…</p>';
     try {
       if (reset) { state.tracks = []; state.page = 1; }
       const d = await api('/api/v1/tracks?page=' + state.page + '&size=100&sort=plays,desc');
+      if (seq !== state.navSeq) return;
       state.total = d.total;
       state.tracks = state.tracks.concat(d.list);
       state.viewTracks = state.tracks;
@@ -1009,15 +1018,17 @@
       const mb = $('loadMoreBtn');
       if (mb) mb.onclick = async () => { state.page += 1; await loadTracks(false); };
       rememberView('tracks');
-    } catch (e) { if (!hadCache) toast(e.message); }
+    } catch (e) { if (seq === state.navSeq && !hadCache) toast(e.message); }
     finally { state.loading = false; }
   }
 
   async function loadFavorites() {
     document.title = '收藏 - 青柠音乐';
+    const seq = state.navSeq;
     const hadCache = paintCachedView('favorites');
     try {
       const d = await api('/api/v1/favorites?size=500');
+      if (seq !== state.navSeq) return;
       state.favs = new Set(d.list.map((t) => t.id));
       state.viewTracks = d.list;
       $('countFavorites').textContent = d.total ? fmtNum(d.total) : '';
@@ -1028,14 +1039,16 @@
         + '</section>';
       $('content').scrollTop = 0;
       rememberView('favorites');
-    } catch (e) { if (!hadCache) toast(e.message); }
+    } catch (e) { if (seq === state.navSeq && !hadCache) toast(e.message); }
   }
 
   async function loadHistory() {
     document.title = '最近播放 - 青柠音乐';
+    const seq = state.navSeq;
     const hadCache = paintCachedView('history');
     try {
       const d = await api('/api/v1/history?limit=100');
+      if (seq !== state.navSeq) return;
       state.viewTracks = d.list || [];
       $('content').innerHTML = '<section class="view" id="view-history">'
         + '<div class="sec-h"><h2>最近播放</h2><span class="s">最近 ' + fmtNum(state.viewTracks.length) + ' 首 · 按播放时间倒序</span>' + (state.viewTracks.length ? playAllBtnHtml() : '') + '</div>'
@@ -1043,7 +1056,7 @@
         + '</section>';
       $('content').scrollTop = 0;
       rememberView('history');
-    } catch (e) { if (!hadCache) toast(e.message); }
+    } catch (e) { if (seq === state.navSeq && !hadCache) toast(e.message); }
   }
 
   // ------------------------------------------------------------ 专辑 / 艺术家 / 详情
@@ -1051,6 +1064,7 @@
   // 切回已看过的专辑页时秒开缓存并按已加载页数静默刷新，不丢已翻的页
   async function loadAlbums(more) {
     document.title = '专辑 - 青柠音乐';
+    const seq = state.navSeq;
     const first = !more;
     if (more) {
       if (state.albumsLoading) return;
@@ -1074,6 +1088,10 @@
         d = await api('/api/v1/albums?page=' + state.albumsPage + '&size=300');
         if (!first) d = { total: d.total, list: (state.albums || []).concat(d.list || []) };
       }
+      if (seq !== state.navSeq) {
+        if (more) state.albumsPage = Math.max(1, (state.albumsPage || 2) - 1);
+        return;
+      }
       const list = d.list || [];
       state.albums = list;
       state.viewTracks = [];
@@ -1095,6 +1113,10 @@
       if (mb) mb.onclick = () => { mb.disabled = true; mb.textContent = '正在读取…'; loadAlbums(true); };
       rememberView('albums');
     } catch (e) {
+      if (seq !== state.navSeq) {
+        if (more) state.albumsPage = Math.max(1, (state.albumsPage || 2) - 1);
+        return;
+      }
       if (more) {
         state.albumsPage = Math.max(1, (state.albumsPage || 2) - 1);
         const btn = $('loadMoreAlbums');
@@ -1108,6 +1130,7 @@
 
   async function loadArtists(keepPoll) {
     document.title = '艺术家 - 青柠音乐';
+    const seq = state.navSeq;
     if (!keepPoll) {
       state.artistsPoll = 0;
       clearTimeout(state.artistsTimer);
@@ -1115,6 +1138,7 @@
     }
     try {
       const d = await api('/api/v1/artists');
+      if (seq !== state.navSeq) return;
       if (keepPoll && state.view !== 'artists') return;
       state.viewTracks = [];
       if (!d.length) {
@@ -1138,8 +1162,10 @@
   }
 
   async function openAlbum(id) {
+    const seq = ++state.navSeq;
     try {
       const d = await api('/api/v1/albums/' + encodeURIComponent(id));
+      if (seq !== state.navSeq) return;
       const a = d.album;
       const tracks = d.tracks || [];
       state.view = 'album';
@@ -1191,11 +1217,13 @@
   }
 
   async function openArtist(id, name) {
+    const seq = ++state.navSeq;
     try {
       const [d, info] = await Promise.all([
         api('/api/v1/artists/' + encodeURIComponent(id) + '/tracks'),
         api('/api/v1/artists/' + encodeURIComponent(id)).catch(() => null),
       ]);
+      if (seq !== state.navSeq) return;
       const tracks = d.list || [];
       state.view = 'artist';
       state.currentArtistId = id;
@@ -1496,6 +1524,7 @@
   async function loadHome() {
     stopRecTimer();
     document.title = '首页 - 青柠音乐';
+    const seq = state.navSeq;
     const hadCache = paintCachedView('home');
     if (!hadCache) $('content').innerHTML = '<p class="loading" role="status">正在读取曲库…</p>';
     try {
@@ -1506,6 +1535,7 @@
         api('/api/v1/library/stats'),
         api('/api/v1/history?limit=5').catch(() => ({ list: [] })),
       ]);
+      if (seq !== state.navSeq) return; // 期间已切换到别的菜单，丢弃这次结果
       const albums = albumsD.list || [];
       const tracks = tracksD.list || [];
       state.homeTracks = tracks;
@@ -1537,6 +1567,7 @@
       startRecTimer();
       rememberView('home');
     } catch (e) {
+      if (seq !== state.navSeq) return;
       if (hadCache) { startRecTimer(); return; } // 后台刷新失败：保留缓存画面
       $('content').innerHTML = '<section class="view">' + emptyHtml('note', '曲库读取失败', e.message) + '</section>';
     }
@@ -1555,12 +1586,15 @@
     searchTimer = setTimeout(runSearchNow, 260);
   }
   async function doSearch(q, keepPoll) {
+    const seq = state.navSeq;
     if (!keepPoll) {
       state.searchPoll = 0;
       clearTimeout(state.searchAvatarTimer);
     }
     try {
       const d = await api('/api/v1/search?q=' + encodeURIComponent(q) + '&limit=60');
+      if (seq !== state.navSeq) return; // 搜索返回前已经切走（点菜单/打开专辑等），不覆盖新页面
+      if (keepPoll && (state.view !== 'search' || $('searchInput').value.trim() !== q)) return;
       state.view = 'search';
       stopRecTimer();
       setActiveNav('');
@@ -1598,7 +1632,7 @@
           if (state.view === 'search' && $('searchInput').value.trim() === q) doSearch(q, true);
         }, 2500);
       }
-    } catch (e) { if (!keepPoll) toast(e.message); }
+    } catch (e) { if (seq === state.navSeq && !keepPoll) toast(e.message); }
   }
 
   // ------------------------------------------------------------ 播放控制 / 右栏同步
@@ -2071,7 +2105,7 @@
       if (card && !card.contains(e.relatedTarget)) { state.recPaused = false; startRecTimer(); }
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) stopRecTimer(); else startRecTimer();
+      if (document.hidden) { stopRecTimer(); if (state.queue.length) savePlaybackPos(); } else startRecTimer();
     });
 
     // 播放页
@@ -2135,7 +2169,6 @@
       updateLyricHighlight(true);
     });
     window.addEventListener('pagehide', () => { if (state.queue.length) savePlaybackPos(); });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && state.queue.length) savePlaybackPos(); });
 
     audio.addEventListener('play', () => { state.playing = true; setPlayIcon(true); syncDiscSpin(); });
     audio.addEventListener('pause', () => { state.playing = false; setPlayIcon(false); syncDiscSpin(); savePlaybackPos(); });
@@ -2208,7 +2241,9 @@
         state.scanning = true;
         $('scanBtn').disabled = true;
         $('scanBtn').classList.add('is-spinning');
-        setTimeout(() => refreshScanStatus(), 700);
+        // 只保留一条轮询链（设置页与用户菜单可能同时触发刷新，不能叠加多个定时器）
+        clearTimeout(state.scanTimer);
+        state.scanTimer = setTimeout(() => refreshScanStatus(), 700);
       } else {
         $('scanBtn').disabled = false;
         $('scanBtn').classList.remove('is-spinning');
@@ -2305,6 +2340,7 @@
 
   async function loadSettings() {
     document.title = '设置 - 青柠音乐';
+    const seq = state.navSeq;
     $('content').innerHTML = '<p class="loading" role="status">正在读取设置…</p>';
     try {
       // 非管理员：设置页只保留「自己的账号」与「关于」，其余管理项不请求也不渲染
@@ -2318,12 +2354,14 @@
         wantAdminData ? api('/api/v1/library/enrich/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/users').catch(() => null) : Promise.resolve(null),
       ]);
+      if (seq !== state.navSeq) return;
       state.health = health;
       if (me && me.user) { state.user = me.user; applyUserChip(); }
       if (me && me.user && !!me.user.isAdmin !== wantAdminData) return loadSettings();
       renderSettings(health, me, stats, st, dirsD, en, usersD);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
+      if (seq !== state.navSeq) return;
       $('content').innerHTML = '<section class="view">' + emptyHtml('note', '设置读取失败', e.message) + '</section>';
     }
   }

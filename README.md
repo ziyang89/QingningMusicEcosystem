@@ -127,7 +127,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 - **鉴权**：Argon2 密码哈希；登录返回 token 并种 `qn_token` HttpOnly Cookie；`Authorization: Bearer` / Cookie / `?token=` 三选一（`<audio>` 用 query）。
 - **删除/修改音乐文件**：服务端只读音乐目录；v0 不提供删歌/写标签接口。
 - **单曲队列自动随机（0.1.18）**：播放列表只有一首歌且没有设置单曲循环时，这首歌放完（或点下一首）不再原地循环，而是自动切到随机播放——拉取整库打乱成新队列（避开当前这首作为第一首）接着随机放，右栏与播放页的模式按钮同步显示随机播放，并提示「播放列表只有一首歌，已自动切换为随机播放」；开了单曲循环则照旧单曲重复。
-- **全面优化（0.1.21）**：① 队列/当前曲/播放模式/进度按账号存 localStorage，刷新或重新登录自动恢复（不自动播放）；② 队列抽屉虚拟滚动（几千首也只渲染可视窗口）；③ 搜索艺术家同时匹配原始联合署名（搜「张学友/周慧敏」能出拆分后的艺术家），搜索结果与艺术家详情页会在后台补到头像后自动刷新；④ 单个艺术家曲目上限 500→5000；⑤ 播放次数改独立计数表 `track_plays`（排序更快），播放历史每账号只留最近 500 条；⑥ 数据库改用多连接池（WAL 读并发）；⑦ 只读接口加 ETag/304（已有 gzip 压缩）；⑧ 登录失败 5 分钟 8 次限流；未登录不再从 `/health` 读音乐目录；⑨ 扫描后回收孤立封面/缩略图；⑩ 下一首预加载、mediaSession 快进快退/定位/进度、空格/←→ 快捷键；⑪ 删除未使用的 `--public-base`/`QN_PUBLIC_BASE`/`publicBase`。
+- **第二轮梳理（0.1.22）**：① 视图代次守卫——快速连续切菜单/搜索/打开专辑与艺术家时，先发出的慢请求返回后若已过期直接丢弃，不再把新页面盖回去；② 取消在线补全改为独立状态 `cancelled`（显示「已取消在线补全」并提示），不再误报「补全失败」；③ 扫描状态轮询只保留一条定时器链；④ 封面回收只清理入库超过 1 小时的孤儿封面，避免与在线补全并发时误删刚存入的封面；⑤ 合并重复的 visibilitychange 监听。\n- **全面优化（0.1.21）**：① 队列/当前曲/播放模式/进度按账号存 localStorage，刷新或重新登录自动恢复（不自动播放）；② 队列抽屉虚拟滚动（几千首也只渲染可视窗口）；③ 搜索艺术家同时匹配原始联合署名（搜「张学友/周慧敏」能出拆分后的艺术家），搜索结果与艺术家详情页会在后台补到头像后自动刷新；④ 单个艺术家曲目上限 500→5000；⑤ 播放次数改独立计数表 `track_plays`（排序更快），播放历史每账号只留最近 500 条；⑥ 数据库改用多连接池（WAL 读并发）；⑦ 只读接口加 ETag/304（已有 gzip 压缩）；⑧ 登录失败 5 分钟 8 次限流；未登录不再从 `/health` 读音乐目录；⑨ 扫描后回收孤立封面/缩略图；⑩ 下一首预加载、mediaSession 快进快退/定位/进度、空格/←→ 快捷键；⑪ 删除未使用的 `--public-base`/`QN_PUBLIC_BASE`/`publicBase`。
 - **查缺补漏（0.1.20）**：① 专辑页由只读前 300 张改为分页「加载更多」（每页 300，显示已加载/总数，切回时按已加载页数静默刷新）；② 非管理员隐藏左上「扫描曲库」小按钮与头像菜单里的「扫描曲库」（之前点会 403 报错）；③ 关闭「自动获取歌词、封面与头像」后，单曲按需补全与后台补全循环都不再发在线请求；④ 搜索命中艺术家时也会触发缺头像艺术家的后台补全；⑤ 在线补全完成提示与刷新条件把艺术家头像计入。
 - **飞牛包名改为 com.qingning.music（0.1.19）**：`manifest.appname` = `com.qingning.music`，桌面入口 ID `com.qingning.music.Application`，产物 `com.qingning.music_<ver>_x86.fpk`；运行用户/组与 data-share 名保持 `qingningmusic`，重装后曲库数据沿用。旧包名不能覆盖升级，需先卸载旧包（保留数据）再装新包并重新授权音乐目录。
 - **播放模式三态同步（0.1.17）**：右栏「正在播放」卡的播放模式按钮从两态（列表循环/单曲循环）改为与播放页一致的三态循环：列表循环 → 单曲循环 → 随机播放（图标随模式切换为循环/单曲循环/交叉箭头）；点首页「漫游播放」自动切到随机播放并同步到右栏与播放页按钮。登录页副文案改为「飞牛 NAS 专属个人音乐平台，你的私人曲库，打开就能听。」
@@ -164,7 +164,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 ## 飞牛 fnOS 应用包（.fpk）
 
 - **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；飞牛应用包名（`appname`）为 `com.qingning.music`（0.1.19 起）；运行用户与 data-share 名仍沿用 `qingningmusic` 以保留旧数据。
-- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/com.qingning.music_0.1.21_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `com.qingning.music`；桌面入口 `type: url` 新标签页打开）。
+- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/com.qingning.music_0.1.22_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `com.qingning.music`；桌面入口 `type: url` 新标签页打开）。
 - 要点（含 0.1.0 真机修复：未授权音乐目录时 `QN_MUSIC_DIRS` 空值导致启动失败，已在脚本与服务端双端兜底；启动失败弹窗附带日志尾行）：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `type: url` + `protocol: http` + 端口 58300（官方文档语义：在浏览器标签页打开，不用 iframe；入口配置安装时固化，改后需卸载重装）；数据目录用 data-share `qingningmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `QN_MUSIC_DIRS`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/com.qingning.music/info.log`。
 
 ## 下一步（P3）

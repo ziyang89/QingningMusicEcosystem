@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.1.21`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.22`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,14 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.1.22 更新记录（2026-12-20）
+
+- 视图代次守卫（`state.navSeq`）：`setView` 每切一次菜单 +1，首页/全部歌曲/收藏/最近播放/专辑/艺术家/设置各加载函数与搜索、专辑详情、艺术家详情在 `await` 返回后检查代次，过期结果直接丢弃（含提示、缓存写入、定时器），解决慢请求晚到把新页面覆盖回去的问题。
+- 在线补全取消：`spawn_enrich` 遇到取消返回独立状态 `cancelled`、消息「已取消在线补全」；设置页文案与 `watchEnrich` 对应显示/提示，不再显示成「上次补全失败：在线补全失败：已取消」。
+- 扫描状态轮询加 `clearTimeout(state.scanTimer)` 防多条定时器叠加。
+- `gc_covers` 只清理 `created_at` 早于 1 小时前的孤儿封面，避免与在线补全并发时误删「刚写入 covers 表、尚未挂到曲目/艺术家」的封面。
+- 合并重复的 `visibilitychange` 监听（隐藏时停轮播并保存播放进度）。
 
 ### 0.1.21 更新记录（2026-12-20）
 

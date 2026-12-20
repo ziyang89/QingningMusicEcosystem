@@ -4,70 +4,130 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>小橙音乐</title>
+<meta name="description" content="小橙音乐：自建 NAS 曲库的网页播放器，浏览专辑、播放无损音乐、管理收藏。">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div id="loginView" class="login-wrap hidden">
-  <div class="login-card">
-    <div class="brand-big"><span class="brand-dot"></span><span>小橙音乐</span></div>
-    <p class="login-sub">自建 NAS 音乐服务 · 开发预览</p>
-    <label class="field"><span>用户名</span><input id="loginUser" type="text" autocomplete="username" placeholder="admin"></label>
-    <label class="field"><span>密码</span><input id="loginPass" type="password" autocomplete="current-password" placeholder="请输入密码"></label>
-    <div id="loginErr" class="err"></div>
-    <button id="loginBtn" class="btn primary block">登录</button>
-    <p class="login-foot">青柠音乐隔离项目 · 小橙音乐（代号）</p>
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><rect x="5" y="5.5" width="2.2" height="13" rx="1.1" fill="currentColor"/><path d="M19 5.6v12.8L9.2 12z" fill="currentColor"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><rect x="16.8" y="5.5" width="2.2" height="13" rx="1.1" fill="currentColor"/><path d="M5 5.6v12.8L14.8 12z" fill="currentColor"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 19.6s-6.9-4.2-6.9-9.6a3.9 3.9 0 0 1 6.9-2.5 3.9 3.9 0 0 1 6.9 2.5c0 5.4-6.9 9.6-6.9 9.6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-heart-fill" viewBox="0 0 24 24"><path d="M12 19.9s-7.2-4.4-7.2-9.9a4.1 4.1 0 0 1 7.2-2.6 4.1 4.1 0 0 1 7.2 2.6c0 5.5-7.2 9.9-7.2 9.9z" fill="currentColor"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15.8 15.8 20.5 20.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.6 5.2v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 5.5H6.8a1.8 1.8 0 0 0-1.8 1.8v9.4a1.8 1.8 0 0 0 1.8 1.8H10M15.2 8.2 19 12l-3.8 3.8M19 12H9.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M9.5 17.6V6.2l9-1.8v11.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.9" cy="17.6" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15.9" cy="15.8" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.1" fill="currentColor"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="4" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.6 11.5a6.4 6.4 0 0 0 12.8 0M12 17.9v2.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3.2 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4.2 9.6v4.8h3l4 3.1V6.5l-4 3.1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M15 9.3a3.9 3.9 0 0 1 0 5.4M17.6 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+</svg>
+
+<div id="loginView" class="login hidden">
+  <div class="login__inner">
+    <div class="login__brand">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><use href="#i-note"/></svg></span>
+      <span class="login__word">小橙音乐</span>
+    </div>
+    <h1 class="login__title">自己的曲库，<br>晚上慢慢听。</h1>
+    <p class="login__lede">登录后继续播放你 NAS 里的音乐。</p>
+    <form id="loginForm" class="login__form" novalidate>
+      <label class="field" for="loginUser"><span class="field__label">用户名</span>
+        <input id="loginUser" class="input" type="text" name="username" autocomplete="username" placeholder="admin" required>
+      </label>
+      <label class="field" for="loginPass"><span class="field__label">密码</span>
+        <input id="loginPass" class="input" type="password" name="password" autocomplete="current-password" placeholder="请输入密码" required>
+      </label>
+      <p id="loginErr" class="form-error" role="alert"></p>
+      <button id="loginBtn" class="btn btn--primary login__submit" type="submit">登录</button>
+    </form>
+    <p class="login__foot">小橙音乐 开发预览版，曲库来自你自己的 NAS。</p>
   </div>
 </div>
 
 <div id="appView" class="app hidden">
-  <header class="topbar">
-    <div class="brand"><span class="brand-dot"></span><span>小橙音乐</span><span class="tag">开发预览</span></div>
-    <nav class="nav" id="nav">
-      <button data-view="tracks" class="nav-btn active">歌曲</button>
-      <button data-view="albums" class="nav-btn">专辑</button>
-      <button data-view="artists" class="nav-btn">歌手</button>
-      <button data-view="favorites" class="nav-btn">收藏</button>
+  <aside class="rail" aria-label="曲库导航">
+    <div class="rail__brand">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><use href="#i-note"/></svg></span>
+      <span class="rail__word">小橙音乐</span>
+    </div>
+
+    <nav class="rail__nav" id="nav" aria-label="浏览">
+      <button type="button" class="rail-link" data-view="tracks" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg><span>全部歌曲</span><span class="rail-link__count num" id="countTracks"></span></button>
+      <button type="button" class="rail-link" data-view="albums"><svg class="icon" aria-hidden="true"><use href="#i-disc"/></svg><span>专辑</span><span class="rail-link__count num" id="countAlbums"></span></button>
+      <button type="button" class="rail-link" data-view="artists"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span>歌手</span><span class="rail-link__count num" id="countArtists"></span></button>
+      <button type="button" class="rail-link" data-view="favorites"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span>收藏</span><span class="rail-link__count num" id="countFavorites"></span></button>
+      <button type="button" class="rail-link" data-view="history"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>最近播放</span></button>
     </nav>
-    <div class="search-box"><input id="searchInput" type="search" placeholder="搜索歌名 / 歌手 / 专辑" autocomplete="off"></div>
-    <div class="top-right">
-      <button id="scanBtn" class="btn ghost" title="扫描音乐目录">扫描曲库</button>
-      <span id="userName" class="muted"></span>
-      <button id="logoutBtn" class="btn ghost">退出</button>
-    </div>
-  </header>
-  <div id="scanBar" class="scan-bar hidden"><span id="scanText"></span></div>
 
-  <main class="content" id="content">
-    <div id="listArea"></div>
-  </main>
+    <section class="rail__lib" aria-label="曲库维护">
+      <p class="rail__label">曲库</p>
+      <p class="rail__note" id="scanSummary">正在读取曲库信息…</p>
+      <button type="button" id="scanBtn" class="btn btn--quiet"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span>扫描曲库</span></button>
+      <p class="rail__status" id="scanStatus" role="status" aria-live="polite"></p>
+    </section>
 
-  <footer class="player" id="player">
-    <div class="p-info">
-      <img id="pCover" class="p-cover" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
-      <div class="p-meta"><div id="pTitle" class="p-title">未在播放</div><div id="pArtist" class="p-artist">选择一首歌开始</div></div>
+    <div class="rail__user">
+      <span class="rail__who" id="userName"></span>
+      <button type="button" id="logoutBtn" class="btn btn--quiet"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出</span></button>
     </div>
-    <div class="p-center">
-      <div class="p-btns">
-        <button id="btnPrev" class="icon-btn" title="上一首">&#9198;</button>
-        <button id="btnPlay" class="icon-btn play" title="播放/暂停">&#9654;</button>
-        <button id="btnNext" class="icon-btn" title="下一首">&#9197;</button>
+  </aside>
+
+  <section class="stage" aria-label="曲库内容">
+    <header class="stage__head">
+      <div class="stage__title">
+        <h1 id="viewTitle">全部歌曲</h1>
+        <p id="viewMeta" class="stage__meta"></p>
       </div>
-      <div class="p-progress">
-        <span id="tCur">0:00</span>
-        <input id="progress" type="range" min="0" max="1000" value="0" step="1">
-        <span id="tDur">0:00</span>
+      <div class="stage__tools">
+        <button type="button" id="playAllBtn" class="btn btn--primary"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>播放全部</span></button>
+        <label class="search" for="searchInput">
+          <svg class="icon search__icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="searchInput" class="search__input" type="search" placeholder="搜索歌名、歌手或专辑" autocomplete="off" aria-label="搜索歌名、歌手或专辑">
+        </label>
+      </div>
+    </header>
+    <main class="content" id="content" tabindex="-1">
+      <p class="loading" role="status">正在加载曲库…</p>
+    </main>
+  </section>
+
+  <footer class="dock" id="dock" aria-label="正在播放">
+    <div class="dock__now">
+      <span class="dock__art" id="pCover"></span>
+      <div class="dock__text">
+        <p class="dock__title" id="pTitle">未在播放</p>
+        <p class="dock__sub" id="pSub">从列表里选一首歌开始</p>
       </div>
     </div>
-    <div class="p-right">
-      <span id="pFmt" class="badge"></span>
-      <button id="btnVol" class="icon-btn" title="静音">&#128266;</button>
-      <input id="volume" type="range" min="0" max="100" value="100">
+    <div class="dock__transport">
+      <div class="transport">
+        <button type="button" class="tbtn" id="btnPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+        <button type="button" class="tbtn tbtn--primary" id="btnPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+        <button type="button" class="tbtn" id="btnNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+      </div>
+      <div class="fader-row">
+        <span class="fader-row__time num" id="tCur">0:00</span>
+        <input id="progress" class="fader" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度">
+        <span class="fader-row__time num" id="tDur">0:00</span>
+      </div>
+    </div>
+    <div class="dock__side">
+      <p class="dock__fmt" id="pFmt"></p>
+      <div class="volume">
+        <button type="button" class="iconbtn" id="btnVol" aria-label="静音" aria-pressed="false" title="静音"><svg class="icon" aria-hidden="true"><use href="#i-volume"/></svg></button>
+        <input id="volume" class="fader fader--volume" type="range" min="0" max="100" value="100" step="1" aria-label="音量">
+      </div>
     </div>
   </footer>
 </div>
 
-<div id="toast" class="toast hidden"></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<noscript><p class="noscript">小橙音乐需要启用 JavaScript 才能使用。</p></noscript>
 <audio id="audio" preload="metadata"></audio>
 <script src="/app.js"></script>
 </body>

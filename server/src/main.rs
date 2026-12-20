@@ -10,6 +10,7 @@ mod state;
 
 use std::sync::{Arc, Mutex};
 
+use axum::extract::Path;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -26,6 +27,10 @@ use crate::state::AppState;
 const WEB_INDEX: &str = include_str!("../../web/index.html");
 const WEB_JS: &str = include_str!("../../web/app.js");
 const WEB_CSS: &str = include_str!("../../web/style.css");
+const FONT_INSTRUMENT_400: &[u8] = include_bytes!("../../web/fonts/instrument-sans-400.woff2");
+const FONT_INSTRUMENT_500: &[u8] = include_bytes!("../../web/fonts/instrument-sans-500.woff2");
+const FONT_FIGTREE_400: &[u8] = include_bytes!("../../web/fonts/figtree-400.woff2");
+const FONT_FIGTREE_500: &[u8] = include_bytes!("../../web/fonts/figtree-500.woff2");
 const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#ff7a1a"/><path d="M38 14v24.5a7 7 0 1 1-4-6.3V22l14-3v15.5a7 7 0 1 1-4-6.3V17z" fill="#fff"/></svg>"##;
 
 fn text_resp(body: &'static str, ctype: &'static str) -> Response {
@@ -44,6 +49,25 @@ async fn web_js() -> Response {
 async fn web_css() -> Response {
     text_resp(WEB_CSS, "text/css; charset=utf-8")
 }
+async fn web_font(Path(name): Path<String>) -> Response {
+    let data: Option<&'static [u8]> = match name.as_str() {
+        "instrument-sans-400.woff2" => Some(FONT_INSTRUMENT_400),
+        "instrument-sans-500.woff2" => Some(FONT_INSTRUMENT_500),
+        "figtree-400.woff2" => Some(FONT_FIGTREE_400),
+        "figtree-500.woff2" => Some(FONT_FIGTREE_500),
+        _ => None,
+    };
+    match data {
+        Some(bytes) => {
+            let mut resp = bytes.into_response();
+            resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("font/woff2"));
+            resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+            resp
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn favicon() -> Response {
     text_resp(FAVICON_SVG, "image/svg+xml")
 }
@@ -102,6 +126,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/index.html", get(web_index))
         .route("/app.js", get(web_js))
         .route("/style.css", get(web_css))
+        .route("/fonts/{name}", get(web_font))
         .route("/favicon.ico", get(favicon_ico))
         .route("/favicon.svg", get(favicon))
         .merge(api::router())

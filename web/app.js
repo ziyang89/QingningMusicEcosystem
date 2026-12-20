@@ -1,14 +1,16 @@
-/* 小橙音乐 Web 端（零依赖单页，原生 JS） */
+/* 小橙音乐 Web 端：原生 JS 单页，零依赖 */
 (function () {
   'use strict';
 
   const $ = (id) => document.getElementById(id);
   const TOKEN_KEY = 'xc_token';
+  const ICON = (name, cls) => '<svg class="icon' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
 
   const state = {
     token: localStorage.getItem(TOKEN_KEY) || '',
     user: null,
-    view: 'tracks',        // tracks | albums | artists | favorites | album | artist | search
+    view: 'tracks',
+    viewTracks: [],
     tracks: [],
     page: 1,
     total: 0,
@@ -18,11 +20,12 @@
     playing: false,
     favs: new Set(),
     scanning: false,
+    searchTracks: [],
   };
 
   const audio = $('audio');
 
-  // ------------------------------------------------------------ utils
+  // ------------------------------------------------------------ helpers
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -32,18 +35,13 @@
     const m = Math.floor(sec / 60), s = sec % 60;
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
-  function fmtSize(bytes) {
-    if (!bytes) return '';
-    const mb = bytes / 1024 / 1024;
-    return mb >= 1 ? mb.toFixed(1) + ' MB' : Math.round(bytes / 1024) + ' KB';
-  }
   let toastTimer = null;
   function toast(msg) {
     const el = $('toast');
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
   }
 
   async function api(path, opts) {
@@ -54,38 +52,41 @@
     let json = null;
     try { json = await res.json(); } catch (e) { /* ignore */ }
     if (!res.ok || !json || json.code !== 0) {
-      const msg = (json && json.msg) || ('请求失败 HTTP ' + res.status);
-      if (res.status === 401 && state.token) { logout(true); }
+      const msg = (json && json.msg) || ('请求失败，HTTP ' + res.status);
+      if (res.status === 401 && state.token) logout(true);
       throw new Error(msg);
     }
     return json.data;
   }
 
   function coverUrl(t, size) {
-    if (t && t.coverId) return '/api/v1/cover/' + encodeURIComponent(t.coverId) + '?size=' + (size || 96) + (state.token ? '&token=' + state.token : '');
-    return '';
+    if (!t || !t.coverId) return '';
+    return '/api/v1/cover/' + encodeURIComponent(t.coverId) + '?size=' + (size || 96) + (state.token ? '&token=' + encodeURIComponent(state.token) : '');
   }
   function streamUrl(t) {
     return t.streamUri + '?token=' + encodeURIComponent(state.token);
   }
-  function artHtml(t, cls) {
-    const u = coverUrl(t, 96);
-    if (u) return '<img class="' + cls + '" loading="lazy" src="' + esc(u) + '" alt="">';
-    return '<div class="' + cls + ' ph">&#9834;</div>';
+  function artBox(t, cls, size) {
+    const u = coverUrl(t, size);
+    if (u) return '<span class="' + cls + '"><img loading="lazy" decoding="async" src="' + esc(u) + '" alt=""></span>';
+    return '<span class="' + cls + '">' + ICON('note') + '</span>';
   }
 
-  // ------------------------------------------------------------ auth views
+  // ------------------------------------------------------------ auth
   function showLogin() {
     $('loginView').classList.remove('hidden');
     $('appView').classList.add('hidden');
+    document.title = '登录 · 小橙音乐';
+    $('loginUser').focus();
   }
   function showApp() {
     $('loginView').classList.add('hidden');
     $('appView').classList.remove('hidden');
-    $('userName').textContent = state.user ? state.user.username + (state.user.isAdmin ? '（管理员）' : '') : '';
+    $('userName').textContent = state.user ? state.user.username + (state.user.isAdmin ? '，管理员' : '') : '';
   }
 
-  async function doLogin() {
+  async function doLogin(ev) {
+    if (ev) ev.preventDefault();
     const username = $('loginUser').value.trim();
     const password = $('loginPass').value;
     $('loginErr').textContent = '';
@@ -112,7 +113,7 @@
     localStorage.removeItem(TOKEN_KEY);
     audio.pause();
     audio.removeAttribute('src');
-    state.queue = []; state.qIndex = -1; resetPlayerUi();
+    state.queue = []; state.qIndex = -1; resetDock();
     showLogin();
   }
 
@@ -122,20 +123,46 @@
       state.user = me.user;
       showApp();
     } catch (e) { showLogin(); return; }
-    await loadFavs();
-    setView('tracks');
+    await Promise.all([loadFavs(), refreshStats()]);
+    await setView('tracks');
+    refreshScanStatus(false);
   }
 
   async function loadFavs() {
     try {
       const d = await api('/api/v1/favorites?size=500');
       state.favs = new Set((d.list || []).map((t) => t.id));
+    } catch (e) { /* 收藏数失败不阻塞主流程 */ }
+  }
+
+  async function refreshStats() {
+    try {
+      const s = await api('/api/v1/library/stats');
+      $('countTracks').textContent = s.tracks;
+      $('countAlbums').textContent = s.albums;
+      $('countArtists').textContent = s.artists;
+      $('countFavorites').textContent = state.favs.size || '';
+      const h = await api('/api/v1/health');
+      const dirs = (h.musicDirs || []).length;
+      $('scanSummary').textContent = '已收录 ' + s.tracks + ' 首歌曲，来自 ' + dirs + ' 个音乐目录。';
     } catch (e) { /* ignore */ }
   }
 
   // ------------------------------------------------------------ navigation
   function setActiveNav(view) {
-    document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+    document.querySelectorAll('.rail-link').forEach((b) => {
+      if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+  }
+
+  function setHeader(title, metaSpans) {
+    $('viewTitle').textContent = title;
+    $('viewMeta').innerHTML = (metaSpans || []).filter(Boolean).map((s) => '<span>' + esc(s) + '</span>').join('');
+    document.title = title + ' · 小橙音乐';
+  }
+
+  function setPlayAll(visible) {
+    $('playAllBtn').hidden = !visible;
   }
 
   async function setView(view) {
@@ -146,37 +173,41 @@
     else if (view === 'albums') await loadAlbums();
     else if (view === 'artists') await loadArtists();
     else if (view === 'favorites') await loadFavorites();
+    else if (view === 'history') await loadHistory();
   }
 
-  // ------------------------------------------------------------ renderers
-  const listArea = () => $('listArea');
-
-  function trackRowHtml(t, idx) {
+  // ------------------------------------------------------------ track list rendering
+  function trackRow(t, idx) {
     const playing = state.queue[state.qIndex] && state.queue[state.qIndex].id === t.id;
     const fav = state.favs.has(t.id);
-    const sub = [t.artist, t.album, t.format, t.bitDepth ? t.bitDepth + 'bit' : '', t.sampleRateHz ? (t.sampleRateHz / 1000).toFixed(t.sampleRateHz % 1000 ? 1 : 0) + 'kHz' : ''].filter(Boolean).join(' · ');
-    return '<div class="tr-row' + (playing ? ' playing' : '') + '" data-idx="' + idx + '">'
-      + artHtml(t, 'tr-cover')
-      + '<div class="tr-main"><div class="tr-title">' + esc(t.title) + '</div><div class="tr-sub">' + esc(sub) + '</div></div>'
-      + '<button class="fav-btn' + (fav ? ' on' : '') + '" data-fav="' + esc(t.id) + '" title="收藏">' + (fav ? '&#9829;' : '&#9825;') + '</button>'
-      + '<div class="tr-dur">' + fmtTime(t.durationMs / 1000) + '</div></div>';
+    const sub = [t.artist, t.album].filter(Boolean).map((s) => '<span>' + esc(s) + '</span>').join('');
+    return '<li class="track' + (playing ? ' is-playing' : '') + '" data-id="' + esc(t.id) + '" data-idx="' + idx + '">'
+      + '<button type="button" class="track__main" data-play aria-label="播放 ' + esc(t.title) + '，' + esc(t.artist) + '">'
+      + artBox(t, 'track__art', 96)
+      + '<span class="track__text"><span class="track__title">' + esc(t.title) + '</span><span class="track__sub">' + sub + '</span></span>'
+      + '</button>'
+      + '<span class="track__len num">' + fmtTime((t.durationMs || 0) / 1000) + '</span>'
+      + '<button type="button" class="iconbtn track__fav" data-fav="' + esc(t.id) + '" aria-pressed="' + fav + '" aria-label="' + (fav ? '取消收藏 ' : '收藏 ') + esc(t.title) + '" title="' + (fav ? '取消收藏' : '收藏') + '">'
+      + ICON(fav ? 'heart-fill' : 'heart') + '</button></li>';
   }
 
   function renderTrackList(tracks, opts) {
     opts = opts || {};
     state.viewTracks = tracks;
+    setHeader(opts.title || '', opts.meta || []);
+    setPlayAll(tracks.length > 0);
+    const back = opts.back ? '<button type="button" class="btn btn--quiet backbtn" id="backBtn">' + ICON('back') + '<span>' + esc(opts.backLabel || '返回') + '</span></button>' : '';
     if (!tracks.length) {
-      listArea().innerHTML = '<div class="content-inner"><div class="empty">' + esc(opts.empty || '暂无歌曲') + '</div></div>';
-      return;
+      $('content').innerHTML = '<div class="content__inner">' + back
+        + '<div class="empty"><p class="empty__title">' + esc(opts.emptyTitle || '这里还没有歌曲') + '</p><p class="empty__hint">' + esc(opts.emptyHint || '') + '</p></div></div>';
+    } else {
+      $('content').innerHTML = '<div class="content__inner">' + back
+        + '<ol class="tr-list">' + tracks.map((t, i) => trackRow(t, i)).join('') + '</ol>'
+        + (opts.more ? '<button type="button" class="btn loadmore" id="loadMoreBtn">加载更多</button>' : '')
+        + '</div>';
     }
-    const head = opts.title ? '<div class="sec-head">' + (opts.back ? '<button class="btn ghost back" id="backBtn">&#8592; 返回</button>' : '')
-      + '<h2>' + esc(opts.title) + '</h2><span class="count">' + esc(opts.subtitle || '') + '</span></div>' : '';
-    listArea().innerHTML = '<div class="content-inner">' + head
-      + '<div class="tr-list" id="trList">' + tracks.map((t, i) => trackRowHtml(t, i)).join('') + '</div>'
-      + (opts.more ? '<button class="btn load-more" id="loadMoreBtn">加载更多</button>' : '')
-      + '</div>';
     const backBtn = $('backBtn');
-    if (backBtn) backBtn.onclick = () => setView(opts.backTo || 'albums');
+    if (backBtn) backBtn.onclick = () => setView(opts.backTarget || 'albums');
     const moreBtn = $('loadMoreBtn');
     if (moreBtn) moreBtn.onclick = () => opts.onMore && opts.onMore();
   }
@@ -189,26 +220,36 @@
       const d = await api('/api/v1/tracks?page=' + state.page + '&size=100&sort=createdAt,desc');
       state.total = d.total;
       state.tracks = state.tracks.concat(d.list);
+      const more = state.tracks.length < state.total;
       renderTrackList(state.tracks, {
-        title: '全部歌曲', subtitle: '共 ' + state.total + ' 首',
-        more: state.tracks.length < state.total,
+        title: '全部歌曲',
+        meta: ['共 ' + state.total + ' 首', '按最近入库排序'],
+        more,
         onMore: async () => { state.page += 1; await loadTracks(false); if (state.tracks.length >= state.total) { const b = $('loadMoreBtn'); if (b) b.remove(); } },
       });
-      $('listArea').dataset.ctx = 'tracks';
-    } catch (e) { toast(e.message); renderTrackList([], { empty: e.message }); }
-    finally { state.loading = false; }
+    } catch (e) {
+      renderTrackList([], { title: '全部歌曲', meta: [], emptyTitle: '曲库读取失败', emptyHint: e.message });
+    } finally { state.loading = false; }
   }
 
+  // ------------------------------------------------------------ albums
   async function loadAlbums() {
+    setHeader('专辑', []);
+    setPlayAll(false);
     try {
       const d = await api('/api/v1/albums?size=300');
-      if (!d.list.length) { listArea().innerHTML = '<div class="content-inner"><div class="empty">暂无专辑</div></div>'; return; }
-      listArea().innerHTML = '<div class="content-inner"><div class="sec-head"><h2>专辑</h2><span class="count">共 ' + d.total + ' 张</span></div><div class="album-grid">'
-        + d.list.map((a) => {
-          const cu = a.coverId ? coverUrl({ coverId: a.coverId }, 300) : '';
-          const cover = cu ? '<img class="ac-cover" loading="lazy" src="' + esc(cu) + '" alt="">' : '<div class="ac-cover ph">&#9834;</div>';
-          return '<div class="album-card" data-album="' + esc(a.id) + '">' + cover + '<div class="ac-name">' + esc(a.name) + '</div><div class="ac-sub">' + esc(a.artist) + ' · ' + a.trackCount + ' 首</div></div>';
-        }).join('') + '</div></div>';
+      setHeader('专辑', ['共 ' + d.total + ' 张', '按最近入库排序']);
+      if (!d.list.length) {
+        $('content').innerHTML = '<div class="content__inner"><div class="empty"><p class="empty__title">还没有专辑</p><p class="empty__hint">在左侧点「扫描曲库」把音乐目录收进来。</p></div></div>';
+        return;
+      }
+      $('content').innerHTML = '<div class="content__inner"><div class="album-grid">' + d.list.map((a) => {
+        const cu = a.coverId ? coverUrl({ coverId: a.coverId }, 320) : '';
+        const cover = cu ? '<span class="album__art"><img loading="lazy" decoding="async" src="' + esc(cu) + '" alt=""></span>' : '<span class="album__art">' + ICON('note') + '</span>';
+        return '<button type="button" class="album" data-album="' + esc(a.id) + '">' + cover
+          + '<span class="album__name">' + esc(a.name) + '</span>'
+          + '<span class="album__sub"><span>' + esc(a.artist) + '</span><span>' + a.trackCount + ' 首</span></span></button>';
+      }).join('') + '</div></div>';
     } catch (e) { toast(e.message); }
   }
 
@@ -216,92 +257,152 @@
     try {
       const d = await api('/api/v1/albums/' + encodeURIComponent(id));
       const a = d.album;
-      renderTrackList(d.tracks, { title: a.name, subtitle: a.artist + (a.year ? ' · ' + a.year + ' 年' : '') + ' · ' + a.trackCount + ' 首', back: true, backTo: 'albums' });
+      renderTrackList(d.tracks, {
+        title: a.name,
+        meta: [a.artist, a.trackCount + ' 首', a.year ? a.year + ' 年' : ''],
+        back: true, backLabel: '返回专辑', backTarget: 'albums',
+      });
       state.view = 'album';
-      listArea().dataset.ctx = 'album';
     } catch (e) { toast(e.message); }
   }
 
+  // ------------------------------------------------------------ artists
   async function loadArtists() {
+    setHeader('歌手', []);
+    setPlayAll(false);
     try {
       const d = await api('/api/v1/artists');
-      if (!d.length) { listArea().innerHTML = '<div class="content-inner"><div class="empty">暂无歌手</div></div>'; return; }
-      listArea().innerHTML = '<div class="content-inner"><div class="sec-head"><h2>歌手</h2><span class="count">共 ' + d.length + ' 位</span></div><div class="artist-grid">'
-        + d.map((a) => '<button class="artist-card" data-artist="' + esc(a.id) + '"><span class="avatar">' + esc(a.name.slice(0, 1)) + '</span><span><div class="an">' + esc(a.name) + '</div><div class="as">' + a.trackCount + ' 首歌 · ' + a.albumCount + ' 张专辑</div></span></button>').join('')
-        + '</div></div>';
+      setHeader('歌手', ['共 ' + d.length + ' 位', '按曲目数量排序']);
+      if (!d.length) {
+        $('content').innerHTML = '<div class="content__inner"><div class="empty"><p class="empty__title">还没有歌手</p><p class="empty__hint">扫描曲库后，这里会按歌手汇总。</p></div></div>';
+        return;
+      }
+      $('content').innerHTML = '<div class="content__inner"><div class="artist-list">' + d.map((a) =>
+        '<button type="button" class="artist-row" data-artist="' + esc(a.id) + '" data-name="' + esc(a.name) + '">'
+        + '<span class="artist-row__name">' + esc(a.name) + '</span>'
+        + '<span class="artist-row__meta num"><span>' + a.trackCount + ' 首</span><span>' + a.albumCount + ' 张专辑</span></span></button>'
+      ).join('') + '</div></div>';
     } catch (e) { toast(e.message); }
   }
 
   async function openArtist(id, name) {
     try {
       const d = await api('/api/v1/artists/' + encodeURIComponent(id) + '/tracks');
-      renderTrackList(d.list, { title: name, subtitle: d.total + ' 首', back: true, backTo: 'artists' });
+      renderTrackList(d.list, {
+        title: name,
+        meta: [d.total + ' 首', '按专辑排序'],
+        back: true, backLabel: '返回歌手', backTarget: 'artists',
+      });
       state.view = 'artist';
-      listArea().dataset.ctx = 'artist';
     } catch (e) { toast(e.message); }
   }
 
+  // ------------------------------------------------------------ favorites & history
   async function loadFavorites() {
     try {
       const d = await api('/api/v1/favorites?size=500');
       state.favs = new Set(d.list.map((t) => t.id));
-      renderTrackList(d.list, { title: '我的收藏', subtitle: '共 ' + d.total + ' 首', empty: '还没有收藏，点歌曲右侧的 ♡ 收藏一下吧' });
-      listArea().dataset.ctx = 'favorites';
+      $('countFavorites').textContent = d.total || '';
+      renderTrackList(d.list, {
+        title: '收藏',
+        meta: ['共 ' + d.total + ' 首'],
+        emptyTitle: '还没有收藏',
+        emptyHint: '在歌曲列表右侧点爱心，收藏会出现在这里。',
+      });
     } catch (e) { toast(e.message); }
   }
 
+  async function loadHistory() {
+    try {
+      const d = await api('/api/v1/history?limit=100');
+      renderTrackList(d.list, {
+        title: '最近播放',
+        meta: ['最近 ' + d.list.length + ' 首', '按播放时间倒序'],
+        emptyTitle: '还没有播放记录',
+        emptyHint: '播放过的歌曲会记在这里。',
+      });
+    } catch (e) { toast(e.message); }
+  }
+
+  // ------------------------------------------------------------ search
   let searchTimer = null;
   function onSearchInput() {
     const q = $('searchInput').value.trim();
     clearTimeout(searchTimer);
     searchTimer = setTimeout(async () => {
-      if (!q) { setView(state.view === 'search' ? 'tracks' : state.view); return; }
+      if (!q) {
+        if (state.view === 'search') await setView('tracks');
+        return;
+      }
       try {
         const d = await api('/api/v1/search?q=' + encodeURIComponent(q) + '&limit=60');
         state.view = 'search';
         setActiveNav('');
-        let html = '<div class="content-inner"><div class="sec-head"><h2>搜索「' + esc(q) + '」</h2><span class="count">' + d.tracks.length + ' 首歌曲 · ' + d.albums.length + ' 张专辑 · ' + d.artists.length + ' 位歌手</span></div>';
+        state.searchTracks = d.tracks;
+        state.viewTracks = d.tracks;
+        setHeader('搜索：' + q, [d.tracks.length + ' 首歌曲', d.albums.length + ' 张专辑', d.artists.length + ' 位歌手']);
+        setPlayAll(d.tracks.length > 0);
+        let html = '';
         if (!d.tracks.length && !d.albums.length && !d.artists.length) {
-          html += '<div class="empty">没有找到相关内容</div></div>';
+          html = '<div class="empty"><p class="empty__title">没有找到「' + esc(q) + '」</p><p class="empty__hint">换一个歌名、歌手或专辑关键词试试。</p></div>';
         } else {
-          if (d.albums.length) html += '<div class="album-grid" style="margin-bottom:18px">' + d.albums.map((a) => {
-            const cu = a.coverId ? coverUrl({ coverId: a.coverId }, 300) : '';
-            const cover = cu ? '<img class="ac-cover" loading="lazy" src="' + esc(cu) + '" alt="">' : '<div class="ac-cover ph">&#9834;</div>';
-            return '<div class="album-card" data-album="' + esc(a.id) + '">' + cover + '<div class="ac-name">' + esc(a.name) + '</div><div class="ac-sub">' + esc(a.artist) + '</div></div>';
-          }).join('') + '</div>';
           if (d.tracks.length) {
-            state.searchTracks = d.tracks;
-            html += '<div class="tr-list" id="trList">' + d.tracks.map((t, i) => trackRowHtml(t, i)).join('') + '</div>';
+            html += '<section><div class="sec-head"><h2>歌曲</h2><span class="count num">' + d.tracks.length + ' 首</span></div>'
+              + '<ol class="tr-list">' + d.tracks.map((t, i) => trackRow(t, i)).join('') + '</ol></section>';
           }
-          html += '</div>';
+          if (d.albums.length) {
+            html += '<section><div class="sec-head"><h2>专辑</h2><span class="count num">' + d.albums.length + ' 张</span></div><div class="album-grid">' + d.albums.map((a) => {
+              const cu = a.coverId ? coverUrl({ coverId: a.coverId }, 320) : '';
+              const cover = cu ? '<span class="album__art"><img loading="lazy" decoding="async" src="' + esc(cu) + '" alt=""></span>' : '<span class="album__art">' + ICON('note') + '</span>';
+              return '<button type="button" class="album" data-album="' + esc(a.id) + '">' + cover
+                + '<span class="album__name">' + esc(a.name) + '</span><span class="album__sub"><span>' + esc(a.artist) + '</span></span></button>';
+            }).join('') + '</div></section>';
+          }
+          if (d.artists.length) {
+            html += '<section><div class="sec-head"><h2>歌手</h2><span class="count num">' + d.artists.length + ' 位</span></div><div class="artist-list">' + d.artists.map((a) =>
+              '<button type="button" class="artist-row" data-artist="' + esc(a.id) + '" data-name="' + esc(a.name) + '">'
+              + '<span class="artist-row__name">' + esc(a.name) + '</span>'
+              + '<span class="artist-row__meta num"><span>' + a.trackCount + ' 首</span><span>' + a.albumCount + ' 张专辑</span></span></button>'
+            ).join('') + '</div></section>';
+          }
         }
-        listArea().innerHTML = html;
-        listArea().dataset.ctx = 'search';
+        $('content').innerHTML = '<div class="content__inner">' + html + '</div>';
       } catch (e) { toast(e.message); }
-    }, 280);
+    }, 260);
   }
 
-  // ------------------------------------------------------------ player
-  function setPlayerCover(url) {
-    const img = $('pCover');
-    if (url) { img.src = url; img.style.visibility = 'visible'; } else { img.removeAttribute('src'); img.style.visibility = 'hidden'; }
+  // ------------------------------------------------------------ player / dock
+  function setDockArt(t) {
+    const el = $('pCover');
+    const u = coverUrl(t, 96);
+    el.innerHTML = u ? '<img loading="lazy" decoding="async" src="' + esc(u) + '" alt="">' : ICON('note');
   }
 
-  function resetPlayerUi() {
+  function resetDock() {
     $('pTitle').textContent = '未在播放';
-    $('pArtist').textContent = '选择一首歌开始';
-    setPlayerCover('');
-    $('pFmt').textContent = '';
-    $('btnPlay').innerHTML = '&#9654;';
-    $('progress').value = 0;
+    $('pSub').innerHTML = '<span>从列表里选一首歌开始</span>';
+    $('pCover').innerHTML = ICON('note');
+    $('pFmt').innerHTML = '';
+    setPlayIcon(false);
+    setProgress(0);
     $('tCur').textContent = '0:00';
     $('tDur').textContent = '0:00';
-    document.title = '小橙音乐';
   }
 
-  function currentTracks() {
-    // 当前列表区域对应的曲目数组与队列
-    return state.queue;
+  function setPlayIcon(playing) {
+    const initial = !state.queue.length;
+    $('btnPlay').innerHTML = ICON(playing ? 'pause' : 'play');
+    $('btnPlay').setAttribute('aria-label', playing ? '暂停' : '播放');
+    $('btnPlay').title = playing ? '暂停' : '播放';
+    $('btnPlay').disabled = initial;
+    $('btnPrev').disabled = initial;
+    $('btnNext').disabled = initial;
+  }
+
+  function setProgress(ratio) {
+    const pct = Math.max(0, Math.min(100, ratio * 100));
+    $('progress').style.setProperty('--pct', pct.toFixed(1) + '%');
+    $('progress').value = String(Math.round(pct * 10));
   }
 
   function playListAt(list, index) {
@@ -316,48 +417,44 @@
     state.qIndex = index;
     const t = list[index];
     audio.src = streamUrl(t);
-    audio.play().then(() => { state.playing = true; updatePlayBtn(); }).catch((e) => { toast('播放失败：' + (e.message || e)); });
+    audio.play().then(() => { state.playing = true; setPlayIcon(true); }).catch((err) => { toast('播放失败：' + (err.message || err)); });
     $('pTitle').textContent = t.title;
-    $('pArtist').textContent = t.artist + ' · ' + t.album;
-    setPlayerCover(coverUrl(t, 96));
-    $('pFmt').textContent = [t.format, t.bitrateBps ? Math.round(t.bitrateBps / 1000) + 'kbps' : '', t.bitDepth ? t.bitDepth + 'bit' : ''].filter(Boolean).join(' · ');
-    document.title = t.title + ' - ' + t.artist + ' · 小橙音乐';
+    $('pSub').innerHTML = '<span>' + esc(t.artist) + '</span><span>' + esc(t.album) + '</span>';
+    setDockArt(t);
+    const fmt = [];
+    if (t.format) fmt.push(t.format);
+    if (t.bitDepth) fmt.push(t.bitDepth + 'bit');
+    if (t.sampleRateHz) fmt.push((t.sampleRateHz / 1000).toFixed(t.sampleRateHz % 1000 ? 1 : 0) + 'kHz');
+    if (t.bitrateBps) fmt.push(Math.round(t.bitrateBps / 1000) + 'kbps');
+    $('pFmt').innerHTML = fmt.map((s) => '<span>' + esc(s) + '</span>').join('');
+    document.title = t.title + '，' + t.artist + ' · 小橙音乐';
     if ('mediaSession' in navigator) {
       try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album }); } catch (e) { /* ignore */ }
     }
-    // 记录播放历史（副作用，不阻塞）
     api('/api/v1/history/' + encodeURIComponent(t.id), { method: 'POST' }).catch(() => {});
     refreshPlayingHighlight();
   }
 
   function refreshPlayingHighlight() {
     const cur = state.queue[state.qIndex];
-    document.querySelectorAll('.tr-row').forEach((el) => {
-      const idx = Number(el.dataset.idx);
-      const ctx = $('listArea').dataset.ctx;
-      let t = null;
-      if (ctx === 'tracks') t = state.tracks[idx]; else if (ctx === 'search') t = state.searchTracks && state.searchTracks[idx];
-      else if (ctx === 'favorites' || ctx === 'album' || ctx === 'artist') t = state.viewTracks && state.viewTracks[idx];
-      el.classList.toggle('playing', !!(cur && t && cur.id === t.id));
+    document.querySelectorAll('.track').forEach((el) => {
+      el.classList.toggle('is-playing', !!(cur && el.dataset.id === cur.id));
     });
   }
 
-  function updatePlayBtn() { $('btnPlay').innerHTML = state.playing ? '&#10074;&#10074;' : '&#9654;'; }
-
   function togglePlay() {
-    if (!state.queue.length) { toast('先在列表里点一首歌'); return; }
-    if (audio.paused) { audio.play().catch(() => {}); } else { audio.pause(); }
+    if (!state.queue.length) return;
+    if (audio.paused) audio.play().catch((e) => toast('播放失败：' + (e.message || e)));
+    else audio.pause();
   }
   function nextTrack() {
     if (!state.queue.length) return;
-    if (state.qIndex + 1 < state.queue.length) playIndex(state.qIndex + 1);
-    else playIndex(0);
+    playIndex(state.qIndex + 1 < state.queue.length ? state.qIndex + 1 : 0);
   }
   function prevTrack() {
     if (!state.queue.length) return;
     if (audio.currentTime > 3) { audio.currentTime = 0; return; }
-    if (state.qIndex - 1 >= 0) playIndex(state.qIndex - 1);
-    else playIndex(state.queue.length - 1);
+    playIndex(state.qIndex - 1 >= 0 ? state.qIndex - 1 : state.queue.length - 1);
   }
 
   async function toggleFav(id, btn) {
@@ -365,65 +462,82 @@
     try {
       await api('/api/v1/favorites/' + encodeURIComponent(id), { method: on ? 'POST' : 'DELETE' });
       if (on) state.favs.add(id); else state.favs.delete(id);
-      if (btn) { btn.classList.toggle('on', on); btn.innerHTML = on ? '&#9829;' : '&#9825;'; }
-      if (state.view === 'favorites' && !on) loadFavorites();
+      $('countFavorites').textContent = state.favs.size || '';
+      if (btn) {
+        btn.setAttribute('aria-pressed', String(on));
+        btn.title = on ? '取消收藏' : '收藏';
+        btn.innerHTML = ICON(on ? 'heart-fill' : 'heart');
+        const label = btn.getAttribute('aria-label') || '';
+        btn.setAttribute('aria-label', on ? label.replace('收藏 ', '取消收藏 ') : label.replace('取消收藏 ', '收藏 '));
+      }
+      if (state.view === 'favorites' && !on) await loadFavorites();
     } catch (e) { toast(e.message); }
   }
 
   // ------------------------------------------------------------ events
   function bindEvents() {
-    $('loginBtn').onclick = doLogin;
-    $('loginPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
-    $('loginUser').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('loginPass').focus(); });
-    $('logoutBtn').onclick = () => logout(false);
+    $('loginForm').addEventListener('submit', doLogin);
+    $('logoutBtn').addEventListener('click', () => logout(false));
 
     $('nav').addEventListener('click', (e) => {
-      const b = e.target.closest('.nav-btn');
-      if (b) setView(b.dataset.view);
+      const b = e.target.closest('.rail-link');
+      if (b) { setView(b.dataset.view); $('content').scrollTop = 0; }
     });
+
     $('searchInput').addEventListener('input', onSearchInput);
 
-    $('listArea').addEventListener('click', (e) => {
+    $('playAllBtn').addEventListener('click', () => {
+      if (state.viewTracks.length) playListAt(state.viewTracks, 0);
+    });
+
+    $('content').addEventListener('click', (e) => {
       const fav = e.target.closest('[data-fav]');
       if (fav) { e.stopPropagation(); toggleFav(fav.dataset.fav, fav); return; }
       const album = e.target.closest('[data-album]');
       if (album) { openAlbum(album.dataset.album); return; }
       const artist = e.target.closest('[data-artist]');
-      if (artist) { openArtist(artist.dataset.artist, artist.querySelector('.an') ? artist.querySelector('.an').textContent : ''); return; }
-      const row = e.target.closest('.tr-row');
+      if (artist) { openArtist(artist.dataset.artist, artist.dataset.name || (artist.querySelector('.artist-row__name') || {}).textContent || ''); return; }
+      const row = e.target.closest('.track');
       if (row) {
         const idx = Number(row.dataset.idx);
-        const ctx = $('listArea').dataset.ctx;
-        let list = [];
-        if (ctx === 'tracks') list = state.tracks;
-        else if (ctx === 'search') list = state.searchTracks || [];
-        else if (ctx === 'favorites' || ctx === 'album' || ctx === 'artist') list = state.viewTracks || [];
+        const list = state.view === 'search' ? state.searchTracks : state.viewTracks;
         playListAt(list, idx);
       }
     });
 
-    $('btnPlay').onclick = togglePlay;
-    $('btnNext').onclick = nextTrack;
-    $('btnPrev').onclick = prevTrack;
+    $('btnPlay').addEventListener('click', togglePlay);
+    $('btnNext').addEventListener('click', nextTrack);
+    $('btnPrev').addEventListener('click', prevTrack);
 
-    audio.addEventListener('play', () => { state.playing = true; updatePlayBtn(); });
-    audio.addEventListener('pause', () => { state.playing = false; updatePlayBtn(); });
-    audio.addEventListener('ended', () => { nextTrack(); });
-    audio.addEventListener('error', () => { if (audio.src) toast('音频加载失败'); });
+    audio.addEventListener('play', () => { state.playing = true; setPlayIcon(true); });
+    audio.addEventListener('pause', () => { state.playing = false; setPlayIcon(false); });
+    audio.addEventListener('ended', nextTrack);
+    audio.addEventListener('error', () => { if (audio.src) toast('音频加载失败，请检查文件是否还在目录里'); });
     audio.addEventListener('loadedmetadata', () => { $('tDur').textContent = fmtTime(audio.duration); });
     audio.addEventListener('timeupdate', () => {
       $('tCur').textContent = fmtTime(audio.currentTime);
       if (audio.duration > 0 && document.activeElement !== $('progress')) {
-        $('progress').value = Math.round((audio.currentTime / audio.duration) * 1000);
+        setProgress(audio.currentTime / audio.duration);
       }
     });
     $('progress').addEventListener('input', () => {
-      if (audio.duration > 0) { audio.currentTime = (Number($('progress').value) / 1000) * audio.duration; }
+      const v = Number($('progress').value) / 1000;
+      $('progress').style.setProperty('--pct', (v * 100).toFixed(1) + '%');
+      if (audio.duration > 0) audio.currentTime = v * audio.duration;
     });
-    $('volume').addEventListener('input', () => { audio.volume = Number($('volume').value) / 100; });
-    $('btnVol').onclick = () => { audio.muted = !audio.muted; $('btnVol').style.opacity = audio.muted ? '0.4' : '1'; };
+    $('volume').addEventListener('input', () => {
+      const v = Number($('volume').value) / 100;
+      audio.volume = v;
+      audio.muted = false;
+      $('volume').style.setProperty('--vol', (v * 100).toFixed(0) + '%');
+      $('btnVol').setAttribute('aria-pressed', 'false');
+    });
+    $('btnVol').addEventListener('click', () => {
+      audio.muted = !audio.muted;
+      $('btnVol').setAttribute('aria-pressed', String(audio.muted));
+    });
 
-    $('scanBtn').onclick = startScan;
+    $('scanBtn').addEventListener('click', startScan);
 
     if ('mediaSession' in navigator) {
       try {
@@ -435,26 +549,32 @@
     }
   }
 
-  // ------------------------------------------------------------ scan
-  async function refreshScanStatus(showDone) {
+  // ------------------------------------------------------------ library scan
+  async function refreshScanStatus() {
     try {
       const s = await api('/api/v1/library/status');
-      const bar = $('scanBar');
       if (s.state === 'scanning') {
         state.scanning = true;
-        bar.classList.remove('hidden');
-        $('scanText').textContent = '正在扫描曲库：' + (s.roots || []).join('、') + ' …';
+        $('scanStatus').textContent = '正在扫描曲库，请稍候…';
         $('scanBtn').disabled = true;
-        setTimeout(() => refreshScanStatus(true), 1200);
+        setTimeout(() => refreshScanStatus(), 1200);
       } else {
-        bar.classList.add('hidden');
         $('scanBtn').disabled = false;
-        if (state.scanning || showDone) {
+        if (s.state === 'failed') {
           state.scanning = false;
-          toast(s.message || '扫描结束');
-          if (s.state === 'done') {
-            if (state.view === 'albums') loadAlbums(); else if (state.view === 'artists') loadArtists(); else if (state.view === 'favorites') loadFavorites(); else loadTracks(true);
-          }
+          $('scanStatus').textContent = s.message || '扫描失败';
+        } else if (state.scanning && s.state === 'done') {
+          state.scanning = false;
+          $('scanStatus').textContent = '扫描完成：新增 ' + s.added + ' 首，缺失 ' + s.missing + ' 首。';
+          await loadFavs();
+          await refreshStats();
+          if (state.view === 'albums') await loadAlbums();
+          else if (state.view === 'artists') await loadArtists();
+          else if (state.view === 'favorites') await loadFavorites();
+          else if (state.view === 'history') await loadHistory();
+          else if (state.view === 'tracks') await loadTracks(true);
+        } else if (!state.scanning) {
+          $('scanStatus').textContent = '';
         }
       }
     } catch (e) { /* ignore */ }
@@ -464,22 +584,21 @@
     try {
       const d = await api('/api/v1/library/scan', { method: 'POST' });
       state.scanning = true;
-      toast(d.started ? '已开始扫描曲库…' : '扫描已在进行中…');
-      refreshScanStatus(false);
+      $('scanStatus').textContent = d.started ? '已开始扫描曲库…' : '扫描正在进行中…';
+      refreshScanStatus();
     } catch (e) { toast(e.message); }
   }
 
   // ------------------------------------------------------------ boot
   async function boot() {
     bindEvents();
-    if (window.innerWidth <= 860) $('volume').value = 100;
+    resetDock();
     if (state.token) {
       try {
         const me = await api('/api/v1/me');
         state.user = me.user;
         showApp();
         await enterApp();
-        refreshScanStatus(false);
         return;
       } catch (e) { /* fall through to login */ }
     }

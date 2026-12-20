@@ -5,7 +5,7 @@
 
 - 立项日期：2026-12-20
 - 当前状态：**P1 核心后端 + P2 Web 端 已完成**（见下「进度」）
-- 技术栈：**Rust**（Axum + Tokio + rusqlite/SQLite WAL + Lofty + ffmpeg 子进程）+ 单文件原生 JS Web 端（嵌入二进制）
+- 技术栈：**Rust**（Axum + Tokio + rusqlite/SQLite WAL + Lofty + ffmpeg 子进程）+ 原生 JS Web 端（嵌入二进制，设计主题 Ribbon / two-in-the-morning）
 
 ## 目录
 
@@ -15,11 +15,12 @@ orange-music/
 │  ├─ Cargo.toml
 │  ├─ src/                 main / config / db / models / auth / library / cover / api / error / state
 │  └─ tests/lofty_probe.rs
-├─ web/                    Web 端（index.html / style.css / app.js，零依赖，编译时嵌入二进制）
+├─ web/                    Web 端（index.html / style.css / app.js + fonts/ 自托管 Instrument Sans、Figtree woff2 与 OFL 许可；编译时嵌入二进制）
 ├─ scripts/
 │  ├─ env.sh               开发环境（cargo + 便携 mingw gcc 的 PATH/CC/AR）
 │  ├─ make-fixtures.sh     生成测试音频（FLAC/MP3/OGG/ALAC/AAC，含标签/内嵌封面/目录封面/无标签）
 │  ├─ smoke_test.py        端到端冒烟测试（50 项断言：鉴权/扫描/搜索/收藏/历史/封面/Range/转码/幂等/搬家/缺失对账）
+│  ├─ shoot.mjs            Chrome headless 多视口截图自检（puppeteer-core，截图落 .hallmark/review/）
 │  └─ dev-run.sh           一键启动开发实例（测试数据目录 devdata）
 ├─ docs/API.md             API v1 契约（给客户端适配用）
 ├─ reports/                可行性调研报告（feasibility-2026-12-20.md）
@@ -39,6 +40,22 @@ orange-music/
 | P4 | 青柠 4 端客户端加 `MusicBackend` + 小橙 provider（保留飞牛可切回） | ⏳ |
 | P5 | 飞牛收藏/历史/歌单迁移与回滚预案 | ⏳ |
 | P6 | 切换、观察期、恢复「青柠音乐」名称 | ⏳ |
+
+## Web 端设计（2026-12-20 重做）
+
+- 主题方向：**Ribbon · two-in-the-morning**（蓝黑夜色 + 暖琥珀单一信号色，阅读用细线分隔、胶囊控制、机械旋钮感的底部「聆听台」），字体自托管 `Instrument Sans`（标题/数字）与 `Figtree`（正文），中文回退 PingFang / 微软雅黑。
+- 版式：左侧「索引栏」（导航、曲库维护、账号）+ 右侧内容区 + 底部横向「聆听台」（封面、曲名、上一首/播放/下一首、琥珀填充的进度推子、格式规格、音量推子）。
+- 可用性：全部图标为内联 SVG（无 emoji）；`:focus-visible` 琥珀描边；`prefers-reduced-motion` 降级；悬停样式只在 `(hover: hover)` 设备生效；`overflow-x: clip`、无横向滚动（390 / 768 / 1280 / 1440 / 1920 实测）。
+- 规范检查：`sloplint`（Hallmark，`--genre atmospheric --scope app`）静态与 `--render` 渲染均为 **0 FAIL / 0 REFLEX / 0 WARN**；截图见 `.hallmark/review/`（本地产物，不入库）。
+- 如需重新截图：`node scripts/shoot.mjs http://127.0.0.1:58300`（依赖工作区根 `node_modules` 里的 puppeteer-core 与本机 Chrome）。
+
+## Web 端设计（2026-12-20 重做）
+
+- 主题方向：**Ribbon · two-in-the-morning**（蓝黑夜色 + 暖琥珀单一信号色，阅读用细线分隔、胶囊控制、机械旋钮感的底部「聆听台」），字体自托管 `Instrument Sans`（标题/数字）与 `Figtree`（正文），中文回退 PingFang / 微软雅黑。
+- 版式：左侧「索引栏」（导航、曲库维护、账号）+ 右侧内容区 + 底部横向「聆听台」（封面、曲名、上一首/播放/下一首、琥珀填充的进度推子、格式规格、音量推子）。
+- 可用性：全部图标为内联 SVG（无 emoji）；`:focus-visible` 琥珀描边；`prefers-reduced-motion` 降级；悬停样式只在 `(hover: hover)` 设备生效；`overflow-x: clip`、无横向滚动（390 / 768 / 1280 / 1440 / 1920 实测）。
+- 规范检查：`sloplint`（Hallmark，`--genre atmospheric --scope app`）静态与 `--render` 渲染均为 **0 FAIL / 0 REFLEX / 0 WARN**；截图见 `.hallmark/review/`（本地产物，不入库）。
+- 如需重新截图：`node scripts/shoot.mjs http://127.0.0.1:58300`（依赖工作区根 `node_modules` 里的 puppeteer-core 与本机 Chrome）。
 
 ## 运行（开发）
 

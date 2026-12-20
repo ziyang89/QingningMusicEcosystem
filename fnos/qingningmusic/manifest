@@ -1,5 +1,5 @@
 appname               = com.qingning.music
-version               = 0.2.0
+version               = 0.2.1
 display_name          = 青柠音乐
 desc                  = 青柠音乐 —— 自建 NAS 音乐库的 Web 播放器：只读扫描本机音乐目录，无损直放、弱网自动 MP3 转码，歌词、收藏、播放历史、全屏播放页都在浏览器里。<br>装好后在应用中心「青柠音乐 → 应用设置 → 可访问文件」授权音乐文件夹，回到应用里点「扫描曲库」即可。
 source                = thirdparty
@@ -22,4 +22,4 @@ ctl_stop              = true
 
 disable_authorization_path = false
 
-changelog             = 0.2.0 小爱音箱流转：内置小米账号登录（图形验证码/二次验证）、Mina UBus 推流控制、短效拉流地址与 ALAC 等自动转码；Web 端流转弹层（推送/暂停/继续/停止/音量/状态）与设置页小爱音箱绑定卡片
+changelog             = 0.2.1 修复小米账号二次验证跳转：返回小米验证页面链接（verifyUrl），设置页显示「打开小米验证页面」按钮与三步提示，在小米页面点「获取验证码」后再回填；二次验证完成后账号密码落盘；验证码提交失败不再清空暂存密码

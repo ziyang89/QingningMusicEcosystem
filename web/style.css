@@ -1279,6 +1279,10 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .cast-vol input[type=range]{ flex:1; min-width:0; }
 .cast-vol .num{ width:26px; text-align:right; color:var(--fg-2); font-variant-numeric:tabular-nums; }
 .cast-form{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; width:100%; }
+.cast-verify{ display:flex; flex-direction:column; gap:var(--s-3); width:100%; }
+.cast-verify-tip{ display:flex; flex-direction:column; gap:4px; font-size:13px; line-height:1.65; color:var(--fg-2); }
+.cast-verify-tip b{ color:var(--fg); font-weight:600; }
+.cast-verify-link{ text-decoration:none; flex:none; }
 .cast-form .set-input{ flex:1 1 180px; min-width:140px; }
 .cast-captcha-img{ height:36px; width:auto; border-radius:var(--r-sm); border:1px solid var(--line-strong); background:#fff; object-fit:contain; }
 .cast-select{ flex:0 1 240px; min-width:160px; cursor:pointer; }

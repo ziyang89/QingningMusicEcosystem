@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.2.0`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.2.1`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,12 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.2.1 更新记录（2026-12-20）
+
+- 修复小米账号「二次验证」卡住：真机上小米要求打开它下发的验证页面并点「获取验证码」后短信/邮件才会发出。`POST /api/v1/cast/account`、`POST /api/v1/cast/captcha` 返回 `verify` 时新增 `verifyUrl`（绝对 http(s) 地址）；设置页「小爱音箱」二次验证区显示三步提示与「打开小米验证页面 ↗」按钮（新标签页打开），再把收到的验证码填回青柠。
+- 二次验证通过后账号密码一并落盘（此前该路径只写了会话文件，服务重启后 `configured` 会变回 false）。
+- 图形验证码提交失败不再清空暂存密码，会话过期前可继续重试。
 
 ### 0.2.0 更新记录（2026-12-20）
 

@@ -330,6 +330,9 @@ pub enum LoginResult {
     },
     Verify {
         message: String,
+        /// 小米二次验证页面：真实流程需要用户在浏览器打开它并点「获取验证码」，短信/邮件才会下发
+        #[serde(rename = "verifyUrl", skip_serializing_if = "Option::is_none")]
+        verify_url: Option<String>,
     },
 }
 
@@ -566,8 +569,19 @@ async fn login_inner(g: &mut XiaomiState, username: &str, password: &str, capt_c
     // 短信 / 邮箱二次验证
     let notif = j2["notificationUrl"].as_str().unwrap_or("").trim().to_string();
     if !notif.is_empty() {
+        // 仅放行 http(s) 链接给前端，避免异常响应里的其它协议被渲染成可点击链接
+        let verify_url = if notif.starts_with("https://") || notif.starts_with("http://") {
+            Some(notif.clone())
+        } else if notif.starts_with('/') {
+            Some(format!("{account}{notif}"))
+        } else {
+            None
+        };
         g.pending_verify = Some(PendingVerify { jar, notification_url: notif, expires_at_ms: now_ms() + 10 * 60 * 1000, account: username.to_string() });
-        return Ok(LoginResult::Verify { message: "小米要求短信/邮箱二次验证，验证码已发送到该账号绑定的手机/邮箱".into() });
+        return Ok(LoginResult::Verify {
+            message: "小米要求短信/邮箱二次验证：请先打开小米验证页面，在页面里点「获取验证码」，再把收到的验证码填到下面".into(),
+            verify_url,
+        });
     }
 
     // ③ clientSign + 重定向链收 serviceToken
@@ -680,10 +694,8 @@ pub async fn login_captcha(st: &AppState, code: &str) -> Result<LoginResult, Str
             Ok(LoginResult::Ok)
         }
         Ok(other) => Ok(other),
-        Err(e) => {
-            g.cfg.password.clear();
-            Err(e)
-        }
+        // 失败时保留待验证会话与暂存凭据，用户可以只重输验证码（会话过期由 expires_at 兜底）
+        Err(e) => Err(e),
     }
 }
 
@@ -819,6 +831,8 @@ pub async fn login_verify(st: &AppState, code: &str) -> Result<LoginResult, Stri
     });
     g.pending_verify = None;
     g.pending_captcha = None;
+    // 二次验证路径（密码 → 图形验证码 → 短信/邮箱）之前没落过盘，这里把账号密码一并持久化
+    let _ = g.save_cfg();
     let _ = g.save_session();
     tracing::info!("小爱音箱：二次验证通过，小米账号已绑定（{}）", mask_account(&pv.account));
     auto_pick_after_login(&mut g).await;

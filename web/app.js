@@ -2538,7 +2538,10 @@
         + '<button type="button" class="set-btn" id="setCastLogin">' + ICON('user') + '<span>登录</span></button></div>'
         + '<div class="cast-form" id="castCaptchaBox" hidden><img id="castCaptchaImg" class="cast-captcha-img" alt="图形验证码"><input id="castCaptchaCode" class="set-input" type="text" placeholder="输入图中字符" autocomplete="off" maxlength="8" aria-label="图形验证码">'
         + '<button type="button" class="set-btn" id="castCaptchaSubmit"><span>提交验证码</span></button><button type="button" class="set-btn" id="castCaptchaRefresh"><span>换一张</span></button></div>'
-        + '<div class="cast-form" id="castVerifyBox" hidden><input id="castVerifyCode" class="set-input" type="text" placeholder="短信 / 邮箱验证码" autocomplete="off" maxlength="10" aria-label="二次验证码"><button type="button" class="set-btn" id="castVerifySubmit"><span>提交验证码</span></button></div>'
+        + '<div class="cast-verify" id="castVerifyBox" hidden>'
+        + '<div class="cast-verify-tip"><b>需要短信 / 邮箱二次验证</b><span>① 点下面按钮在新标签页打开小米验证页面　② 在小米页面点「获取验证码」　③ 把收到的验证码填到下面（不要在小米页面提交）</span></div>'
+        + '<div class="cast-form"><a id="castVerifyLink" class="set-btn cast-verify-link" target="_blank" rel="noopener noreferrer" hidden><span>打开小米验证页面 ↗</span></a>'
+        + '<input id="castVerifyCode" class="set-input" type="text" placeholder="短信 / 邮箱验证码" autocomplete="off" maxlength="10" aria-label="二次验证码"><button type="button" class="set-btn" id="castVerifySubmit"><span>完成验证</span></button></div></div>'
         + '</div>';
     const devRow = logged
       ? '<div class="set-row"><div class="k"><b>目标音箱</b><span id="setCastDevHint">' + esc(c.deviceName ? ('当前：' + c.deviceName + (c.deviceModel ? '（' + c.deviceModel + '）' : '')) : '从米家账号下的小爱音箱里选一台') + '</span></div>'
@@ -2569,9 +2572,15 @@
     } else if (d && d.state === 'verify') {
       if (verBox) verBox.hidden = false;
       if (capBox) capBox.hidden = true;
+      const link = $('castVerifyLink');
+      if (link) {
+        const vu = d.verifyUrl || '';
+        if (/^https?:\/\//i.test(vu)) { link.href = vu; link.hidden = false; }
+        else { link.hidden = true; link.removeAttribute('href'); }
+      }
       const code = $('castVerifyCode');
       if (code) { code.value = ''; code.focus(); }
-      toast(d.message || '请输入短信/邮箱验证码');
+      toast(d.message || '请先打开小米验证页面获取验证码');
     }
   }
   function initCastSettings(castD) {

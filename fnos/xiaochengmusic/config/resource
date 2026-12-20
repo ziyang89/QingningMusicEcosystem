@@ -1,0 +1,12 @@
+{
+    "data-share": {
+        "shares": [
+            {
+                "name": "xiaochengmusic",
+                "permission": {
+                    "rw": ["xiaochengmusic"]
+                }
+            }
+        ]
+    }
+}

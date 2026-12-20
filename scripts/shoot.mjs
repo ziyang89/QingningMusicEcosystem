@@ -128,13 +128,29 @@ await click('[data-roam]');
 await sleep(2300);
 const roam = await page.evaluate(() => ({
   title: document.getElementById('npcTitle').textContent,
-  shuffle: document.getElementById('npcShuffle').getAttribute('aria-pressed'),
   mode: document.getElementById('plMode').getAttribute('aria-label'),
+  extra: [...document.querySelectorAll('.np-extra .icon-btn')].map((b) => b.id).join(','),
   toast: document.getElementById('toast').textContent,
 }));
 console.log('roam:', JSON.stringify({ beforeRoam, ...roam }));
 await metrics('roam-1440');
 await shot('03b-home-roam-1440');
+
+// 3d) 右栏音量滑杆 / 小爱流转占位
+await page.evaluate(() => { const el = document.getElementById('npVol'); el.value = '42'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await sleep(300);
+console.log('volume:', await page.evaluate(() => JSON.stringify({
+  audio: Math.round(document.getElementById('audio').volume * 100),
+  np: document.getElementById('npVolVal').textContent,
+  pl: document.getElementById('volume').value,
+  prefs: localStorage.getItem('xc_prefs'),
+})));
+await page.evaluate(() => { document.getElementById('npcCast').click(); });
+await sleep(300);
+console.log('cast:', await page.evaluate(() => document.getElementById('toast').textContent));
+await shot('03c-home-volume-1440');
+await page.evaluate(() => { const el = document.getElementById('npVol'); el.value = '100'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await sleep(200);
 
 // 4) 专辑 + 专辑详情
 await nav('albums');
@@ -173,6 +189,52 @@ await sleep(900);
 await settle(page);
 await shot('09-search-1440');
 
+// 7b) 设置页（入口：左栏底部「设置」/ 用户菜单）
+await nav('settings');
+await page.waitForSelector('#view-settings', { timeout: 8000 });
+await settle(page);
+await metrics('settings-1440');
+await shot('21-settings-1440');
+console.log('settings:', await page.evaluate(() => JSON.stringify({
+  cards: [...document.querySelectorAll('.set-card .set-h h2')].map((h) => h.textContent),
+  rows: document.querySelectorAll('.set-row').length,
+  dirs: [...document.querySelectorAll('.set-dir')].map((d) => d.textContent),
+  bitrate: (document.querySelector('.seg-b[aria-pressed="true"]') || {}).textContent,
+  sw: document.getElementById('setAutoTranscode').getAttribute('aria-checked'),
+  active: (document.querySelector('.nav-item[aria-current="page"]') || {}).id,
+})));
+await page.evaluate(() => {
+  document.querySelector('.seg-b[data-bitrate="256"]').click();
+  document.getElementById('setAutoTranscode').click();
+  const v = document.getElementById('setVol'); v.value = '68'; v.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await sleep(300);
+console.log('settings changed:', await page.evaluate(() => JSON.stringify({
+  prefs: localStorage.getItem('xc_prefs'),
+  npVal: document.getElementById('npVolVal').textContent,
+  npRange: document.getElementById('npVol').value,
+  audio: document.getElementById('audio').muted ? -1 : Math.round(document.getElementById('audio').volume * 100),
+  pressed: (document.querySelector('.seg-b[aria-pressed="true"]') || {}).textContent,
+  sw: document.getElementById('setAutoTranscode').getAttribute('aria-checked'),
+})));
+await page.evaluate(() => {
+  document.querySelector('.seg-b[data-bitrate="320"]').click();
+  document.getElementById('setAutoTranscode').click();
+  const v = document.getElementById('setVol'); v.value = '100'; v.dispatchEvent(new Event('input', { bubbles: true }));
+  document.getElementById('setCast').click();
+});
+await sleep(300);
+console.log('settings reset + cast:', await page.evaluate(() => JSON.stringify({ toast: document.getElementById('toast').textContent, prefs: localStorage.getItem('xc_prefs') })));
+await page.evaluate(() => { document.querySelector('#content').scrollTop = 430; });
+await sleep(250);
+await shot('21b-settings-scroll-1440');
+await page.evaluate(() => { document.querySelector('#content').scrollTop = 0; });
+// 用户菜单入口
+await page.evaluate(() => { document.getElementById('userBtn').click(); });
+await sleep(250);
+await shot('21e-usermenu-1440');
+await page.evaluate(() => { document.getElementById('userBtn').click(); });
+
 // 8) 首页多视口
 await page.evaluate(() => { document.querySelector('#searchInput').value = ''; });
 await nav('home');
@@ -194,6 +256,9 @@ await sleep(500); await settle(page); await metrics('tracks-390'); await shot('1
 await nav('home');
 await page.waitForSelector('#recCard', { timeout: 8000 });
 await sleep(700); await settle(page); await shot('20-home-390');
+await nav('settings');
+await page.waitForSelector('#view-settings', { timeout: 8000 });
+await sleep(500); await settle(page); await metrics('settings-390'); await shot('21c-settings-390');
 await nav('tracks');
 await page.waitForSelector('tr.trk', { timeout: 8000 });
 await sleep(500);

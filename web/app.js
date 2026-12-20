@@ -30,6 +30,25 @@
   const DECOS = ['ring', 'bars', 'dot', 'wave', ''];
   const LOSSLESS_FORMATS = ['flac', 'alac', 'wav', 'aiff', 'aif', 'ape', 'wv', 'wavpack', 'dsf', 'dff', 'tta'];
 
+  const PREFS_KEY = 'xc_prefs';
+  const DEFAULT_PREFS = { volume: 100, autoTranscode: true, bitrate: 320 };
+  const BITRATES = [128, 192, 256, 320];
+  function loadPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+      const p = Object.assign({}, DEFAULT_PREFS, raw && typeof raw === 'object' ? raw : {});
+      p.volume = Math.round(Number(p.volume));
+      if (!isFinite(p.volume)) p.volume = 100;
+      p.volume = Math.max(0, Math.min(100, p.volume));
+      p.autoTranscode = p.autoTranscode !== false;
+      p.bitrate = BITRATES.indexOf(Number(p.bitrate)) >= 0 ? Number(p.bitrate) : 320;
+      return p;
+    } catch (e) { return Object.assign({}, DEFAULT_PREFS); }
+  }
+  function savePrefs() {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs)); } catch (e) { /* 无痕模式等写入失败不影响使用 */ }
+  }
+
   const state = {
     token: localStorage.getItem(TOKEN_KEY) || '',
     user: null,
@@ -62,6 +81,8 @@
     recPaused: false,
     roamBusy: false,
     stats: null,
+    prefs: loadPrefs(),
+    health: null,
   };
 
   const audio = $('audio');
@@ -142,7 +163,7 @@
     return t.streamUri + '?token=' + encodeURIComponent(state.token);
   }
   function transcodeUrl(t) {
-    return '/api/v1/transcode/' + encodeURIComponent(t.id) + '?codec=mp3&bitrate=320&token=' + encodeURIComponent(state.token);
+    return '/api/v1/transcode/' + encodeURIComponent(t.id) + '?codec=mp3&bitrate=' + (state.prefs.bitrate || 320) + '&token=' + encodeURIComponent(state.token);
   }
   function currentTrack() { return state.queue[state.qIndex] || null; }
   function isCurrentTrack(id) { const cur = state.queue[state.qIndex]; return !!(cur && cur.id === id); }
@@ -350,9 +371,7 @@
       btn.title = m.label;
       btn.classList.toggle('is-active', m.id !== 'list');
     }
-    const sh = $('npcShuffle');
     const rp = $('npcRepeat');
-    if (sh) sh.setAttribute('aria-pressed', String(m.id === 'shuffle'));
     if (rp) {
       rp.setAttribute('aria-pressed', String(m.id === 'one'));
       rp.innerHTML = ICON(m.id === 'one' ? 'repeat-one' : 'repeat');
@@ -628,6 +647,7 @@
     else if (view === 'artists') await loadArtists();
     else if (view === 'favorites') await loadFavorites();
     else if (view === 'history') await loadHistory();
+    else if (view === 'settings') await loadSettings();
     $('content').scrollTop = 0;
   }
 
@@ -1238,6 +1258,30 @@
     });
   }
 
+  /* 音量：右栏、播放页、设置页三处滑杆共用同一份偏好并持久化 */
+  function syncVolumeUi() {
+    const v = state.prefs.volume;
+    ['volume', 'npVol', 'setVol'].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.value = String(v);
+      el.style.setProperty('--pct', v + '%');
+    });
+    const nv = $('npVolVal'); if (nv) nv.textContent = String(v);
+    const sv = $('setVolVal'); if (sv) sv.textContent = String(v);
+  }
+  function setVolume(raw) {
+    let v = Math.round(Number(raw));
+    if (!isFinite(v)) v = 100;
+    v = Math.max(0, Math.min(100, v));
+    state.prefs.volume = v;
+    audio.volume = v / 100;
+    audio.muted = false;
+    savePrefs();
+    syncVolumeUi();
+    syncMute();
+  }
+
   function playListAt(list, index) {
     if (!list || !list.length) return;
     state.queue = list.slice();
@@ -1338,6 +1382,7 @@
   function bindEvents() {
     $('loginForm').addEventListener('submit', doLogin);
     $('logoutBtn').addEventListener('click', () => logout(false));
+    $('navSettings').addEventListener('click', () => setView('settings'));
 
     $('nav').addEventListener('click', (e) => {
       const b = e.target.closest('.nav-item[data-view]');
@@ -1356,7 +1401,8 @@
       const item = e.target.closest('[data-menu]');
       if (!item) return;
       closeUserMenu();
-      if (item.dataset.menu === 'scan') startScan();
+      if (item.dataset.menu === 'settings') setView('settings');
+      else if (item.dataset.menu === 'scan') startScan();
       else if (item.dataset.menu === 'logout') logout(false);
     });
     document.addEventListener('click', (e) => {
@@ -1377,16 +1423,14 @@
     $('npcPlay').addEventListener('click', togglePlay);
     $('npcPrev').addEventListener('click', prevTrack);
     $('npcNext').addEventListener('click', () => nextTrack(false));
-    $('npcShuffle').addEventListener('click', () => {
-      if (state.playMode === 'shuffle') { setPlayMode('list'); toast('播放模式：列表循环'); }
-      else { setPlayMode('shuffle'); toast('播放模式：随机播放'); }
-    });
     $('npcRepeat').addEventListener('click', () => {
       if (state.playMode === 'one') { setPlayMode('list'); toast('播放模式：列表循环'); }
       else { setPlayMode('one'); toast('播放模式：单曲循环'); }
     });
     $('npcFav').addEventListener('click', () => { const t = currentTrack(); if (t) toggleFav(t.id, null); });
     $('btnVol').addEventListener('click', () => { audio.muted = !audio.muted; syncMute(); });
+    $('npVol').addEventListener('input', (e) => setVolume(e.target.value));
+    $('npcCast').addEventListener('click', () => toast('流转到小爱音箱：即将上线'));
     $('recentList').addEventListener('click', (e) => {
       const b = e.target.closest('[data-recent]');
       if (b) playListAt(state.recentTracks, Number(b.dataset.recent));
@@ -1472,13 +1516,7 @@
       $('plProgress').style.setProperty('--pct', (v * 100).toFixed(1) + '%');
       if (audio.duration > 0) { audio.currentTime = v * audio.duration; updateLyricHighlight(true); }
     });
-    $('volume').addEventListener('input', () => {
-      const v = Number($('volume').value) / 100;
-      audio.volume = v;
-      audio.muted = false;
-      $('volume').style.setProperty('--pct', (v * 100).toFixed(0) + '%');
-      syncMute();
-    });
+    $('volume').addEventListener('input', (e) => setVolume(e.target.value));
     $('plMute').addEventListener('click', () => { audio.muted = !audio.muted; syncMute(); });
 
     document.addEventListener('keydown', (e) => {
@@ -1506,6 +1544,10 @@
     audio.addEventListener('error', () => {
       const t = currentTrack();
       if (!t) return;
+      if (!state.prefs.autoTranscode) {
+        toast('浏览器不支持直接播放这个格式，可在「设置 → 播放」里开启自动转码');
+        return;
+      }
       if (state.transcodeTried !== t.id && state.token) {
         state.transcodeTried = t.id;
         audio.src = transcodeUrl(t);
@@ -1544,6 +1586,7 @@
     try {
       const s = await api('/api/v1/library/status');
       updateSyncText(s);
+      paintSetScan(s);
       if (s.state === 'scanning') {
         state.scanning = true;
         $('scanBtn').disabled = true;
@@ -1567,6 +1610,7 @@
           else if (state.view === 'favorites') await loadFavorites();
           else if (state.view === 'history') await loadHistory();
           else if (state.view === 'tracks') await loadTracks(true);
+          else if (state.view === 'settings') await loadSettings();
         }
       }
     } catch (e) { /* ignore */ }
@@ -1581,10 +1625,140 @@
     } catch (e) { toast(e.message); }
   }
 
+  // ------------------------------------------------------------ 设置
+  function agoText(epoch) {
+    const ago = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
+    if (ago < 60) return '刚刚';
+    if (ago < 3600) return Math.floor(ago / 60) + ' 分钟前';
+    if (ago < 86400) return Math.floor(ago / 3600) + ' 小时前';
+    return Math.floor(ago / 86400) + ' 天前';
+  }
+  function scanStatusText(s) {
+    if (!s) return '未知';
+    if (s.state === 'scanning') return '正在扫描 ' + fmtNum(s.processed || 0) + ' / ' + fmtNum(s.totalFound || 0);
+    if (s.state === 'failed') return '上次扫描失败：' + (s.message || '未知原因');
+    if (s.finishedAt) return '上次同步 ' + agoText(s.finishedAt) + ' · 发现 ' + fmtNum(s.totalFound || 0) + ' 首，新增 ' + fmtNum(s.added || 0) + '，缺失 ' + fmtNum(s.missing || 0);
+    return '还没有扫描过';
+  }
+  function paintSetScan(s) {
+    const el = $('setScanState');
+    if (el) el.textContent = scanStatusText(s);
+    const busy = !!(s && s.state === 'scanning');
+    const lb = $('setScanLabel');
+    if (lb) lb.textContent = busy ? '扫描中…' : '扫描曲库';
+    const b = $('setScan');
+    if (b) b.disabled = busy;
+  }
+
+  async function loadSettings() {
+    document.title = '设置 - 小橙音乐';
+    $('content').innerHTML = '<p class="loading" role="status">正在读取设置…</p>';
+    try {
+      const [health, me, stats, st] = await Promise.all([
+        api('/api/v1/health').catch(() => null),
+        api('/api/v1/me').catch(() => null),
+        api('/api/v1/library/stats').catch(() => state.stats),
+        api('/api/v1/library/status').catch(() => null),
+      ]);
+      state.health = health;
+      renderSettings(health, me, stats, st);
+    } catch (e) {
+      $('content').innerHTML = '<section class="view">' + emptyHtml('note', '设置读取失败', e.message) + '</section>';
+    }
+  }
+
+  function renderSettings(health, me, stats, st) {
+    const user = (me && me.user) || state.user || {};
+    const dirs = (health && health.musicDirs) || [];
+    const p = state.prefs;
+    const sts = stats || state.stats || {};
+    const initial = (user.username || '?').trim().charAt(0).toUpperCase() || '?';
+    const role = user.isAdmin ? '管理员' : '普通用户';
+    const favCount = (me && typeof me.favoriteCount === 'number') ? me.favoriteCount : state.favs.size;
+    const dirHtml = dirs.length
+      ? dirs.map((d) => '<div class="set-dir"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span>' + esc(d) + '</span></div>').join('')
+      : '<div class="set-empty">还没有配置音乐目录。飞牛版请在应用中心「小橙音乐 → 应用设置 → 可访问文件」里授权音乐文件夹并重启应用；命令行版用 <code>--music-dirs</code> 指定。</div>';
+    const tiles = [
+      ['曲目', fmtNum(sts.tracks || 0) + ' 首'],
+      ['专辑', fmtNum(sts.albums || 0) + ' 张'],
+      ['艺术家', fmtNum(sts.artists || 0) + ' 位'],
+      ['总时长', sts.durationMs ? fmtLong(sts.durationMs) : '—'],
+      ['占用', fmtSize(sts.sizeBytes || 0)],
+    ].map(([k, v]) => '<div class="set-stat"><b>' + esc(v) + '</b><span>' + esc(k) + '</span></div>').join('');
+    const segs = BITRATES.map((b) => '<button type="button" class="seg-b" data-bitrate="' + b + '" aria-pressed="' + (p.bitrate === b) + '">' + b + '</button>').join('');
+    const kv = (k, v) => '<div class="set-row"><span class="set-k">' + esc(k) + '</span><span class="set-v">' + esc(v) + '</span></div>';
+
+    $('content').innerHTML = '<section class="view" id="view-settings">'
+      + '<div class="set-head"><h1>设置</h1><p>账号、播放偏好、曲库与本地服务信息</p></div>'
+      + '<div class="set">'
+
+      + '<section class="set-card" aria-labelledby="setHAccount"><div class="set-h"><h2 id="setHAccount">账号</h2></div><div class="set-list">'
+      + '<div class="set-row"><span class="set-av" aria-hidden="true">' + esc(initial) + '</span>'
+      + '<div class="k"><b>' + esc(user.username || '未登录') + '</b><span>' + esc(role) + ' · 已收藏 ' + fmtNum(favCount) + ' 首</span></div>'
+      + '<div class="v"><button type="button" class="set-btn" id="setLogout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button></div></div>'
+      + '</div></section>'
+
+      + '<section class="set-card" aria-labelledby="setHPlay"><div class="set-h"><h2 id="setHPlay">播放</h2><span class="s">保存在这台设备的浏览器里</span></div><div class="set-list">'
+      + '<div class="set-row"><div class="k"><b>音量</b><span>与右栏、播放页的音量滑杆同步</span></div>'
+      + '<div class="v set-vol"><input id="setVol" class="fader fader--vol" type="range" min="0" max="100" step="1" aria-label="音量"><span class="num set-vol-v" id="setVolVal">' + p.volume + '</span></div></div>'
+      + '<div class="set-row"><div class="k"><b>自动转码回退</b><span>浏览器无法直接播放 ALAC、APE 等格式时，自动切到服务端 MP3 转码</span></div>'
+      + '<div class="v"><button type="button" class="sw" id="setAutoTranscode" role="switch" aria-checked="' + p.autoTranscode + '" aria-label="自动转码回退"></button></div></div>'
+      + '<div class="set-row"><div class="k"><b>转码码率</b><span>自动转码时使用的 MP3 码率（kbps）</span></div>'
+      + '<div class="v"><div class="seg" role="group" aria-label="转码码率">' + segs + '</div></div></div>'
+      + '</div></section>'
+
+      + '<section class="set-card" aria-labelledby="setHLib"><div class="set-h"><h2 id="setHLib">曲库</h2><span class="s">只读扫描，不会改动或删除原文件</span></div><div class="set-list">'
+      + '<div class="set-row set-row--col"><div class="k"><b>音乐目录</b><span>服务端从这里读取音频文件</span></div><div class="set-dirs">' + dirHtml + '</div></div>'
+      + '<div class="set-row set-row--col"><div class="k"><b>曲库统计</b><span>当前已收录的内容</span></div><div class="set-stats">' + tiles + '</div></div>'
+      + '<div class="set-row"><div class="k"><b>同步状态</b><span id="setScanState">' + esc(scanStatusText(st)) + '</span></div>'
+      + '<div class="v"><button type="button" class="set-btn" id="setScan"' + (st && st.state === 'scanning' ? ' disabled' : '') + '><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span id="setScanLabel">' + (st && st.state === 'scanning' ? '扫描中…' : '扫描曲库') + '</span></button></div></div>'
+      + '</div></section>'
+
+      + '<section class="set-card" aria-labelledby="setHAi"><div class="set-h"><h2 id="setHAi">小爱音箱</h2><span class="s">占位，即将上线</span></div><div class="set-list">'
+      + '<div class="set-row"><span class="set-ico" aria-hidden="true"><svg class="icon"><use href="#i-speaker"/></svg></span>'
+      + '<div class="k"><b>流转到小爱音箱</b><span>把正在播放的音乐一键流转到同一局域网的小爱音箱，后续版本开放</span></div>'
+      + '<div class="v"><button type="button" class="set-btn is-soon" id="setCast"><span>即将上线</span></button></div></div>'
+      + '</div></section>'
+
+      + '<section class="set-card" aria-labelledby="setHAbout"><div class="set-h"><h2 id="setHAbout">关于</h2></div><div class="set-list">'
+      + kv('服务端', health ? (health.name + ' ' + health.version) : '未连接')
+      + kv('接口', '/api/v1')
+      + kv('转码', health && health.transcode ? '已启用（服务端 ffmpeg）' : '未启用')
+      + kv('字体', 'Poppins · JetBrains Mono（SIL OFL 1.1）')
+      + '</div></section>'
+
+      + '</div></section>';
+
+    const sv = $('setVol');
+    if (sv) sv.addEventListener('input', (e) => setVolume(e.target.value));
+    const sw = $('setAutoTranscode');
+    if (sw) sw.addEventListener('click', () => {
+      state.prefs.autoTranscode = !state.prefs.autoTranscode;
+      sw.setAttribute('aria-checked', String(state.prefs.autoTranscode));
+      savePrefs();
+      toast(state.prefs.autoTranscode ? '已开启自动转码回退' : '已关闭自动转码回退');
+    });
+    $('content').querySelectorAll('.seg-b[data-bitrate]').forEach((b) => b.addEventListener('click', () => {
+      state.prefs.bitrate = Number(b.dataset.bitrate);
+      savePrefs();
+      $('content').querySelectorAll('.seg-b[data-bitrate]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      toast('转码码率：' + state.prefs.bitrate + ' kbps');
+    }));
+    const so = $('setLogout');
+    if (so) so.addEventListener('click', () => logout(false));
+    const sc = $('setScan');
+    if (sc) sc.addEventListener('click', startScan);
+    const cast = $('setCast');
+    if (cast) cast.addEventListener('click', () => toast('流转到小爱音箱：即将上线'));
+    syncVolumeUi();
+  }
+
   // ------------------------------------------------------------ 启动
   async function boot() {
     bindEvents();
     resetPlayerUi();
+    audio.volume = state.prefs.volume / 100;
+    syncVolumeUi();
     syncMute();
     if (state.token) {
       try {

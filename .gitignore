@@ -11,3 +11,8 @@ Thumbs.db
 /.hallmark/
 /.skills-src/
 /.taste-skill/
+
+# 飞牛打包产物
+/dist/
+/fnos/xiaochengmusic/app/bin/*
+!/fnos/xiaochengmusic/app/bin/.gitkeep

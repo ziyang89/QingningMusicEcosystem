@@ -68,14 +68,28 @@ pub fn router() -> Router<AppState> {
 
 // ---------------------------------------------------------------- system
 
-async fn health(State(st): State<AppState>) -> Json<JsonValue> {
+async fn health(State(st): State<AppState>, headers: HeaderMap) -> Json<JsonValue> {
+    // 音乐目录绝对路径只对已登录请求返回，未登录时不下发本机路径信息
+    let authed = token_from_headers(&headers, None)
+        .map(|tok| {
+            st.db
+                .call(|c| c.query_row("SELECT 1 FROM sessions WHERE token = ?1", [&tok], |r| r.get::<_, i64>(0)).optional())
+                .ok()
+                .flatten()
+                .is_some()
+        })
+        .unwrap_or(false);
+    let dirs: Vec<String> = if authed {
+        st.current_dirs().iter().map(|p| library::path_string(p)).collect()
+    } else {
+        Vec::new()
+    };
     ok(json!({
         "name": "qingning-music",
         "version": env!("CARGO_PKG_VERSION"),
         "time": now_secs(),
-        "musicDirs": st.current_dirs().iter().map(|p| library::path_string(p)).collect::<Vec<_>>(),
+        "musicDirs": dirs,
         "transcode": st.cfg.transcode_enabled,
-        "publicBase": st.cfg.public_base,
         "onlineMeta": st.online_enabled(),
     }))
 }
@@ -94,6 +108,32 @@ async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> AppResu
     if username.is_empty() || req.password.is_empty() {
         return Err(AppError::bad_request("请输入用户名和密码"));
     }
+    // 登录失败限流：同一用户名 5 分钟内连续失败 8 次后暂时锁定，防暴力猜密码
+    const LOGIN_MAX_FAIL: u32 = 8;
+    const LOGIN_WINDOW_SECS: i64 = 300;
+    let now = now_secs();
+    {
+        let mut m = st.login_fail.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&(cnt, first)) = m.get(&username) {
+            if now - first >= LOGIN_WINDOW_SECS {
+                m.remove(&username);
+            } else if cnt >= LOGIN_MAX_FAIL {
+                let wait = (LOGIN_WINDOW_SECS - (now - first)).max(1);
+                return Err(AppError::too_many_requests(format!("登录尝试过于频繁，请 {} 秒后再试", wait)));
+            }
+        }
+    }
+    let note_fail = |st: &AppState| {
+        let mut m = st.login_fail.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() > 2000 {
+            m.retain(|_, (_, first)| now - *first < LOGIN_WINDOW_SECS);
+        }
+        let e = m.entry(username.clone()).or_insert((0, now));
+        if now - e.1 >= LOGIN_WINDOW_SECS {
+            *e = (0, now);
+        }
+        e.0 += 1;
+    };
     let row = st
         .db
         .call(|c| {
@@ -106,13 +146,16 @@ async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> AppResu
         })
         .map_err(AppError::from)?;
     let Some((id, uname, hash, is_admin, is_owner, display_name, avatar)) = row else {
+        note_fail(&st);
         return Err(AppError::unauthorized("用户名或密码错误"));
     };
     let pw = req.password.clone();
     let valid = tokio::task::spawn_blocking(move || verify_password(&hash, &pw)).await.unwrap_or(false);
     if !valid {
+        note_fail(&st);
         return Err(AppError::unauthorized("用户名或密码错误"));
     }
+    st.login_fail.lock().unwrap_or_else(|e| e.into_inner()).remove(&username);
     let token = new_token();
     let now = now_secs();
     let device = req.device_id.clone();
@@ -449,6 +492,14 @@ async fn delete_user(State(st): State<AppState>, admin: AdminUser, Path(id): Pat
     }
     st.db.call(|c| {
         let tx = c.transaction()?;
+        // 该账号保留的播放历史对应的播放次数从计数表里扣回（计数表记的是全库累计播放次数）
+        {
+            let mut stmt = tx.prepare("SELECT track_id, COUNT(*) FROM play_history WHERE user_id = ?1 GROUP BY track_id")?;
+            let rows: Vec<(String, i64)> = stmt.query_map([&uid], |r| Ok((r.get(0)?, r.get(1)?)))?.flatten().collect();
+            for (tid, n) in rows {
+                tx.execute("UPDATE track_plays SET plays = MAX(0, plays - ?2) WHERE track_id = ?1", params![tid, n])?;
+            }
+        }
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&uid])?;
         tx.execute("DELETE FROM favorites WHERE user_id = ?1", [&uid])?;
         tx.execute("DELETE FROM play_history WHERE user_id = ?1", [&uid])?;
@@ -488,12 +539,12 @@ struct TracksQuery {
 
 fn tracks_page(st: &AppState, user_id: &str, q: &TracksQuery) -> AppResult<JsonValue> {
     let page = q.page.unwrap_or(1).max(1);
-    let size = q.size.unwrap_or(100).clamp(1, 500);
+    let size = q.size.unwrap_or(100).clamp(1, 5000);
     let order = match q.sort.as_deref().unwrap_or("") {
         "title,asc" | "title" => "t.title COLLATE NOCASE ASC, t.id ASC",
         "artist,asc" | "artist" => "t.artist_name COLLATE NOCASE ASC, t.album_name COLLATE NOCASE ASC, t.track_no ASC, t.title ASC",
         "album,asc" | "album" => "t.album_name COLLATE NOCASE ASC, t.disc_no ASC, t.track_no ASC, t.title ASC",
-        "plays,desc" | "playCount,desc" | "playcount,desc" => "COALESCE((SELECT COUNT(*) FROM play_history h WHERE h.track_id = t.id), 0) DESC, t.created_at DESC, t.id DESC",
+        "plays,desc" | "playCount,desc" | "playcount,desc" => "COALESCE((SELECT tp.plays FROM track_plays tp WHERE tp.track_id = t.id), 0) DESC, t.created_at DESC, t.id DESC",
         "random" => "RANDOM()",
         _ => "t.created_at DESC, t.id DESC",
     };
@@ -715,7 +766,8 @@ async fn get_artist(State(st): State<AppState>, _user: AuthUser, Path(id): Path<
 }
 
 async fn artist_tracks(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
-    let q = TracksQuery { page: Some(1), size: Some(500), sort: Some("album,asc".into()), favorite: None, artist_id: Some(id), album_id: None };
+    // 分批取完全部曲目：单页上限 5000，足够覆盖任何个人曲库里的单个艺术家（含「群星」这类大合集）
+    let q = TracksQuery { page: Some(1), size: Some(5000), sort: Some("album,asc".into()), favorite: None, artist_id: Some(id), album_id: None };
     Ok(ok(tracks_page(&st, &user.user_id, &q)?))
 }
 
@@ -806,7 +858,9 @@ async fn search(State(st): State<AppState>, user: AuthUser, Query(q): Query<Sear
     let mut rvals: Vec<Value> = Vec::new();
     let mut rwh: Vec<String> = Vec::new();
     for term in &terms {
-        rwh.push("ar.name LIKE ? ESCAPE '\\'".into());
+        // 同时匹配艺术家当前名字，以及“原始联合署名”（如 张学友/周慧敏）：搜索原署名也能找到拆分后的各位艺术家
+        rwh.push("(ar.name LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM track_artists ta2 JOIN tracks t2 ON t2.id = ta2.track_id AND t2.missing = 0 WHERE ta2.artist_id = ar.id AND t2.artist_name LIKE ? ESCAPE '\\'))".into());
+        rvals.push(Value::Text(term.clone()));
         rvals.push(Value::Text(term.clone()));
     }
     rvals.push(Value::Integer(limit.min(30)));
@@ -919,7 +973,20 @@ async fn add_history(State(st): State<AppState>, user: AuthUser, Path(track_id):
         return Err(AppError::not_found("曲目不存在"));
     }
     st.db.call(|c| {
-        c.execute("INSERT INTO play_history(user_id, track_id, played_at) VALUES (?1, ?2, ?3)", params![user.user_id, track_id, now_secs()])
+        let tx = c.transaction()?;
+        tx.execute("INSERT INTO play_history(user_id, track_id, played_at) VALUES (?1, ?2, ?3)", params![user.user_id, track_id, now_secs()])?;
+        // 播放次数单独累计（不随历史裁剪丢失）；排序直接读计数表，不再每次扫 play_history 分组
+        tx.execute(
+            "INSERT INTO track_plays(track_id, plays) VALUES (?1, 1) ON CONFLICT(track_id) DO UPDATE SET plays = plays + 1",
+            [&track_id],
+        )?;
+        // 播放历史只保留每个账号最近 500 条，避免表无限增长
+        tx.execute(
+            "DELETE FROM play_history WHERE user_id = ?1 AND id NOT IN (SELECT id FROM play_history WHERE user_id = ?1 ORDER BY played_at DESC, id DESC LIMIT 500)",
+            [&user.user_id],
+        )?;
+        tx.commit()?;
+        Ok(())
     })?;
     Ok(ok(json!({ "ok": true })))
 }

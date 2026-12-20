@@ -12,13 +12,13 @@
   2. `Cookie: qn_token=<token>`（登录响应自动 `Set-Cookie`，`HttpOnly; SameSite=Lax; Max-Age=1年`）
   3. 查询参数 `?token=<token>`（给 `<audio>`/`<img>` 等不能带头部的场景）
 - 二进制接口（`stream` / `transcode` / `cover`）成功时直接返回字节流，不套信封；失败仍是 JSON 信封。
-- 媒体路径返回**相对路径**（如 `/api/v1/stream/<id>`）；客户端自行拼上服务端 base。若启动配置了 `--public-base`，`/api/v1/health` 里可读到。
+- 媒体路径返回**相对路径**（如 `/api/v1/stream/<id>`）；客户端自行拼上服务端 base。
 
 ## 1. 系统与鉴权
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/v1/health` | 公开。`{ name, version, time, musicDirs, transcode, publicBase, onlineMeta }`（`onlineMeta` = 是否开启歌词/封面在线补全） |
+| GET | `/api/v1/health` | 公开。`{ name, version, time, musicDirs, transcode, onlineMeta }`（`onlineMeta` = 是否开启歌词/封面在线补全；`musicDirs` 仅登录后返回，未登录为空数组） |
 | POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, displayName, avatar, isAdmin, isOwner } }` + `Set-Cookie: qn_token` |
 | POST | `/api/v1/auth/logout` | 删除当前 token 会话并清 Cookie |
 | GET | `/api/v1/me` | `{ user: {...}, favoriteCount }` |
@@ -51,7 +51,7 @@
 
 | 方法 | 路径 | 参数 | 返回 data |
 | --- | --- | --- | --- |
-| GET | `/api/v1/tracks` | `page`(1) `size`(100, ≤500) `sort`=`createdAt,desc`\|`plays,desc`（按全库播放次数倒序，同次数按入库时间倒序）\|`title,asc`\|`artist,asc`\|`album,asc`\|`random`；可选 `favorite=1`、`artistId`、`albumId` | `{ total, page, size, list: Track[] }`（只含未缺失曲目） |
+| GET | `/api/v1/tracks` | `page`(1) `size`(100, ≤5000) `sort`=`createdAt,desc`\|`plays,desc`（按全库播放次数倒序，同次数按入库时间倒序）\|`title,asc`\|`artist,asc`\|`album,asc`\|`random`；可选 `favorite=1`、`artistId`、`albumId` | `{ total, page, size, list: Track[] }`（只含未缺失曲目） |
 | GET | `/api/v1/tracks/{id}` | — | `Track` |
 | GET | `/api/v1/albums` | `page` `size` | `{ total, page, size, list: Album[] }`，按最近入库排序 |
 | GET | `/api/v1/albums/{id}` | — | `{ album: Album, tracks: Track[] }`（按 disc、trackNo 排序） |

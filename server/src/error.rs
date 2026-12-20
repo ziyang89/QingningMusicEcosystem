@@ -30,6 +30,9 @@ impl AppError {
     pub fn internal(msg: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, 50000, msg)
     }
+    pub fn too_many_requests(msg: impl Into<String>) -> Self {
+        Self::new(StatusCode::TOO_MANY_REQUESTS, 42900, msg)
+    }
 }
 
 impl std::fmt::Display for AppError {

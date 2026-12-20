@@ -26,10 +26,6 @@ pub struct Config {
     #[arg(long, env = "QN_ADMIN_PASSWORD")]
     pub admin_password: Option<String>,
 
-    /// 对外可达的基础地址（例如 http://192.168.5.6:58300），用于生成外部可访问的直链；不填则返回相对路径
-    #[arg(long, env = "QN_PUBLIC_BASE")]
-    pub public_base: Option<String>,
-
     /// 启动后立即扫描一次曲库
     #[arg(long, env = "QN_SCAN_ON_START", default_value_t = false)]
     pub scan_on_start: bool,

@@ -896,6 +896,11 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
             }
         }
         tx.commit()?;
+        // 扫描结束后顺手回收不再被引用的旧封面 / 旧艺术家头像文件（换封面、合并/清理艺术家后的孤儿）
+        let cleaned = crate::cover::gc_covers(conn, &covers_dir, &state.thumbs_dir());
+        if cleaned > 0 {
+            tracing::info!("清理孤立封面 {cleaned} 张");
+        }
         Ok(())
     });
     res.map_err(|e| format!("写入数据库失败: {e}"))?;

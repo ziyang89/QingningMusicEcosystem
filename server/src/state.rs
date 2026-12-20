@@ -53,6 +53,10 @@ pub struct AppState {
     pub enrich_cancel: Arc<AtomicBool>,
     /// 艺术家头像后台补全任务是否在跑（避免重复并发请求公开接口）
     pub artist_enrich: Arc<AtomicBool>,
+    /// 正在抓取头像的艺术家 id（run_enrich 与 spawn_artist_enrich 并发时防重复请求）
+    pub artist_inflight: Arc<Mutex<HashSet<String>>>,
+    /// 登录失败限流：用户名 → (连续失败次数, 本轮首次失败时间戳)
+    pub login_fail: Arc<Mutex<std::collections::HashMap<String, (u32, i64)>>>,
 }
 
 fn dir_key(p: &Path) -> String {

@@ -837,8 +837,33 @@ fn mark_artist_avatar_done(state: &AppState, artist_id: &str) {
     let _ = state.db.call(|c| c.execute("UPDATE artists SET avatar_done = 1 WHERE id = ?1", [artist_id]));
 }
 
-/// 给一位艺术家从公开接口（QQ 音乐 / 网易云）获取头像；返回是否新增了头像
+struct ArtistInflightGuard<'a> {
+    state: &'a AppState,
+    id: String,
+}
+
+impl Drop for ArtistInflightGuard<'_> {
+    fn drop(&mut self) {
+        self.state.artist_inflight.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+    }
+}
+
+/// 给一位艺术家从公开接口（QQ 音乐 / 网易云）获取头像；返回是否新增了头像。
+/// 同一艺术家同时只会有一个请求在飞（run_enrich 与打开艺术家页触发的后台任务可能并发）
 pub async fn enrich_artist_avatar(state: &AppState, artist_id: &str) -> bool {
+    let Some(a) = load_artist(state, artist_id) else { return false };
+    if artist_placeholder_name(&a.name) {
+        mark_artist_avatar_done(state, artist_id);
+        return false;
+    }
+    {
+        let mut inflight = state.artist_inflight.lock().unwrap_or_else(|e| e.into_inner());
+        if !inflight.insert(artist_id.to_string()) {
+            return false; // 已有另一处在抓这位艺术家
+        }
+    }
+    let _guard = ArtistInflightGuard { state, id: artist_id.to_string() };
+    // 等锁期间可能已被另一处抓完，重新读一次最新状态
     let Some(a) = load_artist(state, artist_id) else { return false };
     let covers_dir = state.covers_dir();
     let has_avatar = a
@@ -847,10 +872,6 @@ pub async fn enrich_artist_avatar(state: &AppState, artist_id: &str) -> bool {
         .map(|c| !c.is_empty() && crate::cover::find_cover_file(&covers_dir, c).is_some())
         .unwrap_or(false);
     if has_avatar || a.avatar_done {
-        return false;
-    }
-    if artist_placeholder_name(&a.name) {
-        mark_artist_avatar_done(state, artist_id);
         return false;
     }
     let mut url: Option<String> = None;

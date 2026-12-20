@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.1.20`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.21`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,16 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.1.21 更新记录（2026-12-20）
+
+- 播放续播：队列/当前曲/播放模式/进度按账号存 localStorage（超大队列自动降级只存当前曲），刷新或重新登录后恢复并停在原进度；切歌、暂停、翻页/隐藏时自动保存。
+- 队列抽屉虚拟滚动：固定行高 60px，只渲染可视窗口上下缓冲，漫游整库 3594 首不再一次生成几千个 DOM 节点。
+- 搜索与艺术家：`/search` 的艺术家条件同时匹配 `track_artists` 关联曲目的原始 `artist_name`（搜「张学友/周慧敏」返回张学友、周慧敏）；搜索页与艺术家详情页在后台补到头像后自动轮询刷新；`/artists/{id}/tracks` 单页上限 500→5000，`/tracks` size 上限 500→5000。
+- 数据层：新增 `track_plays(track_id, plays)` 计数表（迁移 v3 从 `play_history` 回填），`sort=plays,desc` 直接读计数；`add_history` 事务累加计数并把每账号历史裁剪到最近 500 条；删除账号时扣回其计数。`Db` 改为多连接池（最多保留 4 条空闲连接，WAL 读并发，busy_timeout 15s）。扫描写库后回收未被引用的封面原图/缩略图/行。
+- HTTP：只读 JSON 接口加 `ETag` + `Cache-Control: no-cache` + `Vary`，带 `If-None-Match` 命中返回 304（gzip 压缩仍由 CompressionLayer 负责）；`/health` 未登录时不返回 `musicDirs`；登录同一用户名 5 分钟内连续失败 8 次返回 429 限流；`artist_inflight` 防并发重复抓同一艺术家头像。
+- 播放体验：预加载下一首元数据；mediaSession 增加 seekbackward/seekforward/seekto 与进度状态；全局快捷键空格播放/暂停、←/→ 快退/快进 5 秒（输入框/按钮聚焦不抢键）。
+- 清理：删除未使用的 `--public-base` / `QN_PUBLIC_BASE` / `/health.publicBase`。
 
 ### 0.1.20 更新记录（2026-12-20）
 

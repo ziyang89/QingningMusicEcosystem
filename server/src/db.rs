@@ -2,17 +2,20 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-/// 极简 SQLite 封装：单连接 + 互斥锁（WAL 模式下读写并发足够青柠这种个人 NAS 场景）
+/// SQLite 封装：多连接池（WAL 模式下读并发；写由 SQLite 单写者 + busy_timeout 排队）
+const POOL_IDLE_MAX: usize = 4;
+
 #[derive(Clone)]
 pub struct Db {
-    conn: Arc<Mutex<Connection>>,
+    path: Arc<std::path::PathBuf>,
+    idle: Arc<Mutex<Vec<Connection>>>,
 }
 
 const SCHEMA: &str = r#"
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
 PRAGMA foreign_keys=ON;
-PRAGMA busy_timeout=5000;
+PRAGMA busy_timeout=15000;
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -125,6 +128,11 @@ CREATE TABLE IF NOT EXISTS play_history (
 );
 CREATE INDEX IF NOT EXISTS idx_history_user ON play_history(user_id, played_at DESC);
 CREATE INDEX IF NOT EXISTS idx_history_track ON play_history(track_id);
+
+CREATE TABLE IF NOT EXISTS track_plays (
+  track_id TEXT PRIMARY KEY,
+  plays INTEGER NOT NULL DEFAULT 0
+);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
@@ -166,6 +174,16 @@ fn migrate(conn: &Connection) {
     if ver < 2 {
         rebuild_track_artist_links(conn);
         let _ = conn.execute_batch("PRAGMA user_version = 2;");
+    }
+    // v3：播放次数计数表（老库用 play_history 现有记录回填）
+    let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+    if ver < 3 {
+        let _ = conn.execute_batch(
+            "INSERT INTO track_plays(track_id, plays) SELECT track_id, COUNT(*) FROM play_history GROUP BY track_id \
+             ON CONFLICT(track_id) DO UPDATE SET plays = MAX(track_plays.plays, excluded.plays); \
+             DELETE FROM track_plays WHERE plays <= 0; \
+             PRAGMA user_version = 3;",
+        );
     }
 }
 
@@ -236,12 +254,39 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
         migrate(&conn);
-        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
+        Ok(Self { path: Arc::new(path.to_path_buf()), idle: Arc::new(Mutex::new(vec![conn])) })
     }
 
-    /// 同步访问数据库（在 async 中只做很快的单条/小批查询；扫描等大活在阻塞线程里做）
+    /// 池里没有空闲连接时按需新建一条（每连接都要设置自己的 busy_timeout / foreign_keys / synchronous）
+    fn open_conn(&self) -> rusqlite::Result<Connection> {
+        let c = Connection::open(self.path.as_path())?;
+        c.busy_timeout(std::time::Duration::from_secs(15))?;
+        c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")?;
+        Ok(c)
+    }
+
+    /// 同步访问数据库：从连接池取一条连接，用完（含出错 / panic）自动归还；闲置最多保留 4 条
     pub fn call<T>(&self, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
-        let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut c)
+        struct Guard {
+            conn: Option<Connection>,
+            idle: Arc<Mutex<Vec<Connection>>>,
+        }
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                if let Some(c) = self.conn.take() {
+                    let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+                    if idle.len() < POOL_IDLE_MAX {
+                        idle.push(c);
+                    }
+                }
+            }
+        }
+        let pooled = { self.idle.lock().unwrap_or_else(|e| e.into_inner()).pop() };
+        let conn = match pooled {
+            Some(c) => c,
+            None => self.open_conn()?,
+        };
+        let mut g = Guard { conn: Some(conn), idle: self.idle.clone() };
+        f(g.conn.as_mut().unwrap())
     }
 }

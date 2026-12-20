@@ -54,6 +54,7 @@
     user: null,
     view: 'home',
     viewTracks: [],
+    viewCache: {},
     tracks: [],
     page: 1,
     total: 0,
@@ -705,6 +706,7 @@
     state.homeChip = 'all';
     state.viewTracks = [];
     state.lyricsCache.clear();
+    state.viewCache = {};
     resetPlayerUi();
     showLogin();
   }
@@ -842,6 +844,22 @@
     return '<div class="empty"><span class="empty-ico" aria-hidden="true">' + ICON(icon || 'note') + '</span>'
       + '<h3>' + esc(title) + '</h3><p>' + esc(hint || '') + '</p></div>';
   }
+  // ---- 视图快照缓存：切换回看过的菜单先秒开上次画面，再后台静默拉新数据替换（不再每次「正在读取…」干等）
+  function cachedView(key) {
+    return (state.viewCache && state.viewCache[key]) || '';
+  }
+  function rememberView(key) {
+    state.viewCache = state.viewCache || {};
+    const el = $('content');
+    if (el && el.innerHTML) state.viewCache[key] = el.innerHTML;
+  }
+  function paintCachedView(key) {
+    const html = cachedView(key);
+    if (!html) return false;
+    $('content').innerHTML = html;
+    return true;
+  }
+
   async function setView(view) {
     state.view = view;
     stopRecTimer();
@@ -920,6 +938,8 @@
   async function loadTracks(reset) {
     if (state.loading) return;
     state.loading = true;
+    const hadCache = !!reset && paintCachedView('tracks');
+    if (reset && !hadCache) $('content').innerHTML = '<p class="loading" role="status">正在读取全部歌曲…</p>';
     try {
       if (reset) { state.tracks = []; state.page = 1; }
       const d = await api('/api/v1/tracks?page=' + state.page + '&size=100&sort=plays,desc');
@@ -940,12 +960,14 @@
       $('content').scrollTop = reset ? 0 : top;
       const mb = $('loadMoreBtn');
       if (mb) mb.onclick = async () => { state.page += 1; await loadTracks(false); };
-    } catch (e) { toast(e.message); }
+      rememberView('tracks');
+    } catch (e) { if (!hadCache) toast(e.message); }
     finally { state.loading = false; }
   }
 
   async function loadFavorites() {
     document.title = '收藏 - 青柠音乐';
+    const hadCache = paintCachedView('favorites');
     try {
       const d = await api('/api/v1/favorites?size=500');
       state.favs = new Set(d.list.map((t) => t.id));
@@ -957,11 +979,13 @@
         + (d.list.length ? tblHtml(d.list) : emptyHtml('heart', '还没有收藏', '在歌曲列表右侧点爱心，收藏会出现在这里。'))
         + '</section>';
       $('content').scrollTop = 0;
-    } catch (e) { toast(e.message); }
+      rememberView('favorites');
+    } catch (e) { if (!hadCache) toast(e.message); }
   }
 
   async function loadHistory() {
     document.title = '最近播放 - 青柠音乐';
+    const hadCache = paintCachedView('history');
     try {
       const d = await api('/api/v1/history?limit=100');
       state.viewTracks = d.list || [];
@@ -970,25 +994,29 @@
         + (state.viewTracks.length ? tblHtml(state.viewTracks) : emptyHtml('clock', '还没有播放记录', '播放过的歌曲会记在这里。'))
         + '</section>';
       $('content').scrollTop = 0;
-    } catch (e) { toast(e.message); }
+      rememberView('history');
+    } catch (e) { if (!hadCache) toast(e.message); }
   }
 
   // ------------------------------------------------------------ 专辑 / 艺术家 / 详情
   async function loadAlbums() {
     document.title = '专辑 - 青柠音乐';
-    $('content').innerHTML = '<p class="loading" role="status">正在读取专辑…</p>';
+    const hadCache = paintCachedView('albums');
+    if (!hadCache) $('content').innerHTML = '<p class="loading" role="status">正在读取专辑…</p>';
     try {
       const d = await api('/api/v1/albums?size=300');
       state.viewTracks = [];
       if (!d.list.length) {
         $('content').innerHTML = '<section class="view">' + emptyHtml('disc', '还没有专辑', '在左侧点扫描按钮把音乐目录收进来，专辑会按标签自动归并。') + '</section>';
+        state.viewCache.albums = '';
         return;
       }
       $('content').innerHTML = '<section class="view" id="view-albums">'
         + '<div class="sec-h"><h2>全部专辑</h2><span class="s">' + fmtNum(d.total) + ' 张 · 按最近入库排序</span></div>'
         + '<div class="album-grid">' + d.list.map(albumCard).join('') + '</div></section>';
       $('content').scrollTop = 0;
-    } catch (e) { toast(e.message); }
+      rememberView('albums');
+    } catch (e) { if (!hadCache) toast(e.message); }
   }
 
   async function loadArtists(keepPoll) {
@@ -996,7 +1024,7 @@
     if (!keepPoll) {
       state.artistsPoll = 0;
       clearTimeout(state.artistsTimer);
-      $('content').innerHTML = '<p class="loading" role="status">正在读取艺术家…</p>';
+      if (!paintCachedView('artists')) $('content').innerHTML = '<p class="loading" role="status">正在读取艺术家…</p>';
     }
     try {
       const d = await api('/api/v1/artists');
@@ -1012,6 +1040,7 @@
         + '<div class="sec-h"><h2>全部艺术家</h2><span class="s">' + fmtNum(d.length) + ' 位 · 按曲目数量排序</span></div>'
         + '<div class="artist-grid">' + d.map(artistCard).join('') + '</div></section>';
       $('content').scrollTop = keepPoll ? top : 0;
+      rememberView('artists');
       // 有艺术家还没头像：后端已在后台从公开接口自动获取，这里隔几秒静默刷新（最多 4 次），拿到头像就显示出来
       if (d.some((a) => !a.avatarId) && (state.artistsPoll || 0) < 4) {
         state.artistsPoll = (state.artistsPoll || 0) + 1;
@@ -1353,7 +1382,8 @@
   async function loadHome() {
     stopRecTimer();
     document.title = '首页 - 青柠音乐';
-    $('content').innerHTML = '<p class="loading" role="status">正在读取曲库…</p>';
+    const hadCache = paintCachedView('home');
+    if (!hadCache) $('content').innerHTML = '<p class="loading" role="status">正在读取曲库…</p>';
     try {
       const [albumsD, tracksD, playedD, stats, historyD] = await Promise.all([
         api('/api/v1/albums?size=24'),
@@ -1374,6 +1404,7 @@
       if (!albums.length && !tracks.length) {
         $('chips').hidden = true;
         $('content').innerHTML = '<section class="view">' + emptyHtml('inbox', '曲库还是空的', '点左侧「我的专辑」旁的扫描按钮，把音乐目录收进来。') + '</section>';
+        state.viewCache.home = '';
         return;
       }
       buildChips(tracks);
@@ -1390,7 +1421,9 @@
         + '</section>';
       $('content').scrollTop = 0;
       startRecTimer();
+      rememberView('home');
     } catch (e) {
+      if (hadCache) { startRecTimer(); return; } // 后台刷新失败：保留缓存画面
       $('content').innerHTML = '<section class="view">' + emptyHtml('note', '曲库读取失败', e.message) + '</section>';
     }
   }
@@ -1874,6 +1907,7 @@
         } else if (state.scanning && s.state === 'done') {
           state.scanning = false;
           toast('扫描完成：新增 ' + s.added + ' 首，缺失 ' + s.missing + ' 首');
+          state.viewCache = {};
           await loadFavs();
           await refreshStats();
           await loadRailAlbums();

@@ -988,13 +988,12 @@ pub fn remove_music_dir(state: &AppState, raw: &str) -> Result<Vec<String>, Stri
 /// 供 API 使用的简单统计
 /// 曲库统计：曲目/专辑/歌手数、总时长、总占用，以及按格式汇总 [(格式, 首数, 字节数)]（按首数降序）
 pub fn library_stats(conn: &Connection) -> rusqlite::Result<(i64, i64, i64, i64, i64, Vec<(String, i64, i64)>)> {
-    let tracks: i64 = conn.query_row("SELECT COUNT(*) FROM tracks WHERE missing = 0", [], |r| r.get(0))?;
-    let albums: i64 = conn.query_row("SELECT COUNT(*) FROM albums a WHERE EXISTS(SELECT 1 FROM tracks t WHERE t.album_id = a.id AND t.missing = 0)", [], |r| r.get(0))?;
-    let artists: i64 = conn.query_row("SELECT COUNT(*) FROM artists a WHERE EXISTS(SELECT 1 FROM tracks t WHERE t.artist_id = a.id AND t.missing = 0)", [], |r| r.get(0))?;
-    let (duration_ms, size_bytes): (i64, i64) = conn.query_row(
-        "SELECT COALESCE(SUM(duration_ms), 0), COALESCE(SUM(size_bytes), 0) FROM tracks WHERE missing = 0",
+    // 单次扫描 tracks 同时算曲目数 / 总时长 / 总占用 / 专辑数 / 艺术家数（不再对 albums、artists 逐行 EXISTS 探测）
+    let (tracks, duration_ms, size_bytes, albums, artists): (i64, i64, i64, i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(duration_ms), 0), COALESCE(SUM(size_bytes), 0), \
+                COUNT(DISTINCT album_id), COUNT(DISTINCT artist_id) FROM tracks WHERE missing = 0",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
     )?;
     let mut stmt = conn.prepare(
         "SELECT lower(CASE WHEN TRIM(COALESCE(format, '')) = '' THEN 'other' ELSE TRIM(format) END) AS f, COUNT(*), COALESCE(SUM(size_bytes), 0)          FROM tracks WHERE missing = 0 GROUP BY f ORDER BY COUNT(*) DESC, f ASC",

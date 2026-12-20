@@ -815,9 +815,10 @@ async fn download_artist_pic(client: &reqwest::Client, url: &str) -> Option<Vec<
     if !matches!(image::guess_format(&b), Ok(image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP)) {
         return None;
     }
-    // 没有头像的歌手接口常给很小的默认占位图，小于 80×80 直接当作没拿到
-    match image::load_from_memory(&b) {
-        Ok(img) if img.width() >= 80 && img.height() >= 80 => Some(b),
+    // 没有头像的歌手接口常给很小的默认占位图，小于 80×80 直接当作没拿到。
+    // 这里只读图片头拿宽高（不解码整张图），避免补全上千位艺术家时把 NAS 的 CPU 吃满
+    match image::ImageReader::new(std::io::Cursor::new(&b)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()) {
+        Some((w, h)) if w >= 80 && h >= 80 => Some(b),
         _ => None,
     }
 }
@@ -897,10 +898,11 @@ fn pending_artist_avatars(state: &AppState) -> Vec<(String, String)> {
         .db
         .call(|c| {
             let mut stmt = c.prepare(
-                "SELECT ar.id, ar.name FROM artists ar \
+                "SELECT ar.id, ar.name FROM artists ar JOIN ( \
+                    SELECT artist_id, COUNT(*) cnt FROM tracks WHERE missing = 0 AND artist_id IS NOT NULL GROUP BY artist_id \
+                 ) x ON x.artist_id = ar.id \
                  WHERE (ar.avatar_id IS NULL OR ar.avatar_id = '') AND ar.avatar_done = 0 \
-                   AND EXISTS(SELECT 1 FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) \
-                 ORDER BY (SELECT COUNT(*) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) DESC, ar.name COLLATE NOCASE ASC",
+                 ORDER BY x.cnt DESC, ar.name COLLATE NOCASE ASC",
             )?;
             let v: Vec<(String, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.flatten().collect();
             Ok(v)

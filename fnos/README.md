@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.12`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.13`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
@@ -63,6 +63,15 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.13 更新记录（2026-12-20）
+
+- **切换菜单不再干等**：前端为 首页 / 全部歌曲 / 专辑 / 艺术家 / 收藏 / 最近播放 增加视图快照缓存（`state.viewCache`）——切回看过的菜单立即显示上次画面，同时后台静默请求新数据并替换；刷新失败保留缓存画面。登录切换账号、扫描完成时清空缓存。
+- **后端慢查询重写**（大曲库收益明显）：
+  - `GET /api/v1/library/stats`：由 5 条查询（含对 2000+ 专辑、1200+ 艺术家的逐行 `EXISTS` 探测）改为对 `tracks` 的单次扫描（`COUNT(*)`、`SUM`、`COUNT(DISTINCT album_id/artist_id)`）。
+  - `GET /api/v1/albums`：先在 `tracks` 上按 `album_id` 聚合（`GROUP BY`）再连接 `albums`，总数改 `IN (SELECT album_id ...)`。
+  - `GET /api/v1/artists` 与待补头像列表：同样改为 `tracks` 按 `artist_id` 聚合后连接，去掉每位艺术家的两个相关子查询。
+- **艺术家头像补全降负载**：图片合法性校验改为 `ImageReader::into_dimensions` 只读取宽高（不整图解码），后台补全上千位艺术家时 CPU 占用大幅下降。
 
 ### 0.1.12 更新记录（2026-12-20）
 

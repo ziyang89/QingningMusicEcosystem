@@ -562,16 +562,20 @@ async fn list_albums(State(st): State<AppState>, _user: AuthUser, Query(q): Quer
     let size = q.size.unwrap_or(100).clamp(1, 500);
     let total: i64 = st.db.call(|c| {
         c.query_row(
-            "SELECT COUNT(*) FROM albums a WHERE EXISTS(SELECT 1 FROM tracks t WHERE t.album_id = a.id AND t.missing = 0)",
+            "SELECT COUNT(*) FROM albums a WHERE a.id IN (SELECT album_id FROM tracks WHERE missing = 0 AND album_id IS NOT NULL)",
             [],
             |r| r.get(0),
         )
     })?;
     let list: Vec<AlbumDto> = st.db.call(|c| {
+        // 先把 tracks 按 album_id 聚合一次（走 idx_tracks_album），再与 albums 连接；避免逐专辑回表计数
         let mut stmt = c.prepare(
-            "SELECT a.id, a.name, a.artist_name, a.artist_id, a.year, a.cover_id, COUNT(t.id), COALESCE(SUM(t.duration_ms), 0), MAX(t.created_at) mx \
-             FROM albums a JOIN tracks t ON t.album_id = a.id AND t.missing = 0 \
-             GROUP BY a.id ORDER BY mx DESC, a.name COLLATE NOCASE ASC LIMIT ?1 OFFSET ?2",
+            "SELECT a.id, a.name, a.artist_name, a.artist_id, a.year, a.cover_id, x.cnt, x.dur, x.mx \
+             FROM albums a JOIN ( \
+                SELECT album_id, COUNT(*) cnt, COALESCE(SUM(duration_ms), 0) dur, MAX(created_at) mx \
+                FROM tracks WHERE missing = 0 AND album_id IS NOT NULL GROUP BY album_id \
+             ) x ON x.album_id = a.id \
+             ORDER BY x.mx DESC, a.name COLLATE NOCASE ASC LIMIT ?1 OFFSET ?2",
         )?;
         let rows = stmt.query_map(params![size, (page - 1) * size], |r| {
             let cover_id: Option<String> = r.get(5)?;
@@ -655,12 +659,14 @@ fn artist_dto_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArtistDto> {
 
 async fn list_artists(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
     let (list, pending): (Vec<ArtistDto>, i64) = st.db.call(|c| {
+        // tracks 按 artist_id 聚合一次（走 idx_tracks_artist）再连接 artists；不再对 1200+ 位艺术家逐个相关子查询
         let mut stmt = c.prepare(
-            "SELECT ar.id, ar.name, \
-                    (SELECT COUNT(*) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) cnt, \
-                    (SELECT COUNT(DISTINCT t.album_id) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) albums, \
-                    ar.avatar_id \
-             FROM artists ar WHERE cnt > 0 ORDER BY cnt DESC, ar.name COLLATE NOCASE ASC",
+            "SELECT ar.id, ar.name, x.cnt, x.albums, ar.avatar_id \
+             FROM artists ar JOIN ( \
+                SELECT artist_id, COUNT(*) cnt, COUNT(DISTINCT album_id) albums \
+                FROM tracks WHERE missing = 0 AND artist_id IS NOT NULL GROUP BY artist_id \
+             ) x ON x.artist_id = ar.id \
+             ORDER BY x.cnt DESC, ar.name COLLATE NOCASE ASC",
         )?;
         let rows = stmt.query_map([], artist_dto_from_row)?;
         let mut v = Vec::new();
@@ -669,7 +675,7 @@ async fn list_artists(State(st): State<AppState>, _user: AuthUser) -> AppResult<
         }
         let pending: i64 = c.query_row(
             "SELECT COUNT(*) FROM artists ar WHERE (ar.avatar_id IS NULL OR ar.avatar_id = '') AND ar.avatar_done = 0 \
-             AND EXISTS(SELECT 1 FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0)",
+             AND ar.id IN (SELECT artist_id FROM tracks WHERE missing = 0 AND artist_id IS NOT NULL)",
             [],
             |r| r.get(0),
         )?;

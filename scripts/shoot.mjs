@@ -32,7 +32,7 @@ async function settle(page) {
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--force-device-scale-factor=1', '--hide-scrollbars'] });
 const page = await browser.newPage();
-page.setDefaultTimeout(6000);
+page.setDefaultTimeout(7000);
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
@@ -43,10 +43,13 @@ async function shot(name) { await page.screenshot({ path: join(outDir, name + '.
 async function metrics(tag) {
   const m = await page.evaluate(() => ({
     iw: innerWidth, ih: innerHeight, sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight,
+    cw: (document.querySelector('#content') || {}).clientWidth, csw: (document.querySelector('#content') || {}).scrollWidth,
     active: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : '',
   }));
   console.log('metrics', tag, JSON.stringify(m));
 }
+
+const click = (sel) => page.evaluate((s) => { const el = document.querySelector(s); if (el) el.click(); return !!el; }, sel);
 
 // 1) login page @1440
 await page.setViewport({ width: 1440, height: 900 });
@@ -55,50 +58,65 @@ await settle(page);
 await metrics('login-1440');
 await shot('01-login-1440');
 
-// 2) login
+// 2) login -> home
 await page.click('#loginUser');
 await page.type('#loginUser', 'admin');
 await page.click('#loginPass');
 await page.type('#loginPass', 'test1234');
 await page.click('#loginBtn');
-await page.waitForSelector('.track', { timeout: 10000 });
+await page.waitForSelector('.hero', { timeout: 12000 });
 await settle(page);
-await metrics('tracks-1440');
-await shot('02-tracks-1440');
+await metrics('home-1440');
+await shot('02-home-1440');
+await page.evaluate(() => { document.querySelector('#content').scrollTop = 520; });
+await sleep(400);
+await shot('02b-home-scroll-1440');
+await page.evaluate(() => { document.querySelector('#content').scrollTop = 0; });
+await sleep(200);
 
-// 3) play first track
-await page.click('.track__main');
-await sleep(1200);
+// 3) play first track (recent list on home)
+await page.evaluate(() => {
+  const list = document.querySelectorAll('.tr-list .track__main');
+  (list[list.length - 1] || document.querySelector('.track__main')).click();
+});
+await sleep(1300);
+await page.evaluate(() => { const row = document.querySelector('.track.is-playing'); if (row) row.scrollIntoView({ block: 'center' }); });
+await sleep(500);
 await metrics('playing-1440');
 await shot('03-playing-1440');
+await page.evaluate(() => { const c = document.querySelector('#content'); if (c) c.scrollTop = 0; });
 
 // 4) albums
-await page.evaluate(() => document.querySelector('.rail-link[data-view="albums"]').click());
+await click('.rail-link[data-view="albums"]');
 await page.waitForSelector('.album', { timeout: 8000 });
 await settle(page);
 await shot('04-albums-1440');
 
 // 5) album detail
-await page.evaluate(() => document.querySelector('.album').click());
-await page.waitForSelector('.track', { timeout: 8000 });
+await click('.album');
+await page.waitForSelector('.album-detail', { timeout: 8000 });
 await settle(page);
 await shot('05-album-detail-1440');
 
-// 6) artists
-await page.evaluate(() => document.querySelector('.rail-link[data-view="artists"]').click());
-await page.waitForSelector('.artist-row', { timeout: 8000 });
+// 6) artists + artist detail
+await click('.rail-link[data-view="artists"]');
+await page.waitForSelector('.artist-card', { timeout: 8000 });
 await settle(page);
 await shot('06-artists-1440');
+await click('.artist-card');
+await page.waitForSelector('.album-detail', { timeout: 8000 });
+await settle(page);
+await shot('06b-artist-detail-1440');
 
 // 7) favorites (empty state likely)
-await page.evaluate(() => document.querySelector('.rail-link[data-view="favorites"]').click());
-await sleep(600);
+await click('.rail-link[data-view="favorites"]');
+await sleep(700);
 await settle(page);
 await shot('07-favorites-1440');
 
 // 8) history
-await page.evaluate(() => document.querySelector('.rail-link[data-view="history"]').click());
-await sleep(600);
+await click('.rail-link[data-view="history"]');
+await sleep(700);
 await settle(page);
 await shot('08-history-1440');
 
@@ -109,17 +127,24 @@ await sleep(900);
 await settle(page);
 await shot('09-search-1440');
 
-// 10) other viewports (tracks view)
-await page.evaluate(() => document.querySelector('.rail-link[data-view="tracks"]').click());
-await page.waitForSelector('.track', { timeout: 8000 });
+// 10) home across viewports
+await page.evaluate(() => { document.querySelector('#searchInput').value = ''; });
+await click('.rail-link[data-view="home"]');
+await page.waitForSelector('.hero', { timeout: 8000 });
+await settle(page);
 await page.setViewport({ width: 1280, height: 800 });
-await sleep(500); await settle(page); await metrics('tracks-1280'); await shot('10-tracks-1280');
+await sleep(500); await settle(page); await metrics('home-1280'); await shot('10-home-1280');
 await page.setViewport({ width: 1920, height: 1080 });
-await sleep(500); await settle(page); await metrics('tracks-1920'); await shot('11-tracks-1920');
-await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
-await sleep(600); await settle(page); await metrics('tracks-390'); await shot('12-tracks-390');
+await sleep(500); await settle(page); await metrics('home-1920'); await shot('11-home-1920');
 await page.setViewport({ width: 768, height: 1024 });
-await sleep(500); await settle(page); await metrics('tracks-768'); await shot('13-tracks-768');
+await sleep(500); await settle(page); await metrics('home-768'); await shot('13-home-768');
+await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+await sleep(600); await settle(page); await metrics('home-390'); await shot('12-home-390');
+
+// 11) tracks list on phone
+await click('.rail-link[data-view="tracks"]');
+await page.waitForSelector('.track', { timeout: 8000 });
+await sleep(500); await settle(page); await metrics('tracks-390'); await shot('14-tracks-390');
 
 console.log('errors:', errors.length ? errors.join(' | ') : 'none');
 await browser.close();

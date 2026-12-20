@@ -5,7 +5,7 @@
 
 - 立项日期：2026-12-20
 - 当前状态：**P1 核心后端 + P2 Web 端 已完成**（见下「进度」）
-- 技术栈：**Rust**（Axum + Tokio + rusqlite/SQLite WAL + Lofty + ffmpeg 子进程）+ 原生 JS Web 端（嵌入二进制，设计主题 Ribbon / two-in-the-morning）
+- 技术栈：**Rust**（Axum + Tokio + rusqlite/SQLite WAL + Lofty + ffmpeg 子进程）+ 原生 JS Web 端（嵌入二进制，视觉语言沿用青柠音乐客户端：深梅夜色 + 品牌猩红 + 柔光玻璃）
 
 ## 目录
 
@@ -15,9 +15,10 @@ orange-music/
 │  ├─ Cargo.toml
 │  ├─ src/                 main / config / db / models / auth / library / cover / api / error / state
 │  └─ tests/lofty_probe.rs
-├─ web/                    Web 端（index.html / style.css / app.js + fonts/ 自托管 Instrument Sans、Figtree woff2 与 OFL 许可；编译时嵌入二进制）
+├─ web/                    Web 端（index.html / style.css / app.js + fonts/ 自托管 Instrument Sans、Figtree 400–700 woff2 与 OFL 许可；编译时嵌入二进制）
 ├─ scripts/
 │  ├─ env.sh               开发环境（cargo + 便携 mingw gcc 的 PATH/CC/AR）
+│  ├─ make-covers.mjs      渲染 5 张渐变测试封面（与网页/客户端占位封面同款样式）
 │  ├─ make-fixtures.sh     生成测试音频（FLAC/MP3/OGG/ALAC/AAC，含标签/内嵌封面/目录封面/无标签）
 │  ├─ smoke_test.py        端到端冒烟测试（50 项断言：鉴权/扫描/搜索/收藏/历史/封面/Range/转码/幂等/搬家/缺失对账）
 │  ├─ shoot.mjs            Chrome headless 多视口截图自检（puppeteer-core，截图落 .hallmark/review/）
@@ -41,21 +42,17 @@ orange-music/
 | P5 | 飞牛收藏/历史/歌单迁移与回滚预案 | ⏳ |
 | P6 | 切换、观察期、恢复「青柠音乐」名称 | ⏳ |
 
-## Web 端设计（2026-12-20 重做）
+## Web 端设计（2026-12-20 二次重做 · 对齐青柠音乐客户端）
 
-- 主题方向：**Ribbon · two-in-the-morning**（蓝黑夜色 + 暖琥珀单一信号色，阅读用细线分隔、胶囊控制、机械旋钮感的底部「聆听台」），字体自托管 `Instrument Sans`（标题/数字）与 `Figtree`（正文），中文回退 PingFang / 微软雅黑。
-- 版式：左侧「索引栏」（导航、曲库维护、账号）+ 右侧内容区 + 底部横向「聆听台」（封面、曲名、上一首/播放/下一首、琥珀填充的进度推子、格式规格、音量推子）。
-- 可用性：全部图标为内联 SVG（无 emoji）；`:focus-visible` 琥珀描边；`prefers-reduced-motion` 降级；悬停样式只在 `(hover: hover)` 设备生效；`overflow-x: clip`、无横向滚动（390 / 768 / 1280 / 1440 / 1920 实测）。
-- 规范检查：`sloplint`（Hallmark，`--genre atmospheric --scope app`）静态与 `--render` 渲染均为 **0 FAIL / 0 REFLEX / 0 WARN**；截图见 `.hallmark/review/`（本地产物，不入库）。
-- 如需重新截图：`node scripts/shoot.mjs http://127.0.0.1:58300`（依赖工作区根 `node_modules` 里的 puppeteer-core 与本机 Chrome）。
-
-## Web 端设计（2026-12-20 重做）
-
-- 主题方向：**Ribbon · two-in-the-morning**（蓝黑夜色 + 暖琥珀单一信号色，阅读用细线分隔、胶囊控制、机械旋钮感的底部「聆听台」），字体自托管 `Instrument Sans`（标题/数字）与 `Figtree`（正文），中文回退 PingFang / 微软雅黑。
-- 版式：左侧「索引栏」（导航、曲库维护、账号）+ 右侧内容区 + 底部横向「聆听台」（封面、曲名、上一首/播放/下一首、琥珀填充的进度推子、格式规格、音量推子）。
-- 可用性：全部图标为内联 SVG（无 emoji）；`:focus-visible` 琥珀描边；`prefers-reduced-motion` 降级；悬停样式只在 `(hover: hover)` 设备生效；`overflow-x: clip`、无横向滚动（390 / 768 / 1280 / 1440 / 1920 实测）。
-- 规范检查：`sloplint`（Hallmark，`--genre atmospheric --scope app`）静态与 `--render` 渲染均为 **0 FAIL / 0 REFLEX / 0 WARN**；截图见 `.hallmark/review/`（本地产物，不入库）。
-- 如需重新截图：`node scripts/shoot.mjs http://127.0.0.1:58300`（依赖工作区根 `node_modules` 里的 puppeteer-core 与本机 Chrome）。
+- 视觉语言直接取自青柠音乐（车机 / TV / HD）的设计令牌：深梅夜色 `#0A090B / #100D11 / #1C1B21`、品牌猩红 `#FF4D6A / #FFB1B9 / #E8263F`、薄荷 `#A9D8C7` 仅用于状态；标题用 700 字重紧字距，按钮为粉色胶囊，卡片与浮层为柔光玻璃（顶部内高光 + 白 10% 描边）。
+- 背景氛围光跟着正在播放的封面走：`sampleCover()` 用 Canvas 取封面主色（按饱和度平方加权、明度压到 0.36，与客户端 `CoverSeed.kt` 同算法），实时更新 CSS 变量 `--ambient`。
+- 无封面曲目自动生成程序化封面：沿用客户端 8 组占位色板 + 斜向渐变 + 两枚半透明圆 + 细环（`.art--gen`）；歌手头像用同色板渐变 + 首字。
+- 首页：最近入库 Hero 大卡（按专辑色板着色的径向渐变 + 叠放封面）+ 我的收藏 / 最近播放玻璃侧卡 + 「全部专辑」网格 + 「最近入库」歌曲列表。
+- 版式：左侧索引栏（品牌标 + 浏览导航 + 曲库卡片 + 账号）+ 右侧内容区（页头 / 搜索胶囊 / 播放全部）+ 底部悬浮「聆听台」（封面、歌名、圆形粉色播放键、品牌红进度推子、格式芯片、音量推子）。专辑/歌手详情页左侧粘性封面列 + 右侧曲目列表；列表行带封面缩略图与播放中均衡器条。
+- 字体自托管：`Instrument Sans`（标题/数字，400–700）+ `Figtree`（正文，400–700），中文回退 PingFang / HarmonyOS Sans / MiSans / 微软雅黑；服务端 `/fonts/{name}` 内嵌字节，离线可用。
+- 可用性：全部图标为内联 SVG（无 emoji）；`:focus-visible` 粉色描边；`prefers-reduced-motion` 降级；悬停样式只在 `(hover: hover) and (pointer: fine)` 生效；`overflow-x: clip`，390 / 768 / 1280 / 1440 / 1920 实测无横向溢出（≤640px 索引栏变顶部横条、底栏固定并留出底部内边距）。
+- 规范检查：`sloplint`（Hallmark，`--genre atmospheric --scope app`）静态与 `--render` 渲染均为 **0 FAIL / 0 REFLEX / 0 WARN**（颜色/间距全部收进 `:root` 令牌，间距落在 4px 网格）。截图在 `.hallmark/review/`（本地产物，不入库）。
+- 重新截图：`node scripts/shoot.mjs http://127.0.0.1:58300`；重做测试封面：`node scripts/make-covers.mjs`（均依赖工作区根 `node_modules` 的 puppeteer-core 与本机 Chrome）。
 
 ## 运行（开发）
 

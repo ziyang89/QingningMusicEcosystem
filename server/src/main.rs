@@ -29,9 +29,13 @@ const WEB_JS: &str = include_str!("../../web/app.js");
 const WEB_CSS: &str = include_str!("../../web/style.css");
 const FONT_INSTRUMENT_400: &[u8] = include_bytes!("../../web/fonts/instrument-sans-400.woff2");
 const FONT_INSTRUMENT_500: &[u8] = include_bytes!("../../web/fonts/instrument-sans-500.woff2");
+const FONT_INSTRUMENT_600: &[u8] = include_bytes!("../../web/fonts/instrument-sans-600.woff2");
+const FONT_INSTRUMENT_700: &[u8] = include_bytes!("../../web/fonts/instrument-sans-700.woff2");
 const FONT_FIGTREE_400: &[u8] = include_bytes!("../../web/fonts/figtree-400.woff2");
 const FONT_FIGTREE_500: &[u8] = include_bytes!("../../web/fonts/figtree-500.woff2");
-const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#ff7a1a"/><path d="M38 14v24.5a7 7 0 1 1-4-6.3V22l14-3v15.5a7 7 0 1 1-4-6.3V17z" fill="#fff"/></svg>"##;
+const FONT_FIGTREE_600: &[u8] = include_bytes!("../../web/fonts/figtree-600.woff2");
+const FONT_FIGTREE_700: &[u8] = include_bytes!("../../web/fonts/figtree-700.woff2");
+const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF6A80"/><stop offset=".55" stop-color="#F02B47"/><stop offset="1" stop-color="#B01F33"/></linearGradient></defs><rect width="64" height="64" rx="18" fill="url(#g)"/><path d="M38.5 18.5v20.8a7.2 7.2 0 1 1-4.2-6.5V24.6l12.8-2.7v13.4a7.2 7.2 0 1 1-4.2-6.5v-7.6z" fill="#FFF6F7"/></svg>"##;
 
 fn text_resp(body: &'static str, ctype: &'static str) -> Response {
     let mut resp = body.into_response();
@@ -53,8 +57,12 @@ async fn web_font(Path(name): Path<String>) -> Response {
     let data: Option<&'static [u8]> = match name.as_str() {
         "instrument-sans-400.woff2" => Some(FONT_INSTRUMENT_400),
         "instrument-sans-500.woff2" => Some(FONT_INSTRUMENT_500),
+        "instrument-sans-600.woff2" => Some(FONT_INSTRUMENT_600),
+        "instrument-sans-700.woff2" => Some(FONT_INSTRUMENT_700),
         "figtree-400.woff2" => Some(FONT_FIGTREE_400),
         "figtree-500.woff2" => Some(FONT_FIGTREE_500),
+        "figtree-600.woff2" => Some(FONT_FIGTREE_600),
+        "figtree-700.woff2" => Some(FONT_FIGTREE_700),
         _ => None,
     };
     match data {

@@ -21,20 +21,50 @@ const m = xml.match(/android:pathData="([^"]+)"/);
 if (!m) { console.error('读不到青柠 logo 矢量路径：' + VECTOR); process.exit(1); }
 const notePath = m[1];
 
-const iconSvg = (size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 512 512">
-  <defs>
-    <radialGradient id="g" cx="0.72" cy="0.1" r="0.95">
-      <stop offset="0" stop-color="#F22C46"/>
-      <stop offset="0.45" stop-color="#E2132F"/>
-      <stop offset="1" stop-color="#B60920"/>
-    </radialGradient>
-  </defs>
-  <circle cx="256" cy="256" r="256" fill="url(#g)"/>
-  <path fill="#FFFFFF" d="${notePath}"/>
-</svg>`;
+// 飞牛图标规范（developer.fnnas.com/docs/core-concepts/icon）：
+//   正方形画布、PNG、sRGB、单文件 ≤1024KB；视觉主体必须是「圆角矩形」风格（不要直角满铺、不要圆形徽章），
+//   圆角/留白/层次参考系统图标（官方示例：224 画布圆角约 46px ≈ 20.5%，主体满铺画布、四角透明）。
+// 所以这里把青柠 logo 从「红色圆形徽章」改成和其他飞牛应用一致的圆角方形图标：
+//   红色渐变圆角方底（满铺画布，圆角 128/512 = 25%，与官方示例 224 画布圆角约 56px 一致；四角透明）+ 居中的白色音符（按包围盒缩放到画布 66%，留出安全边距）。
+const TILE_RX = 128;
+const NOTE_BOX = 0.66;
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--force-device-scale-factor=1', '--hide-scrollbars'] });
 const page = await browser.newPage();
+
+// 量音符原始包围盒，算出居中缩放
+await page.setContent(`<html><body style="margin:0"><svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><path id="n" d="${notePath}"/></svg></body></html>`, { waitUntil: 'load' });
+const bb = await page.evaluate(() => { const b = document.getElementById('n').getBBox(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
+const k = (512 * NOTE_BOX) / Math.max(bb.w, bb.h);
+const tx = 256 - k * (bb.x + bb.w / 2);
+const ty = 256 - k * (bb.y + bb.h / 2);
+const noteTransform = `translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${k.toFixed(4)})`;
+
+const iconSvg = (size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF3B52"/>
+      <stop offset="0.42" stop-color="#E2132F"/>
+      <stop offset="1" stop-color="#A8071D"/>
+    </linearGradient>
+    <radialGradient id="hl" cx="0.24" cy="0.06" r="0.95">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="0.42" stop-color="#FFFFFF" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sh" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.55" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.16"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="0" y="0" width="512" height="512" rx="${TILE_RX}"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <rect width="512" height="512" fill="url(#hl)"/>
+    <rect width="512" height="512" fill="url(#sh)"/>
+  </g>
+  <path fill="#FFFFFF" d="${notePath}" transform="${noteTransform}"/>
+</svg>`;
 
 async function render(size, out) {
   await page.setViewport({ width: size, height: size, deviceScaleFactor: 1 });

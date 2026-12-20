@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.8`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.9`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
@@ -63,6 +63,11 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.9 更新记录（2026-12-20）
+
+- 飞牛应用图标按官方《图标》规范重做：`ICON.PNG`(64) / `ICON_256.PNG`(256) 与入口 `icon_64.png` / `icon_256.png` 统一为 **圆角矩形风格**（红色渐变圆角方底 + 居中白色音符，圆角 25% 对齐官方示例，四角透明、主体满铺，64px 清晰可辨）。
+- 首页右栏「正在播放」卡的播放列表按钮 `#npcQueue`：改为在首页直接拉出队列抽屉（原地展开、点遮罩或 Esc 关闭、点队列项直接切歌），不再跳转播放页；进播放页仍用卡片右上角的展开按钮。
 
 ### 0.1.8 更新记录（2026-12-20）
 

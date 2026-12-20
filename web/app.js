@@ -1648,9 +1648,10 @@
     });
     $('npcFav').addEventListener('click', () => { const t = currentTrack(); if (t) toggleFav(t.id, null); });
     $('btnVol').addEventListener('click', () => { audio.muted = !audio.muted; syncMute(); });
+    // 首页右栏「正在播放」卡的播放列表按钮：就在首页拉出队列抽屉，不跳转播放页（进播放页用右上角展开按钮 npcOpen）
     $('npcQueue').addEventListener('click', () => {
+      if (state.sheet === 'queue') { closeSheet(); return; }
       if (!state.queue.length) { toast('播放列表还是空的'); return; }
-      openPlayer();
       openSheet('queue');
     });
     $('npVol').addEventListener('input', (e) => setVolume(e.target.value));

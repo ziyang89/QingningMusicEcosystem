@@ -743,9 +743,21 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
 }
 
 /// 供 API 使用的简单统计
-pub fn library_stats(conn: &Connection) -> rusqlite::Result<(i64, i64, i64)> {
+/// 曲库统计：曲目/专辑/歌手数、总时长、总占用，以及按格式汇总 [(格式, 首数, 字节数)]（按首数降序）
+pub fn library_stats(conn: &Connection) -> rusqlite::Result<(i64, i64, i64, i64, i64, Vec<(String, i64, i64)>)> {
     let tracks: i64 = conn.query_row("SELECT COUNT(*) FROM tracks WHERE missing = 0", [], |r| r.get(0))?;
     let albums: i64 = conn.query_row("SELECT COUNT(*) FROM albums a WHERE EXISTS(SELECT 1 FROM tracks t WHERE t.album_id = a.id AND t.missing = 0)", [], |r| r.get(0))?;
     let artists: i64 = conn.query_row("SELECT COUNT(*) FROM artists a WHERE EXISTS(SELECT 1 FROM tracks t WHERE t.artist_id = a.id AND t.missing = 0)", [], |r| r.get(0))?;
-    Ok((tracks, albums, artists))
+    let (duration_ms, size_bytes): (i64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(duration_ms), 0), COALESCE(SUM(size_bytes), 0) FROM tracks WHERE missing = 0",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut stmt = conn.prepare(
+        "SELECT lower(CASE WHEN TRIM(COALESCE(format, '')) = '' THEN 'other' ELSE TRIM(format) END) AS f, COUNT(*), COALESCE(SUM(size_bytes), 0)          FROM tracks WHERE missing = 0 GROUP BY f ORDER BY COUNT(*) DESC, f ASC",
+    )?;
+    let formats = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((tracks, albums, artists, duration_ms, size_bytes, formats))
 }

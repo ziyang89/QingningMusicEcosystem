@@ -133,7 +133,15 @@ def main():
     st, _, j = http(base, "GET", "/api/v1/artists", token)
     check("歌手 6 位", len(j["data"]) == 6, str(len(j["data"])))
     st, _, j = http(base, "GET", "/api/v1/library/stats", token)
-    check("stats 与列表一致", j["data"] == {"tracks": 6, "albums": 6, "artists": 6}, str(j["data"]))
+    sd = j["data"]
+    fmt_total = sum(f["count"] for f in sd.get("formats", []))
+    check("stats 与列表一致（曲目/专辑/歌手 + 汇总字段）",
+          sd.get("tracks") == 6 and sd.get("albums") == 6 and sd.get("artists") == 6
+          and sd.get("durationMs", 0) > 0 and sd.get("sizeBytes", 0) > 0 and fmt_total == 6,
+          str(sd))
+    check("曲目带 createdAt，且格式分布含 flac/mp3",
+          all(t.get("createdAt", 0) > 0 for t in tracks) and {"flac", "mp3"} <= {f["format"] for f in sd.get("formats", [])},
+          str(sd.get("formats")))
 
     print("== 搜索")
     for q, want in [("周杰", "晴天"), ("lemon", "Lemon Tree"), ("林忆莲", "这些那些"), ("叶惠美", "晴天")]:

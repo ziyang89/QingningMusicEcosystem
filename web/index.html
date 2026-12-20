@@ -3,253 +3,262 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>小橙音乐</title>
 <meta name="description" content="小橙音乐：自建 NAS 曲库的网页播放器，浏览专辑、播放无损音乐、管理收藏。">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+
 <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
-  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.8 10.8 12 4l8.2 6.8V19a1.6 1.6 0 0 1-1.6 1.6H5.4A1.6 1.4 0 0 1 3.8 19z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9.4 20.4v-5.8h5.2v5.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
-  <symbol id="i-note" viewBox="0 0 24 24"><path d="M9.5 17.6V6.2l9-1.8v11.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.9" cy="17.6" r="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="15.9" cy="15.8" r="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
-  <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.1" fill="currentColor"/></symbol>
-  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="4" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.6 11.5a6.4 6.4 0 0 0 12.8 0M12 17.9v2.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
-  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 19.6s-6.9-4.2-6.9-9.6a3.9 3.9 0 0 1 6.9-2.5 3.9 3.9 0 0 1 6.9 2.5c0 5.4-6.9 9.6-6.9 9.6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
-  <symbol id="i-heart-fill" viewBox="0 0 24 24"><path d="M12 19.9s-7.2-4.4-7.2-9.9a4.1 4.1 0 0 1 7.2-2.6 4.1 4.1 0 0 1 7.2 2.6c0 5.5-7.2 9.9-7.2 9.9z" fill="currentColor"/></symbol>
-  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3.2 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15.8 15.8 20.5 20.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
-  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.6 5.2v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 5.5H6.8a1.8 1.8 0 0 0-1.8 1.8v9.4a1.8 1.8 0 0 0 1.8 1.8H10M15.2 8.2 19 12l-3.8 3.8M19 12H9.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9.6 5.8 6.2 6.2-6.2 6.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke="none"/></symbol>
-  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></symbol>
-  <symbol id="i-prev" viewBox="0 0 24 24"><rect x="5" y="5.5" width="2.2" height="13" rx="1.1" fill="currentColor"/><path d="M19 5.6v12.8L9.2 12z" fill="currentColor"/></symbol>
-  <symbol id="i-next" viewBox="0 0 24 24"><rect x="16.8" y="5.5" width="2.2" height="13" rx="1.1" fill="currentColor"/><path d="M5 5.6v12.8L14.8 12z" fill="currentColor"/></symbol>
-  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4.2 9.6v4.8h3l4 3.1V6.5l-4 3.1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M15 9.3a3.9 3.9 0 0 1 0 5.4M17.6 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
-  <symbol id="i-down" viewBox="0 0 24 24"><path d="m5.8 9.6 6.2 6.2 6.2-6.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.2 6.2 11.6 11.6M17.8 6.2 6.2 17.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
-  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 3.2 20 6.2l-3 3M20 6.2H7.6A3.6 3.6 0 0 0 4 9.8v1.4M7 20.8 4 17.8l3-3M4 17.8h12.4a3.6 3.6 0 0 0 3.6-3.6v-1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-repeat-one" viewBox="0 0 24 24"><path d="M17 3.2 20 6.2l-3 3M20 6.2H7.6A3.6 3.6 0 0 0 4 9.8v1.4M7 20.8 4 17.8l3-3M4 17.8h12.4a3.6 3.6 0 0 0 3.6-3.6v-1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="m10.6 10.3 2-1.1v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3.6 7.4h2.6c1.7 0 2.7.9 3.5 2.2l3.8 6c.8 1.3 1.8 2.2 3.5 2.2h3M3.6 17.8h2.6c1.7 0 2.7-.9 3.5-2.2l.7-1.1M13 9.6l.5-.8c.8-1.3 1.8-1.4 3.5-1.4h3M16.8 4.6l3 2.8-3 2.8M16.8 15.2l3 2.8-3 2.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="7.9" r="1.1" fill="currentColor"/></symbol>
-  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 6.6h11M4 11h11M4 15.4h6.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M15.8 13.8v5.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="13.6" cy="19.2" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-disc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 5.6a5 5 0 0 0-7.1 0L12 7.3l-1.7-1.7a5 5 0 1 0-7.1 7.1l8.8 8.8 8.8-8.8a5 5 0 0 0 0-7.1Z"/></symbol>
+  <symbol id="i-heart-fill" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 5.6a5 5 0 0 0-7.1 0L12 7.3l-1.7-1.7a5 5 0 1 0-7.1 7.1l8.8 8.8 8.8-8.8a5 5 0 0 0 0-7.1Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.2-4.2"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8V4Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="5" width="3.8" height="14" rx="1.1" fill="currentColor" stroke="none"/><rect x="13.7" y="5" width="3.8" height="14" rx="1.1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 20 9 12l10-8v16Z"/><path d="M5 19V5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l10 8-10 8V4Z"/><path d="M19 5v14"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+  <symbol id="i-repeat-one" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11.4 10.6 12.6 10v4.2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12M4 12h12M4 18h8"/><path d="m16 14 5 4-5 4v-8Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M16 9a4 4 0 0 1 0 6"/></symbol>
+  <symbol id="i-volume-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="m16 9 5 6M21 9l-5 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+  <symbol id="i-tape" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="19" height="12" rx="2.4"/><circle cx="8" cy="13" r="2.2"/><circle cx="16" cy="13" r="2.2"/><path d="M10.2 13h3.6"/><path d="M6.5 7l1.3-2.2h8.4L17.5 7"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+  <symbol id="i-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6"/><path d="M12 3.2v2.2M12 18.6v2.2"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 11v6M9 14h6"/></symbol>
 </svg>
 
-<div class="ambient" aria-hidden="true"></div>
-
+<!-- ============================ 登录 ============================ -->
 <div id="loginView" class="login hidden">
-  <div class="login__inner">
-    <div class="login__intro">
+  <div class="login__panel">
+    <section class="login__hero">
       <div class="login__brand">
-        <span class="brand-mark brand-mark--lg" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-note"/></svg></span>
-        <div class="login__brand-text">
-          <p class="login__word">小橙音乐</p>
-          <p class="login__en">Orange Music</p>
-        </div>
+        <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-logo"/></svg></span>
+        <span class="logo-txt"><b>小橙音乐</b><span>Orange Music</span></span>
       </div>
-      <h1 class="login__title">把自己的曲库，<br>放在手边听。</h1>
-      <p class="login__lede">连接家里的 NAS，无损原声直出，弱网时也能转码播放。专辑、收藏和播放记录都留在你自己的硬盘上。</p>
-      <ul class="login__points">
-        <li><span class="login__point-icon" aria-hidden="true"><svg class="icon"><use href="#i-disc"/></svg></span><span>专辑封面、标签与歌词完整入库</span></li>
-        <li><span class="login__point-icon" aria-hidden="true"><svg class="icon"><use href="#i-volume"/></svg></span><span>无损直达，弱网时按带宽自动转码</span></li>
-        <li><span class="login__point-icon" aria-hidden="true"><svg class="icon"><use href="#i-heart"/></svg></span><span>收藏和最近播放跟着账号走</span></li>
+      <h1 class="login__title">自己的曲库，<br>晚上慢慢听。</h1>
+      <p class="login__lede">连接你的音乐目录，让专辑封面、无损音质与滚动歌词，都在一块安静的深色界面里。</p>
+      <ul class="login__facts">
+        <li><span class="fact-ico" aria-hidden="true"><svg class="icon"><use href="#i-note"/></svg></span>无损直达，弱网自动 MP3 转码</li>
+        <li><span class="fact-ico" aria-hidden="true"><svg class="icon"><use href="#i-disc"/></svg></span>专辑、艺术家与格式信息自动归并</li>
+        <li><span class="fact-ico" aria-hidden="true"><svg class="icon"><use href="#i-list"/></svg></span>播放页滚动歌词、队列与歌曲信息</li>
       </ul>
-    </div>
-    <form id="loginForm" class="login__card" novalidate>
-      <h2 class="login__card-title">登录曲库</h2>
-      <p class="login__card-sub">使用你的小橙音乐账号</p>
-      <label class="field" for="loginUser"><span class="field__label">用户名</span>
-        <input id="loginUser" class="input" type="text" name="username" autocomplete="username" placeholder="admin" required>
-      </label>
-      <label class="field" for="loginPass"><span class="field__label">密码</span>
-        <input id="loginPass" class="input" type="password" name="password" autocomplete="current-password" placeholder="请输入密码" required>
-      </label>
-      <p id="loginErr" class="form-error" role="alert"></p>
-      <button id="loginBtn" class="btn btn--primary login__submit" type="submit"><span>登录</span></button>
-      <p class="login__foot">开发预览版。曲库来自你自己的 NAS，不上传云端。</p>
-    </form>
+    </section>
+
+    <section class="login__card" aria-label="登录">
+      <h2>登录到音乐库</h2>
+      <p class="login__sub">使用服务端的账号与密码</p>
+      <form id="loginForm" novalidate>
+        <div class="field">
+          <label for="loginUser">用户名</label>
+          <input id="loginUser" name="username" type="text" autocomplete="username" placeholder="例如 admin" required>
+        </div>
+        <div class="field">
+          <label for="loginPass">密码</label>
+          <input id="loginPass" name="password" type="password" autocomplete="current-password" placeholder="输入密码" required>
+        </div>
+        <p id="loginErr" class="login__err" role="alert"></p>
+        <button type="submit" id="loginBtn" class="btn-primary btn-block">
+          <svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg>
+          <span>登录</span>
+        </button>
+      </form>
+      <p class="login__foot">凭据只保存在这台设备的浏览器里，不会上传到别处。</p>
+    </section>
   </div>
 </div>
 
+<!-- ============================ 主界面 ============================ -->
 <div id="appView" class="app hidden">
+
+  <!-- 左：导航 -->
   <aside class="rail" aria-label="曲库导航">
-    <div class="rail__brand">
-      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-note"/></svg></span>
-      <div class="rail__title">
-        <span class="rail__word">小橙音乐</span>
-        <span class="rail__en">Orange Music</span>
-      </div>
+    <div class="logo">
+      <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-logo"/></svg></span>
+      <span class="logo-txt"><b>小橙音乐</b><span>Orange Music</span></span>
     </div>
 
-    <nav class="rail__scroll" id="nav" aria-label="浏览">
-      <div class="rail__group">
-        <p class="rail__label">菜单</p>
-        <button type="button" class="rail-link" data-view="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span class="rail-link__text">首页</span></button>
-        <button type="button" class="rail-link" id="navSearch"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="rail-link__text">搜索</span></button>
-        <button type="button" class="rail-link" data-view="tracks"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg><span class="rail-link__text">全部歌曲</span><span class="rail-link__count num" id="countTracks"></span></button>
-        <button type="button" class="rail-link" data-view="albums"><svg class="icon" aria-hidden="true"><use href="#i-disc"/></svg><span class="rail-link__text">专辑</span><span class="rail-link__count num" id="countAlbums"></span></button>
-        <button type="button" class="rail-link" data-view="artists"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span class="rail-link__text">歌手</span><span class="rail-link__count num" id="countArtists"></span></button>
-      </div>
+    <div class="rail-sec">
+      <div class="rail-label"><span>菜单</span></div>
+      <nav class="nav" id="nav" aria-label="浏览">
+        <button type="button" class="nav-item" data-view="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>首页</span></button>
+        <button type="button" class="nav-item" data-view="tracks"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><span>全部歌曲</span><span class="c" id="countTracks"></span></button>
+        <button type="button" class="nav-item" data-view="albums"><svg class="icon" aria-hidden="true"><use href="#i-disc"/></svg><span>专辑</span><span class="c" id="countAlbums"></span></button>
+        <button type="button" class="nav-item" data-view="artists"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>艺术家</span><span class="c" id="countArtists"></span></button>
+        <button type="button" class="nav-item" data-view="favorites"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span>收藏</span><span class="c" id="countFavorites"></span></button>
+        <button type="button" class="nav-item" data-view="history"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>最近播放</span></button>
+      </nav>
+    </div>
 
-      <div class="rail__group rail__group--pl">
-        <div class="rail__group-head">
-          <p class="rail__label">我的专辑</p>
-          <button type="button" class="rail__mini" id="scanBtn" aria-label="扫描曲库" title="扫描曲库"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg></button>
-        </div>
-        <div class="rail__pl" id="railAlbums"></div>
-        <p class="rail__note" id="scanSummary">正在读取曲库信息…</p>
-        <p class="rail__status" id="scanStatus" role="status" aria-live="polite"></p>
+    <div class="rail-sec rail-sec--pl">
+      <div class="rail-label">
+        <span>我的专辑</span>
+        <button type="button" class="rail-mini" id="scanBtn" aria-label="扫描曲库" title="扫描曲库"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg></button>
       </div>
+      <div class="pl-list scroll" id="railAlbums"></div>
+    </div>
 
-      <div class="rail__group rail__foot">
-        <button type="button" class="rail-link" data-view="favorites"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="rail-link__text">收藏</span><span class="rail-link__count num" id="countFavorites"></span></button>
-        <button type="button" class="rail-link" data-view="history"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span class="rail-link__text">最近播放</span></button>
-        <button type="button" class="rail-link rail__logout" id="logoutBtn"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span class="rail-link__text">退出登录</span></button>
-      </div>
-    </nav>
+    <div class="rail-foot">
+      <div class="sync"><i aria-hidden="true"></i><span id="syncText">正在读取曲库状态…</span></div>
+      <button type="button" class="nav-item nav-item--dim" id="logoutBtn"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button>
+    </div>
   </aside>
 
-  <header class="topbar">
-    <label class="topbar__search" for="searchInput">
-      <svg class="icon search__icon" aria-hidden="true"><use href="#i-search"/></svg>
-      <input id="searchInput" class="search__input" type="search" placeholder="搜索歌曲、歌手或专辑" autocomplete="off" aria-label="搜索歌曲、歌手或专辑">
-    </label>
-    <button type="button" class="topbar__go" id="searchGo" aria-label="搜索" title="搜索"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
-    <div class="topbar__right">
-      <button type="button" class="topbar__icon" id="topPlayerBtn" aria-label="打开播放页" title="播放页"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg></button>
-      <div class="topbar__user">
-        <span class="topbar__avatar" id="userAvatar" aria-hidden="true">?</span>
-        <span class="topbar__name" id="userName"></span>
-        <svg class="icon topbar__chev" aria-hidden="true"><use href="#i-down"/></svg>
-      </div>
-    </div>
-  </header>
+  <!-- 中：主舞台 -->
+  <main class="stage">
 
-  <section class="stage" aria-label="曲库内容">
-    <header class="stage__head" id="stageHead" hidden>
-      <div class="stage__title">
-        <h1 id="viewTitle">首页</h1>
-        <p id="viewMeta" class="stage__meta"></p>
-      </div>
-      <div class="stage__tools">
-        <button type="button" id="playAllBtn" class="btn btn--primary" hidden><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>播放全部</span></button>
+    <header class="top">
+      <label class="search">
+        <svg class="icon search-i" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="searchInput" type="search" placeholder="搜索歌曲、专辑、艺术家" autocomplete="off" aria-label="搜索音乐库">
+        <kbd>Ctrl K</kbd>
+      </label>
+      <div class="top-actions">
+        <button type="button" class="icon-btn" id="topPlayerBtn" aria-label="打开播放页" title="打开播放页"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
+        <div class="user-wrap">
+          <button type="button" class="user" id="userBtn" aria-haspopup="menu" aria-expanded="false">
+            <span class="user-av" id="userAvatar" aria-hidden="true">?</span>
+            <b id="userName"></b>
+            <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+          </button>
+          <div class="user-menu hidden" id="userMenu" role="menu">
+            <button type="button" role="menuitem" data-menu="scan"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span>扫描曲库</span></button>
+            <button type="button" role="menuitem" data-menu="logout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button>
+          </div>
+        </div>
       </div>
     </header>
-    <main class="content" id="content" tabindex="-1">
+
+    <nav class="chips" id="chips" aria-label="分类" hidden></nav>
+
+    <div class="stage-scroll scroll" id="content" tabindex="-1">
       <p class="loading" role="status">正在加载曲库…</p>
-    </main>
-  </section>
+    </div>
+  </main>
 
-  <aside class="rightbar" aria-label="正在播放与最近播放">
-    <section class="npc" id="npc" aria-label="正在播放">
-      <button type="button" class="npc__open" id="npcOpen" aria-label="打开播放页" title="打开播放页">
-        <span class="npc__disc">
-          <svg class="npc__ring" viewBox="0 0 132 132" aria-hidden="true"><circle class="npc__ring-track" cx="66" cy="66" r="60"/><circle class="npc__ring-fill" id="npcRing" cx="66" cy="66" r="60"/></svg>
-          <span class="art npc__art" id="npcArt"></span>
-        </span>
-        <span class="npc__time num"><span id="npcCur">0:00</span><span class="npc__dash" aria-hidden="true">/</span><span id="npcDur">0:00</span></span>
-        <span class="npc__title" id="npcTitle">未在播放</span>
-        <span class="npc__artist" id="npcArtist">从列表里选一首歌开始</span>
-      </button>
-      <div class="npc__transport">
-        <button type="button" class="npc__side" id="npcPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
-        <button type="button" class="npc__play" id="npcPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
-        <button type="button" class="npc__side" id="npcNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+  <!-- 右：正在播放 -->
+  <aside class="now" aria-label="正在播放与曲库信息">
+
+    <section class="np" id="npc" aria-label="正在播放">
+      <div class="np-top">
+        <span class="np-k">正在播放</span>
+        <button type="button" class="icon-btn" id="npcOpen" aria-label="打开播放页" title="打开播放页"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
       </div>
-      <div class="npc__modes">
-        <button type="button" class="npc__mode" id="npcShuffle" aria-label="随机播放" aria-pressed="false" title="随机播放"><svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg></button>
-        <button type="button" class="npc__mode" id="npcRepeat" aria-label="列表循环" aria-pressed="false" title="列表循环"><svg class="icon" aria-hidden="true"><use href="#i-repeat"/></svg></button>
+
+      <div class="ring" aria-hidden="true">
+        <svg viewBox="0 0 136 136">
+          <circle class="ring-trk" cx="68" cy="68" r="58"/>
+          <circle class="ring-bar" id="npcRing" cx="68" cy="68" r="58" stroke-dasharray="364.42" stroke-dashoffset="364.42"/>
+        </svg>
+        <div class="ring-core"><i><svg class="icon"><use href="#i-tape"/></svg></i></div>
+      </div>
+
+      <div class="np-time num"><span id="npcCur">00:00</span><span class="np-dash" aria-hidden="true">/</span><span id="npcDur">00:00</span></div>
+      <div class="np-t" id="npcTitle">未在播放</div>
+      <div class="np-a" id="npcArtist">从列表里选一首歌开始</div>
+
+      <div class="np-ctrl">
+        <button type="button" class="icon-btn" id="npcPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+        <button type="button" class="btn-play" id="npcPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+        <button type="button" class="icon-btn" id="npcNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+      </div>
+
+      <div class="np-extra">
+        <button type="button" class="icon-btn" id="npcShuffle" aria-label="随机播放" aria-pressed="false" title="随机播放"><svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg></button>
+        <button type="button" class="icon-btn" id="npcRepeat" aria-label="列表循环" aria-pressed="false" title="列表循环"><svg class="icon" aria-hidden="true"><use href="#i-repeat"/></svg></button>
+        <button type="button" class="icon-btn" id="npcFav" aria-label="收藏当前歌曲" aria-pressed="false" title="收藏" disabled><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></button>
+        <button type="button" class="icon-btn" id="btnVol" aria-label="静音" aria-pressed="false" title="静音"><svg class="icon" aria-hidden="true"><use href="#i-volume"/></svg></button>
       </div>
     </section>
 
-    <section class="recent" aria-label="最近播放">
-      <h2 class="recent__title">最近播放</h2>
-      <ol class="recent__list" id="recentList"></ol>
-      <button type="button" class="linkbtn recent__more" id="recentMore"><span>查看全部</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+    <section class="card" aria-label="最近播放">
+      <div class="card-h">
+        <h3>最近播放</h3>
+        <button type="button" class="card-link" id="recentMore"><span>查看全部</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      </div>
+      <div class="rc-list" id="recentList"></div>
     </section>
+
+    <section class="card" aria-label="音质分布">
+      <div class="card-h">
+        <h3>音质分布</h3>
+        <span class="card-num num" id="fmtTotal"></span>
+      </div>
+      <div class="q" id="fmtBars"></div>
+    </section>
+
+    <div class="storage">
+      <div class="k"><span>本地曲库占用</span><b id="storageSize">0 MB</b></div>
+      <div class="bar-rail"><i id="storageBar"></i></div>
+      <div class="s" id="storageMeta">正在读取曲库…</div>
+    </div>
   </aside>
-
-  <footer class="dock" id="dock" aria-label="正在播放">
-    <div class="dock__now">
-      <button type="button" class="dock__open" id="openPlayer" aria-label="展开播放页" title="展开播放页">
-        <span class="art dock__art" id="pCover"></span>
-        <span class="dock__text">
-          <span class="dock__title" id="pTitle">未在播放</span>
-          <span class="dock__sub" id="pSub"><span>从列表里选一首歌开始</span></span>
-        </span>
-      </button>
-    </div>
-    <div class="dock__center">
-      <div class="transport">
-        <button type="button" class="tbtn" id="btnPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
-        <button type="button" class="tbtn tbtn--primary" id="btnPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
-        <button type="button" class="tbtn" id="btnNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
-      </div>
-      <div class="timeline">
-        <span class="timeline__time num" id="tCur">0:00</span>
-        <input id="progress" class="fader" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度">
-        <span class="timeline__time num" id="tDur">0:00</span>
-      </div>
-    </div>
-    <div class="dock__side">
-      <p class="dock__fmt" id="pFmt"></p>
-      <div class="volume">
-        <button type="button" class="iconbtn" id="btnVol" aria-label="静音" aria-pressed="false" title="静音"><svg class="icon" aria-hidden="true"><use href="#i-volume"/></svg></button>
-        <input id="volume" class="fader fader--vol" type="range" min="0" max="100" value="100" step="1" aria-label="音量">
-      </div>
-    </div>
-  </footer>
 </div>
 
+<!-- ============================ 播放页 ============================ -->
 <div id="playerView" class="player" role="dialog" aria-modal="true" aria-label="播放页" aria-hidden="true">
-  <div class="player__bg" id="plBg" aria-hidden="true"></div>
+  <div class="player__bg" aria-hidden="true"></div>
   <div class="player__veil" aria-hidden="true"></div>
 
   <header class="player__top">
-    <button type="button" class="backpill player__close" id="playerClose"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg><span>收起</span></button>
-    <p class="player__eyebrow"><span class="hero__dot" aria-hidden="true"></span>正在播放</p>
-    <span class="player__top-space" aria-hidden="true"></span>
+    <button type="button" class="btn-ghost player__close" id="playerClose"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg><span>收起</span></button>
+    <p class="player__eyebrow">正在播放</p>
+    <span class="player__space" aria-hidden="true"></span>
   </header>
 
   <div class="player__body">
-    <section class="player__main" aria-label="歌词与播放控制">
+    <section class="player__main">
       <div class="player__head">
-        <h1 class="player__title" id="plTitle">未在播放</h1>
+        <h2 class="player__title" id="plTitle">未在播放</h2>
         <p class="player__sub" id="plSub"><span>从列表里选一首歌开始</span></p>
       </div>
 
-      <div class="player__lyrics" id="plLyrics" aria-label="歌词">
-        <div class="lyrics-empty">
-          <span class="empty__icon" aria-hidden="true"><svg class="icon"><use href="#i-note"/></svg></span>
-          <p class="empty__title">未在播放</p>
-          <p class="empty__hint">从列表里选一首歌开始。</p>
-        </div>
-      </div>
+      <div class="player__lyrics" id="plLyrics" aria-label="歌词"></div>
 
       <div class="player__pills">
-        <p class="dock__fmt player__fmt" id="plFmt"></p>
-        <button type="button" class="iconbtn pill-btn" id="plFavBtn" aria-pressed="false" aria-label="收藏当前歌曲" title="收藏"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></button>
-        <button type="button" class="iconbtn pill-btn" id="plInfoBtn" aria-label="歌曲信息" title="歌曲信息"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button>
+        <span class="fmt-chips" id="plFmt"></span>
+        <button type="button" class="pill-btn" id="plFavBtn" aria-pressed="false" aria-label="收藏当前歌曲" title="收藏" disabled><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></button>
+        <button type="button" class="pill-btn" id="plInfoBtn" aria-label="歌曲信息" title="歌曲信息" disabled><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button>
       </div>
 
-      <div class="timeline player__seek">
-        <span class="timeline__time num" id="plCur">0:00</span>
+      <div class="player__seek">
+        <span class="num" id="plCur">0:00</span>
         <input id="plProgress" class="fader" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度">
-        <span class="timeline__time num" id="plDur">0:00</span>
+        <span class="num" id="plDur">0:00</span>
       </div>
 
-      <div class="transport player__transport">
-        <button type="button" class="tbtn player__tbtn" id="plMode" aria-label="列表循环" title="列表循环"><svg class="icon" aria-hidden="true"><use href="#i-repeat"/></svg></button>
-        <button type="button" class="tbtn player__tbtn" id="plPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
-        <button type="button" class="tbtn tbtn--primary tbtn--xl" id="plPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
-        <button type="button" class="tbtn player__tbtn" id="plNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
-        <button type="button" class="tbtn player__tbtn" id="plQueue" aria-label="播放队列" title="播放队列"><svg class="icon" aria-hidden="true"><use href="#i-queue"/></svg></button>
+      <div class="player__transport">
+        <button type="button" class="icon-btn player__mode" id="plMode" aria-label="列表循环" title="列表循环"><svg class="icon" aria-hidden="true"><use href="#i-repeat"/></svg></button>
+        <button type="button" class="icon-btn player__tbtn" id="plPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+        <button type="button" class="btn-play btn-play--xl" id="plPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+        <button type="button" class="icon-btn player__tbtn" id="plNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+        <button type="button" class="icon-btn player__mode" id="plQueue" aria-label="播放队列" title="播放队列"><svg class="icon" aria-hidden="true"><use href="#i-queue"/></svg></button>
+      </div>
+
+      <div class="player__vol">
+        <button type="button" class="icon-btn" id="plMute" aria-label="静音" aria-pressed="false" title="静音"><svg class="icon" aria-hidden="true"><use href="#i-volume"/></svg></button>
+        <input id="volume" class="fader fader--vol" type="range" min="0" max="100" value="100" step="1" aria-label="音量">
       </div>
     </section>
 
     <aside class="player__art-wrap" aria-hidden="true">
-      <span class="art player__art" id="plArt"></span>
+      <span class="cv player__art" id="plArt"></span>
     </aside>
   </div>
 
@@ -257,7 +266,7 @@
   <aside class="sheet" id="plSheet" aria-label="播放队列与歌曲信息" aria-hidden="true">
     <div class="sheet__head">
       <h2 id="plSheetTitle">播放队列</h2>
-      <button type="button" class="iconbtn" id="plSheetClose" aria-label="关闭面板" title="关闭面板"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <button type="button" class="icon-btn" id="plSheetClose" aria-label="关闭面板" title="关闭面板"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <div class="sheet__body" id="plSheetBody"></div>
   </aside>

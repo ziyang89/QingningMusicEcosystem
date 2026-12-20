@@ -35,13 +35,13 @@
   "bitrateBps": 135600, "sampleRateHz": 44100, "channels": 1, "bitDepth": 16, "sizeBytes": 101681,
   "coverId": "766df64e2307437b", "coverUri": "/api/v1/cover/766df64e2307437b?size=480",
   "streamUri": "/api/v1/stream/<id>",
-  "isFavorite": false, "missing": false, "trackNo": 1, "year": 1995
+  "isFavorite": false, "missing": false, "trackNo": 1, "year": 1995, "createdAt": 1797751975
 }
 ```
 
 `codec` 取值：`flac / mp3 / aac / alac / vorbis / opus / pcm / ape / wavpack / dsd / musepack`。
 `format`：`FLAC / MP3 / M4A / OGG / OPUS / WAV / AIFF / APE / WAVPACK / DSF / DFF / AAC / MP4`。
-缺标签时 `artist="未知歌手"`、`album="未知专辑"`，缺标题用文件名兜底。
+缺标签时 `artist="未知歌手"`、`album="未知专辑"`，缺标题用文件名兜底。`createdAt` 为入库时间（Unix 秒），前端用于「最近添加 / 今天 N 首」。
 
 | 方法 | 路径 | 参数 | 返回 data |
 | --- | --- | --- | --- |
@@ -80,7 +80,7 @@
 | --- | --- | --- | --- |
 | POST | `/api/v1/library/scan` | 管理员 | 启动后台扫描（已在扫描则 `started=false`）→ `{ started, status }` |
 | GET | `/api/v1/library/status` | 登录 | `ScanStatus`：`state`(idle/scanning/done/failed)、`startedAt`、`finishedAt`、`roots`、`totalFound`、`processed`、`added`、`updated`、`moved`、`skipped`、`missing`、`errors`、`message` |
-| GET | `/api/v1/library/stats` | 登录 | `{ tracks, albums, artists }`（不含缺失） |
+| GET | `/api/v1/library/stats` | 登录 | `{ tracks, albums, artists, durationMs, sizeBytes, formats: [{ format, count, sizeBytes }] }`（不含缺失；`formats` 按首数降序，前端用来画「音质分布」与「本地曲库占用」） |
 
 ## 6. 与青柠客户端现有 `FnMusicApi` 的对应（P4 适配参考）
 

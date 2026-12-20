@@ -34,12 +34,14 @@ pub struct TrackDto {
     pub missing: bool,
     pub track_no: i64,
     pub year: i64,
+    /// 入库时间（Unix 秒），用于「最近添加 / 今天 N 首」
+    pub created_at: i64,
 }
 
 /// 统一查询列（顺序必须与 [track_from_row] 对应）
 pub const TRACK_COLS: &str = "t.id, t.title, t.artist_id, t.artist_name, t.album_id, t.album_name, \
 t.duration_ms, t.format, t.codec, t.genre, t.bitrate_bps, t.sample_rate_hz, t.channels, t.bit_depth, \
-t.size_bytes, t.cover_id, t.missing, t.track_no, t.year";
+t.size_bytes, t.cover_id, t.missing, t.track_no, t.year, t.created_at";
 
 pub fn track_from_row(row: &Row<'_>, is_favorite: bool) -> rusqlite::Result<TrackDto> {
     let id: String = row.get(0)?;
@@ -68,6 +70,7 @@ pub fn track_from_row(row: &Row<'_>, is_favorite: bool) -> rusqlite::Result<Trac
         missing: row.get::<_, i64>(16)? != 0,
         track_no: row.get(17)?,
         year: row.get(18)?,
+        created_at: row.get(19)?,
     })
 }
 

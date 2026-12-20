@@ -769,6 +769,17 @@ async fn scan_status(State(st): State<AppState>, _user: AuthUser) -> AppResult<J
 }
 
 async fn stats(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
-    let (tracks, albums, artists) = st.db.call(|c| library::library_stats(c))?;
-    Ok(ok(json!({ "tracks": tracks, "albums": albums, "artists": artists })))
+    let (tracks, albums, artists, duration_ms, size_bytes, formats) = st.db.call(|c| library::library_stats(c))?;
+    let fmts: Vec<JsonValue> = formats
+        .iter()
+        .map(|(f, c, sz)| json!({ "format": f, "count": c, "sizeBytes": sz }))
+        .collect();
+    Ok(ok(json!({
+        "tracks": tracks,
+        "albums": albums,
+        "artists": artists,
+        "durationMs": duration_ms,
+        "sizeBytes": size_bytes,
+        "formats": fmts,
+    })))
 }

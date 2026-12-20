@@ -27,15 +27,13 @@ use crate::state::AppState;
 const WEB_INDEX: &str = include_str!("../../web/index.html");
 const WEB_JS: &str = include_str!("../../web/app.js");
 const WEB_CSS: &str = include_str!("../../web/style.css");
-const FONT_INSTRUMENT_400: &[u8] = include_bytes!("../../web/fonts/instrument-sans-400.woff2");
-const FONT_INSTRUMENT_500: &[u8] = include_bytes!("../../web/fonts/instrument-sans-500.woff2");
-const FONT_INSTRUMENT_600: &[u8] = include_bytes!("../../web/fonts/instrument-sans-600.woff2");
-const FONT_INSTRUMENT_700: &[u8] = include_bytes!("../../web/fonts/instrument-sans-700.woff2");
-const FONT_FIGTREE_400: &[u8] = include_bytes!("../../web/fonts/figtree-400.woff2");
-const FONT_FIGTREE_500: &[u8] = include_bytes!("../../web/fonts/figtree-500.woff2");
-const FONT_FIGTREE_600: &[u8] = include_bytes!("../../web/fonts/figtree-600.woff2");
-const FONT_FIGTREE_700: &[u8] = include_bytes!("../../web/fonts/figtree-700.woff2");
-const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF6A80"/><stop offset=".55" stop-color="#F02B47"/><stop offset="1" stop-color="#B01F33"/></linearGradient></defs><rect width="64" height="64" rx="18" fill="url(#g)"/><path d="M38.5 18.5v20.8a7.2 7.2 0 1 1-4.2-6.5V24.6l12.8-2.7v13.4a7.2 7.2 0 1 1-4.2-6.5v-7.6z" fill="#FFF6F7"/></svg>"##;
+const FONT_POPPINS_400: &[u8] = include_bytes!("../../web/fonts/poppins-400.woff2");
+const FONT_POPPINS_500: &[u8] = include_bytes!("../../web/fonts/poppins-500.woff2");
+const FONT_POPPINS_600: &[u8] = include_bytes!("../../web/fonts/poppins-600.woff2");
+const FONT_POPPINS_700: &[u8] = include_bytes!("../../web/fonts/poppins-700.woff2");
+const FONT_JB_MONO_400: &[u8] = include_bytes!("../../web/fonts/jetbrains-mono-400.woff2");
+const FONT_JB_MONO_500: &[u8] = include_bytes!("../../web/fonts/jetbrains-mono-500.woff2");
+const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2A1F24"/><stop offset="1" stop-color="#150F13"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><rect x=".75" y=".75" width="62.5" height="62.5" rx="15.25" fill="none" stroke="#3A2C31" stroke-width="1.5"/><g fill="none" stroke="#FF4D6A" stroke-width="3.4" stroke-linecap="round"><circle cx="32" cy="32" r="18"/><circle cx="32" cy="32" r="5.2"/><path d="M32 10.4v4.6M32 49v4.6"/></g></svg>"##;
 
 fn text_resp(body: &'static str, ctype: &'static str) -> Response {
     let mut resp = body.into_response();
@@ -55,14 +53,12 @@ async fn web_css() -> Response {
 }
 async fn web_font(Path(name): Path<String>) -> Response {
     let data: Option<&'static [u8]> = match name.as_str() {
-        "instrument-sans-400.woff2" => Some(FONT_INSTRUMENT_400),
-        "instrument-sans-500.woff2" => Some(FONT_INSTRUMENT_500),
-        "instrument-sans-600.woff2" => Some(FONT_INSTRUMENT_600),
-        "instrument-sans-700.woff2" => Some(FONT_INSTRUMENT_700),
-        "figtree-400.woff2" => Some(FONT_FIGTREE_400),
-        "figtree-500.woff2" => Some(FONT_FIGTREE_500),
-        "figtree-600.woff2" => Some(FONT_FIGTREE_600),
-        "figtree-700.woff2" => Some(FONT_FIGTREE_700),
+        "poppins-400.woff2" => Some(FONT_POPPINS_400),
+        "poppins-500.woff2" => Some(FONT_POPPINS_500),
+        "poppins-600.woff2" => Some(FONT_POPPINS_600),
+        "poppins-700.woff2" => Some(FONT_POPPINS_700),
+        "jetbrains-mono-400.woff2" => Some(FONT_JB_MONO_400),
+        "jetbrains-mono-500.woff2" => Some(FONT_JB_MONO_500),
         _ => None,
     };
     match data {

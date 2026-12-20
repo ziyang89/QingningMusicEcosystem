@@ -2042,8 +2042,15 @@ fn normalize_status(g: &mut XiaomiState, raw: CastStatusInfo) -> CastStatusInfo 
     }
     let mut s = raw;
     if lc.offset_ms > 0 && (s.playing || s.status == 2) && (s.is_ours || s.audio_id.is_empty()) {
+        let clip_len = lc.duration_ms - lc.offset_ms;
         if s.position_ms > 0 {
-            s.position_ms += lc.offset_ms;
+            if clip_len > 1000 && s.position_ms > clip_len + 1500 {
+                // 超过续播片段长度：是重推前旧流残留的绝对位置，按重推后的经过时间估算
+                let elapsed = (now_ms() - lc.started_at).max(0);
+                s.position_ms = (lc.offset_ms + elapsed).clamp(0, lc.duration_ms.max(0));
+            } else {
+                s.position_ms += lc.offset_ms;
+            }
         } else if s.playing {
             s.position_ms = lc.offset_ms;
         }
@@ -2177,19 +2184,41 @@ pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result
     let lc_vol = g.last_status.as_ref().map(|s| s.volume).unwrap_or(-1);
     let mut played = false;
     let mut play_pos = resume_pos;
+    let mut attempted_play = false;
     if !lc.halted {
         if player_op(&mut g, "play").await.is_ok() {
+            attempted_play = true;
             tokio::time::sleep(Duration::from_millis(700)).await;
-            if let Ok(s) = status_inner(&mut g).await {
-                if s.playing {
-                    played = true;
-                    let p = abs_pos(&lc, s.position_ms);
-                    play_pos = if p > 0 { p } else { resume_pos }.clamp(0, dur.max(0));
+            if let Ok(s1) = status_inner(&mut g).await {
+                if s1.playing {
+                    let p1 = abs_pos(&lc, s1.position_ms);
+                    // 有的型号「确认播放」但实际没动（软暂停后忽略 play / 状态一直报播放但位置冻结）：
+                    // 隔 1.1 秒再看一次位置有没有前进，位置不动就不算恢复
+                    tokio::time::sleep(Duration::from_millis(1100)).await;
+                    if let Ok(s2) = status_inner(&mut g).await {
+                        if s2.playing {
+                            let p2 = abs_pos(&lc, s2.position_ms);
+                            if p1 <= 0 && p2 <= 0 {
+                                // 该型号不回报位置：只能相信状态
+                                played = true;
+                                play_pos = resume_pos;
+                            } else if p2 > p1 || p2 > lc.paused_ms {
+                                played = true;
+                                play_pos = if p2 > 0 { p2 } else { resume_pos }.clamp(0, dur.max(0));
+                            }
+                        }
+                    }
                 }
             }
         }
     }
     if !played {
+        // 被停流 / play 没生效 / 说在播但位置不动：把旧流停干净，再按暂停位置带偏移重推
+        if attempted_play && lc.soft_paused {
+            let _ = player_op(&mut g, "pause").await;
+            let _ = player_op(&mut g, "stop").await;
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
         let base_url = strip_from_param(&lc.url);
         let sep = if base_url.contains('?') { '&' } else { '?' };
         let push_url = format!("{base_url}{sep}from={resume_pos}");
@@ -2199,7 +2228,7 @@ pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result
             x.url = push_url;
             x.offset_ms = resume_pos;
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::sleep(Duration::from_millis(600)).await;
     }
     let now = now_ms();
     if let Some(x) = &mut g.last_cast {
@@ -2220,11 +2249,19 @@ pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result
     if out.position_ms <= 0 {
         out.position_ms = play_pos;
     }
+    if !played {
+        // 刚重推续播片段：位置只可能从片段起点（= 暂停位置）稍微往前走；明显超出说明探测到的是旧流残留，按重推后的经过时间估算
+        let since = (now_ms() - now).max(0);
+        if out.position_ms > play_pos + since + 3500 {
+            out.position_ms = play_pos + since;
+        }
+    }
+    out.position_ms = out.position_ms.clamp(0, dur.max(0));
     if out.duration_ms <= 0 {
         out.duration_ms = dur;
     }
     g.last_status = Some(out.clone());
-    tracing::info!("小爱音箱：已恢复播放（{}，位置 {} ms）", if played { "继续播放" } else { "带偏移重推" }, play_pos);
+    tracing::info!("小爱音箱：已恢复播放（{}，位置 {} ms）", if played { "位置确认继续播放" } else { "带偏移重推" }, play_pos);
     Ok(out)
 }
 

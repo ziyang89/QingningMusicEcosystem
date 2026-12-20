@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.2.5`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.2.6`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,14 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.2.6 更新记录（2026-12-21）
+
+- **修复小爱流转「暂停后再点播放」网页进度不动、歌词卡住**。原因有两层：① 恢复播放时旧逻辑只要音箱状态报 `status=1`（播放中）就认为恢复成功，但部分型号（软暂停后忽略 `play`）状态仍报播放、位置却冻结在暂停点；② 前端同步轮询读到「位置没变」仍把进度锚点重置回该位置，于是进度条和歌词每轮都被拉回暂停点。
+- 服务端 `POST /api/v1/cast/resume`：发 `play` 后隔 1.1 秒再探测一次，**位置真的前进（或超过 `pausedMs`）才算恢复**；不回报位置的型号才只信状态。位置冻结时先把旧流停干净（`pause+stop`），再按暂停位置带 `from=<pausedMs>` 重推续播片段；正常恢复不再多余重推。
+- 服务端 `/cast/live` 归一化：`offsetMs>0` 时若换算后的位置超过续播片段长度（重推前旧流的绝对位置残留），按重推后的经过时间估算，避免位置瞬间翻倍；`resume` 返回前对刚重推的结果也做了同样保护。
+- 前端进度锚定（`castApplyLive`）：只在音箱回报的位置**有变化**时重新对齐，且只忽略 2~10 秒内的小幅回退抖动；回报与上一轮相同（回报滞后或冻结）时保持本地时钟推进——进度条与歌词不会再被拽回暂停点；暂停/继续响应里也记录当前回报位置作为锚点。
+- 测试：接口 160/160（新增正常自动前进只发 play 不重推、位置冻结的「假恢复」被识别为停流+带偏移重推、旧流残留位置保护、片段相对位置换算）；界面 70/70（新增暂停进度停住、恢复后重推自暂停位置、进度持续前进不回弹、歌词高亮跟随前进）；占用锁界面 13/13 回归通过。
 
 ### 0.2.5 更新记录（2026-12-21）
 

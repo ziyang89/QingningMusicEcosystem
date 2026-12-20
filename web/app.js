@@ -962,13 +962,24 @@
     if (ours) {
       const stalled = dur > 0 && startedAt > 0 && now - startedAt > dur + 6000;
       if (stalled) return castDoEnded(lc);
-      cs.posBase = reportedPos > 0 ? reportedPos : castPosMs();
+      // 位置锚定：音箱回报的位置有变化才重新对齐；读数与上一轮相同（回报滞后 / 假暂停后其实没继续）时
+      // 沿本地时钟继续推进，避免进度条和歌词每轮都被拉回暂停点；只忽略 2~10 秒内的小幅回退（回报抖动）
+      const est = castPosMs();
+      let anchor = est;
+      if (reportedPos > 0) {
+        if (cs.lastRepPos !== reportedPos) {
+          if (reportedPos >= est - 2000 || reportedPos < est - 10000) anchor = reportedPos;
+          cs.lastRepPos = reportedPos;
+        }
+      }
+      cs.posBase = anchor;
       cs.at = now;
       cs.playing = true;
     } else if (pausedByUser) {
       cs.posBase = reportedPos > 0 ? reportedPos : castPosMs();
       cs.at = now;
       cs.playing = false;
+      cs.lastRepPos = 0;
     } else if (stt.playing && !stt.isOurs) {
       // 音箱开始播其它内容（语音点播 / 其它 App）：退出流转，本机接着放
       castFallbackToLocal('小爱音箱开始播放其它内容，已切回本机播放', null, { autoplay: true });
@@ -984,6 +995,7 @@
         cs.posBase = reportedPos > 0 ? reportedPos : castPosMs();
         cs.at = now;
         cs.playing = false;
+        cs.lastRepPos = 0;
       }
     }
     castSetPlayingUi(!!cs.playing);
@@ -1112,7 +1124,9 @@
         // 指令已被云端受理即视为生效（部分型号探测有延迟/不回位置），真实状态由随后的轮询校准
         cs.playing = target;
         cs.at = Date.now();
-        if (Number(stt.positionMs) > 0) cs.posBase = Number(stt.positionMs);
+        const respPos = Number(stt.positionMs) > 0 ? Number(stt.positionMs) : 0;
+        if (respPos > 0) cs.posBase = respPos;
+        cs.lastRepPos = respPos;
         castSetPlayingUi(cs.playing);
         castPaintProgress();
       }

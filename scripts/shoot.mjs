@@ -66,8 +66,25 @@ await page.type('#loginPass', 'test1234');
 await page.click('#loginBtn');
 await page.waitForSelector('.bcard', { timeout: 12000 });
 await settle(page);
+await page.mouse.move(4, 4);
 await metrics('home-1440');
 await shot('02-home-1440');
+
+// 2b) 推荐歌曲轮播：6 秒后应自动切到下一首，圆点手动切换，点击幻灯片播放该曲
+const rec0 = await page.evaluate(() => document.querySelector('#recCard .rec-slide.is-active').dataset.recPlay);
+await sleep(6400);
+const rec1 = await page.evaluate(() => document.querySelector('#recCard .rec-slide.is-active').dataset.recPlay);
+console.log('rec autoplay:', rec0, '->', rec1);
+await shot('02c-home-rec-slide-1440');
+await page.evaluate(() => { const d = document.querySelector('#recCard .rec-dot[data-rec-dot="0"]'); if (d) d.click(); });
+await sleep(700);
+console.log('rec dot:', await page.evaluate(() => document.querySelector('#recCard .rec-slide.is-active').dataset.recPlay));
+const recTitle = await page.evaluate(() => document.querySelector('#recCard .rec-slide.is-active .bcard__title').textContent);
+await page.evaluate(() => { document.querySelector('#recCard .rec-slide.is-active').click(); });
+await sleep(1000);
+console.log('rec click play:', JSON.stringify({ slide: recTitle, npc: await page.evaluate(() => document.getElementById('npcTitle').textContent) }));
+await page.mouse.move(4, 4);
+
 await page.evaluate(() => { document.querySelector('#content').scrollTop = 520; });
 await sleep(400);
 await shot('02b-home-scroll-1440');
@@ -113,6 +130,20 @@ await sleep(500);
 await page.keyboard.press('Escape');
 await sleep(600);
 console.log('player closed:', await page.evaluate(() => !document.getElementById('playerView').classList.contains('is-open')));
+
+// 3c) 漫游播放卡：点击后切到随机模式并随机开播整库里的一首
+const beforeRoam = await page.evaluate(() => document.getElementById('npcTitle').textContent);
+await page.evaluate(() => { document.getElementById('content').scrollTop = 0; });
+await page.evaluate(() => { const r = document.querySelector('[data-roam]'); if (r) r.click(); });
+await sleep(2300);
+const roam = await page.evaluate(() => ({
+  title: document.getElementById('npcTitle').textContent,
+  shuffle: document.getElementById('npcShuffle').getAttribute('aria-pressed'),
+  mode: document.getElementById('plMode').getAttribute('aria-label'),
+  toast: document.getElementById('toast').textContent,
+}));
+console.log('roam:', JSON.stringify({ beforeRoam, ...roam }));
+await metrics('roam-1440'); await shot('03b-home-roam-1440');
 
 // 4) albums
 await click('.rail-link[data-view="albums"]');

@@ -980,6 +980,76 @@ img { max-width: 100%; }
 .bcard__collage .collage__art:nth-child(3) { top: 76px; right: 56px; transform: rotate(-2deg); }
 .bcard--albums .bcard__body { max-width: 52%; }
 
+/* 推荐歌曲轮播卡：多张幻灯片叠在同一格里，高度取最高的一张 */
+.bcard--rec { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0; }
+.rec-slide {
+  grid-area: 1 / 1;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: var(--space-lg) var(--space-lg) 20px;
+  border: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  color: var(--c-fff7f8);
+  text-align: left;
+  background:
+    radial-gradient(92% 120% at 88% 4%, var(--ba, var(--c-r255-154-170-42)) 0%, transparent 62%),
+    linear-gradient(180deg, transparent 34%, var(--c-r0-0-0-55) 100%),
+    linear-gradient(140deg, var(--bb, var(--c-7c2233)) 0%, var(--bc, var(--c-3b2230)) 100%);
+  transition: opacity 520ms var(--ease-out), visibility 0s;
+}
+.js .rec-slide:not(.is-active) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 520ms var(--ease-out), visibility 0s linear 520ms;
+}
+.rec-slide .bcard__media { width: 56%; }
+.rec-dots {
+  position: absolute;
+  right: var(--space-lg);
+  bottom: 20px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  height: 36px;
+}
+.rec-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--space-2xs);
+  background: var(--c-r255-255-255-36);
+  transition: background var(--dur-short) var(--ease-out);
+}
+.rec-dot::before { content: ""; position: absolute; left: 0; right: 0; top: calc(var(--space-2xs) * -1); bottom: calc(var(--space-2xs) * -1); }
+.rec-dot.is-active { width: 24px; background: var(--brand-soft); }
+
+/* 漫游播放卡 */
+.bcard__roam-badge {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: var(--space-md);
+  border-radius: 50%;
+  background: linear-gradient(180deg, var(--c-ffcdd3) 0%, var(--c-ffa3b0) 100%);
+  color: var(--brand-ink);
+  box-shadow: 0 10px 22px var(--c-r255-77-106-38), inset 0 1px 0 var(--c-r255-255-255-60);
+  transition: box-shadow var(--dur-short) var(--ease-out);
+}
+.bcard__roam-badge .icon { width: 20px; height: 20px; }
+.bcard--roam .bcard__deco { top: 20px; right: var(--space-md); transform: rotate(12deg); }
+
 .sec { margin-top: var(--space-xl); }
 .content__inner > .sec:first-child { margin-top: 0; }
 .sec-head { display: flex; align-items: baseline; gap: var(--space-sm); margin-bottom: var(--space-md); }
@@ -1484,6 +1554,9 @@ body.player-open { overflow: hidden; }
   .content { flex: none; padding: var(--space-2xs) var(--space-md) 152px; overflow: visible; }
   .bento { grid-template-columns: 1fr; gap: var(--space-sm); }
   .bcard, .bcard--big { grid-column: auto; min-height: 152px; padding: var(--space-lg) 20px 20px; }
+  .bcard--rec { padding: 0; }
+  .rec-slide { padding: var(--space-lg) var(--space-md) 20px; }
+  .rec-dots { right: var(--space-md); }
   .bcard__body { max-width: 68%; }
   .bcard--albums .bcard__body { max-width: 60%; }
   .bcard__collage .collage__art { width: 96px; height: 96px; }
@@ -1588,6 +1661,10 @@ body.player-open { overflow: hidden; }
   .npc__mode:hover { background: var(--c-r255-255-255-8); color: var(--fg-2); }
   .npc__mode[aria-pressed="true"]:hover { background: var(--c-r255-77-106-20); color: var(--brand-soft); }
   .rplay:hover { background: var(--c-r255-255-255-5); }
+  .rec-slide.is-active:hover .bcard__pill { background: var(--c-r255-255-255-18); }
+  .rec-dot:hover { background: var(--c-r255-255-255-60); }
+  .rec-dot.is-active:hover { background: var(--brand-soft); }
+  .bcard--roam:hover .bcard__roam-badge { box-shadow: 0 14px 28px var(--c-r255-77-106-42), inset 0 1px 0 var(--c-r255-255-255-60); }
 }
 
 /* ---------- reduced motion ---------- */

@@ -2,6 +2,8 @@
 (function () {
   'use strict';
 
+  document.documentElement.classList.add('js');
+
   const $ = (id) => document.getElementById(id);
   const TOKEN_KEY = 'xc_token';
   const ICON = (name, cls) => '<svg class="icon' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
@@ -47,6 +49,10 @@
     homeChips: [],
     homeChip: 'all',
     recentTracks: [],
+    recSlides: [],
+    recIndex: 0,
+    recPaused: false,
+    roamBusy: false,
   };
 
   const audio = $('audio');
@@ -635,6 +641,7 @@
 
   async function setView(view) {
     state.view = view;
+    stopRecTimer();
     $('searchInput').value = '';
     setActiveNav(view);
     if (view === 'home') await loadHome();
@@ -753,10 +760,109 @@
     renderRecent();
   }
 
+  function shuffleCopy(arr) {
+    const a = (arr || []).slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+    }
+    return a;
+  }
+
+  /* 推荐歌曲：收藏优先，其次无损，其余补齐；每组内打散后取前 6 首 */
+  function pickRecSlides(tracks) {
+    const arr = tracks || [];
+    if (!arr.length) return [];
+    const favs = arr.filter((t) => state.favs.has(t.id));
+    const lossless = arr.filter((t) => !state.favs.has(t.id) && isLossless(t));
+    const rest = arr.filter((t) => !state.favs.has(t.id) && !isLossless(t));
+    return shuffleCopy(favs).concat(shuffleCopy(lossless), shuffleCopy(rest)).slice(0, 6);
+  }
+
+  const REC_INTERVAL = 6000;
+  let recTimer = null;
+  function prefersReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+  function stopRecTimer() {
+    if (recTimer) { clearInterval(recTimer); recTimer = null; }
+  }
+  function startRecTimer() {
+    stopRecTimer();
+    if (state.view !== 'home' || state.recPaused || document.hidden || prefersReducedMotion()) return;
+    if (!$('recCard') || state.recSlides.length < 2) return;
+    recTimer = setInterval(() => advanceRec(1), REC_INTERVAL);
+  }
+  function showRecSlide(idx) {
+    const n = state.recSlides.length;
+    if (!n) return;
+    idx = ((idx % n) + n) % n;
+    state.recIndex = idx;
+    const card = $('recCard');
+    if (!card) return;
+    card.querySelectorAll('.rec-slide').forEach((el, i) => el.classList.toggle('is-active', i === idx));
+    card.querySelectorAll('.rec-dot').forEach((el, i) => {
+      el.classList.toggle('is-active', i === idx);
+      if (i === idx) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
+    });
+  }
+  function advanceRec(step) {
+    if (state.view !== 'home' || !$('recCard')) { stopRecTimer(); return; }
+    showRecSlide(state.recIndex + step);
+    startRecTimer();
+  }
+
+  async function fetchRoamPool() {
+    const size = 500;
+    const first = await api('/api/v1/tracks?page=1&size=' + size + '&sort=createdAt,desc');
+    const total = first.total || 0;
+    const list = (first.list || []).slice();
+    const pages = Math.ceil(total / size);
+    if (pages > 1) {
+      const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) =>
+        api('/api/v1/tracks?page=' + (i + 2) + '&size=' + size + '&sort=createdAt,desc').catch(() => ({ list: [] }))));
+      rest.forEach((r) => { (r.list || []).forEach((t) => list.push(t)); });
+    }
+    return list;
+  }
+
+  /* 漫游播放：把整库打乱成播放队列并切到随机模式，下一首从整库随机挑 */
+  async function roamPlay() {
+    if (state.roamBusy) return;
+    state.roamBusy = true;
+    try {
+      const pool = await fetchRoamPool();
+      if (!pool.length) { toast('曲库还是空的'); return; }
+      const queue = shuffleCopy(pool);
+      const cur = currentTrack();
+      if (cur && queue.length > 1 && queue[0].id === cur.id) { const tmp = queue[0]; queue[0] = queue[1]; queue[1] = tmp; }
+      setPlayMode('shuffle');
+      playListAt(queue, 0);
+      toast('漫游播放：整库随机 ' + queue.length + ' 首');
+    } catch (e) { toast(e.message); } finally { state.roamBusy = false; }
+  }
+
   function bentoHtml(albums, tracks, artists, recent, stats) {
     const cards = [];
-    const hero = albums[0] || null;
-    if (hero) {
+    const recSlides = pickRecSlides(tracks);
+    state.recSlides = recSlides;
+    state.recIndex = 0;
+    state.recPaused = false;
+    if (recSlides.length) {
+      const slides = recSlides.map((t, i) => {
+        const p = paletteFor(seedOf(t));
+        return '<button type="button" class="rec-slide' + (i === 0 ? ' is-active' : '') + '" data-rec-play="' + i + '" aria-label="推荐歌曲 ' + (i + 1) + '：' + esc(t.title) + (t.artist ? ' - ' + esc(t.artist) : '') + '，点击播放" style="--ba:' + rgba(p[2], 0.5) + ';--bb:' + p[1] + ';--bc:' + p[0] + ';">'
+          + '<span class="bcard__media" aria-hidden="true">' + artHtml(t, 'bcard__img', 640) + '</span>'
+          + '<span class="bcard__body"><span class="bcard__eyebrow">为你推荐</span>'
+          + '<span class="bcard__title">' + esc(t.title) + '</span>'
+          + '<span class="bcard__sub">' + (t.artist ? '<span>' + esc(t.artist) + '</span>' : '') + (t.album ? '<span>' + esc(t.album) + '</span>' : '') + '</span>'
+          + '<span class="bcard__pill">' + ICON('play') + '立即播放</span></span></button>';
+      }).join('');
+      const dots = recSlides.map((t, i) => '<button type="button" class="rec-dot' + (i === 0 ? ' is-active' : '') + '" data-rec-dot="' + i + '"' + (i === 0 ? ' aria-current="true"' : '') + ' aria-label="切换到第 ' + (i + 1) + ' 首：' + esc(t.title) + '"></button>').join('');
+      cards.push('<div class="bcard bcard--big bcard--hero bcard--rec" id="recCard" role="group" aria-roledescription="轮播" aria-label="推荐歌曲">'
+        + slides + '<div class="rec-dots" role="group" aria-label="切换推荐歌曲">' + dots + '</div></div>');
+    } else if (albums[0]) {
+      const hero = albums[0];
       const p = paletteFor(hero.name || hero.id);
       cards.push('<button type="button" class="bcard bcard--big bcard--hero" data-hero-play="' + esc(hero.id) + '" style="--ba:' + rgba(p[2], 0.5) + ';--bb:' + p[1] + ';--bc:' + p[0] + ';">'
         + '<span class="bcard__media" aria-hidden="true">' + artHtml(hero, 'bcard__img', 640, hero.name || hero.id) + '</span>'
@@ -770,19 +876,11 @@
       + '<span class="bcard__num"><span id="bentoFavCount">' + state.favs.size + '</span><small>首</small></span>'
       + '<span class="bcard__label">我的收藏</span>'
       + '<span class="bcard__small-sub">收藏的歌曲都在这里</span></button>');
-    const topArtist = artists[0] || null;
-    if (topArtist) {
-      const p = paletteFor(topArtist.name || topArtist.id);
-      const initial = (topArtist.name || '?').trim().charAt(0) || '?';
-      cards.push('<button type="button" class="bcard bcard--artist" data-artist="' + esc(topArtist.id) + '" data-name="' + esc(topArtist.name) + '" style="--ba:' + rgba(p[2], 0.46) + ';--bb:' + p[1] + ';--bc:' + p[0] + ';">'
-        + '<span class="bcard__avatar" style="--ta:' + p[2] + ';--tb:' + p[0] + ';" aria-hidden="true">' + esc(initial) + '</span>'
-        + '<span class="bcard__label">' + esc(topArtist.name) + '</span>'
-        + '<span class="bcard__small-sub"><span>热门歌手</span><span>' + topArtist.trackCount + ' 首</span></span></button>');
-    } else {
-      cards.push('<button type="button" class="bcard bcard--artist" data-goto="artists" style="--ba:' + rgba('#A9D8C7', 0.36) + ';--bb:#2F5E4A;--bc:#1E2A22;">'
-        + '<span class="bcard__deco" aria-hidden="true">' + ICON('mic') + '</span>'
-        + '<span class="bcard__label">歌手</span><span class="bcard__small-sub">按歌手浏览曲库</span></button>');
-    }
+    cards.push('<button type="button" class="bcard bcard--roam" data-roam="1" style="--ba:' + rgba('#FFB1B9', 0.46) + ';--bb:#6A2444;--bc:#2B1826;">'
+      + '<span class="bcard__deco" aria-hidden="true">' + ICON('shuffle') + '</span>'
+      + '<span class="bcard__roam-badge" aria-hidden="true">' + ICON('shuffle') + '</span>'
+      + '<span class="bcard__label">漫游播放</span>'
+      + '<span class="bcard__small-sub"><span>随机播放整库</span><span>' + stats.tracks + ' 首</span></span></button>');
     const cont = recent[0] || null;
     if (cont) {
       const p = paletteFor(seedOf(cont));
@@ -840,6 +938,7 @@
   }
 
   async function loadHome() {
+    stopRecTimer();
     $('stageHead').hidden = true;
     setPlayAll(false);
     document.title = '首页 - 小橙音乐';
@@ -883,6 +982,7 @@
         + '<ol class="tr-list" id="homeTrackList"></ol></section></div>';
       renderHomeList();
       $('content').scrollTop = 0;
+      startRecTimer();
     } catch (e) {
       $('content').innerHTML = '<div class="content__inner">' + emptyHtml('note', '曲库读取失败', e.message) + '</div>';
     }
@@ -1253,6 +1353,16 @@
     $('content').addEventListener('click', (e) => {
       const fav = e.target.closest('[data-fav]');
       if (fav) { e.stopPropagation(); toggleFav(fav.dataset.fav, fav); return; }
+      const recDot = e.target.closest('[data-rec-dot]');
+      if (recDot) { showRecSlide(Number(recDot.dataset.recDot)); startRecTimer(); return; }
+      const recPlay = e.target.closest('[data-rec-play]');
+      if (recPlay) {
+        const i = Number(recPlay.dataset.recPlay);
+        if (state.recSlides[i]) playListAt(state.recSlides, i);
+        return;
+      }
+      const roam = e.target.closest('[data-roam]');
+      if (roam) { roamPlay(); return; }
       const heroPlay = e.target.closest('[data-hero-play]');
       if (heroPlay) {
         if (heroPlay.dataset.heroPlay) playAlbumById(heroPlay.dataset.heroPlay);
@@ -1282,6 +1392,25 @@
         const list = state.view === 'search' ? state.searchTracks : state.viewTracks;
         playListAt(list, idx);
       }
+    });
+
+    // 推荐轮播：鼠标悬停 / 键盘焦点在卡片内时暂停，移开恢复
+    $('content').addEventListener('mouseover', (e) => {
+      if (e.target.closest && e.target.closest('#recCard')) { state.recPaused = true; stopRecTimer(); }
+    });
+    $('content').addEventListener('mouseout', (e) => {
+      const card = e.target.closest && e.target.closest('#recCard');
+      if (card && !card.contains(e.relatedTarget)) { state.recPaused = false; startRecTimer(); }
+    });
+    $('content').addEventListener('focusin', (e) => {
+      if (e.target.closest && e.target.closest('#recCard') && e.target.matches(':focus-visible')) { state.recPaused = true; stopRecTimer(); }
+    });
+    $('content').addEventListener('focusout', (e) => {
+      const card = e.target.closest && e.target.closest('#recCard');
+      if (card && !card.contains(e.relatedTarget)) { state.recPaused = false; startRecTimer(); }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopRecTimer(); else startRecTimer();
     });
 
     $('btnPlay').addEventListener('click', togglePlay);

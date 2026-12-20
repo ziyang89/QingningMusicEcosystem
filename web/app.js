@@ -739,6 +739,7 @@
         state.cast.castLock = c.castLock;
         state.cast.deviceName = c.deviceName;
         state.cast.deviceModel = c.deviceModel;
+        state.cast.volumeFloor = c.volumeFloor;
       } else {
         state.cast = c;
       }
@@ -827,9 +828,22 @@
     clearTimeout(state.castVolTimer);
     if (immediate) send(); else state.castVolTimer = setTimeout(send, 140);
   }
+  /** 当前型号把音量设到 0 时实际会落到的最低音量（服务端按型号给出，未知型号默认 12）；≤ 该值即视为已静音 */
+  function castFloor() {
+    const f = Number(state.cast && state.cast.volumeFloor);
+    return isFinite(f) && f >= 0 ? f : 0;
+  }
+  function castMutedNow() {
+    return !!(state.castOn && state.speakerVol != null && state.speakerVol <= castFloor());
+  }
   function castToggleMute() {
-    if ((state.speakerVol || 0) > 0) { state.castPrevVol = state.speakerVol || 50; castSetVolume(0); }
-    else castSetVolume(state.castPrevVol || state.prefs.volume || 50);
+    if (!castMutedNow()) {
+      // 记住静音前的音量（至少高于该型号下限一档，否则解除静音也还是最低档）
+      state.castPrevVol = Math.max(state.speakerVol || 0, castFloor() + 1);
+      castSetVolume(0);
+    } else {
+      castSetVolume(state.castPrevVol || state.prefs.volume || 50);
+    }
   }
   function castStopTimers() {
     clearTimeout(state.castTimer); state.castTimer = null;
@@ -2320,7 +2334,7 @@
   }
 
   function syncMute() {
-    const muted = state.castOn ? (state.speakerVol === 0) : audio.muted;
+    const muted = state.castOn ? castMutedNow() : audio.muted;
     [['btnVol', 'npc'], ['plMute', 'pl']].forEach(([id]) => {
       const b = $(id);
       if (!b) return;

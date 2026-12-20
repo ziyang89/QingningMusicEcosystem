@@ -314,6 +314,18 @@ pub struct LastCast {
     pub url: String,
     pub started_at: i64,
     pub duration_ms: i64,
+    /// 暂停时音箱不听话，已把流停掉（恢复要按 paused_ms 带偏移重推）；对前端透明，由 live 归一化显示「已暂停」
+    #[serde(default)]
+    pub halted: bool,
+    /// 假暂停：音箱仍回报「播放中」但位置不再前进（靠位置不动判定出来的暂停）
+    #[serde(default)]
+    pub soft_paused: bool,
+    /// 已暂停 / 已切断时在整首歌里的绝对位置（毫秒）
+    #[serde(default)]
+    pub paused_ms: i64,
+    /// 当前推给音箱的流是从整首歌的第几毫秒开始的（断点续播时 > 0；音箱回报的位置要加上它才是绝对位置）
+    #[serde(default)]
+    pub offset_ms: i64,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -1579,13 +1591,6 @@ async fn status_inner(g: &mut XiaomiState) -> Result<CastStatusInfo, String> {
     Ok(CastStatusInfo { status, playing: status == 1, volume, audio_id, is_ours, position_ms, duration_ms })
 }
 
-async fn probe_best_effort(g: &mut XiaomiState) -> CastStatusInfo {
-    match status_inner(g).await {
-        Ok(s) => s,
-        Err(_) => CastStatusInfo::default(),
-    }
-}
-
 // ---------------------------------------------------------------- 流转媒体（签发拉流令牌 / 转码缓存）
 
 pub async fn issue_media(st: &AppState, track_id: &str) -> Result<CastMedia, String> {
@@ -1752,6 +1757,63 @@ pub async fn audio_path(st: &AppState, media: &CastMedia) -> Result<PathBuf, Str
     Ok(PathBuf::from(src))
 }
 
+/// 断点续播片段：按 `from_ms` 从曲目中间起生成可播放文件并缓存在 cast_cache 下。
+/// 直通 mp3/flac 用流拷贝（秒出，几乎无损）；无损转码目标（如 ALAC 缓存的 FLAC）用 FLAC 编码；其余（m4a 等）转 MP3 192k。
+pub async fn resume_clip_for(st: &AppState, media: &CastMedia, from_ms: i64) -> Result<(PathBuf, String), String> {
+    let from_ms = from_ms.max(0);
+    let out_fmt = if media.transcode {
+        if media.format == "flac" { "flac" } else { "mp3" }
+    } else if media.format == "mp3" || media.format == "flac" {
+        media.format.as_str()
+    } else {
+        "mp3"
+    };
+    let copy = !media.transcode && (media.format == "mp3" || media.format == "flac");
+    let dir = cast_cache_dir(st);
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("无法创建转码缓存目录：{e}"))?;
+    let out = dir.join(format!("resume_{}_{}.{}", media.track_id, from_ms, out_fmt));
+    if tokio::fs::metadata(&out).await.map(|m| m.len() > 512).unwrap_or(false) {
+        return Ok((out, content_type_of(out_fmt).to_string()));
+    }
+    // 源文件：直通用原文件；转码目标用已缓存的整首转码结果（push 时已生成）
+    let src = audio_path(st, media).await?;
+    let src_s = src.to_string_lossy().to_string();
+    let out_s = out.to_string_lossy().to_string();
+    let mut cmd = tokio::process::Command::new(&st.cfg.ffmpeg);
+    cmd.args(["-y", "-v", "error", "-nostdin", "-ss", &format!("{:.3}", from_ms as f64 / 1000.0), "-i", &src_s, "-vn", "-map", "0:a:0"]);
+    if copy {
+        cmd.args(["-c:a", "copy"]);
+        if out_fmt == "flac" { cmd.args(["-f", "flac"]); } else { cmd.args(["-f", "mp3"]); }
+    } else if out_fmt == "flac" {
+        cmd.args(["-c:a", "flac", "-f", "flac"]);
+    } else {
+        cmd.args(["-c:a", "libmp3lame", "-b:a", CAST_MP3_BITRATE, "-f", "mp3"]);
+    }
+    cmd.arg(&out_s);
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+    let fut = cmd.output();
+    match tokio::time::timeout(Duration::from_secs(120), fut).await {
+        Ok(Ok(o)) if o.status.success() && tokio::fs::metadata(&out).await.map(|m| m.len() > 512).unwrap_or(false) => {
+            prune_cast_cache(&dir, CAST_CACHE_MAX_BYTES, CAST_CACHE_MAX_FILES).await;
+            Ok((out, content_type_of(out_fmt).to_string()))
+        }
+        Ok(Ok(o)) => {
+            let _ = tokio::fs::remove_file(&out).await;
+            let err = String::from_utf8_lossy(&o.stderr);
+            let msg: String = err.trim().chars().take(160).collect();
+            Err(format!("生成续播片段失败：{}", if msg.is_empty() { "ffmpeg 返回错误".into() } else { msg }))
+        }
+        Ok(Err(e)) => {
+            let _ = tokio::fs::remove_file(&out).await;
+            Err(format!("无法启动 ffmpeg（{}）：{e}", st.cfg.ffmpeg))
+        }
+        Err(_) => {
+            let _ = tokio::fs::remove_file(&out).await;
+            Err("生成续播片段超时（120 秒）".into())
+        }
+    }
+}
+
 // ---------------------------------------------------------------- 对外地址（音箱访问本服务用）
 
 pub fn detect_lan_ip() -> Option<String> {
@@ -1880,6 +1942,10 @@ pub async fn push_cast(st: &AppState, media: &CastMedia, url: &str, user_id: &st
         url: url.to_string(),
         started_at: now,
         duration_ms: media.duration_ms,
+        halted: false,
+        soft_paused: false,
+        paused_ms: 0,
+        offset_ms: 0,
     };
     g.last_cast = Some(last.clone());
     let since = g.cast_owner.as_ref().filter(|o| o.user_id == user_id).map(|o| o.since_ms).unwrap_or(now);
@@ -1897,17 +1963,208 @@ fn touch_owner(g: &mut XiaomiState, user_id: &str) {
     }
 }
 
+/// 各型号把音量设到 0 时实际会落到的最低音量（读数上限，含 ±1 容差）；来源：trackferry hush.go 的米家规格表。
+/// 未知型号按 12 保守处理——设 0 后回报 ≤ 12 都算「已静音」。
+fn volume_floor(hardware: &str) -> i64 {
+    let base = match hardware.trim().to_uppercase().as_str() {
+        "OH2P" => 5,
+        "OH2" => 4,
+        "LX04" | "LX05" => 5,
+        "LX06" | "L06A" => 6,
+        "LX5A" => 12,
+        "X08A" => 5,
+        "L7A" => 3,
+        "LX01" | "S12" => 1,
+        "L05B" | "L05C" | "L15A" | "L16A" | "L17A" => 0,
+        _ => return 12,
+    };
+    base + 1
+}
+
+/// 去掉续播时追加的 from= 参数，得到干净的拉流地址
+fn strip_from_param(url: &str) -> String {
+    match url.split_once('?') {
+        Some((base, q)) => {
+            let kept: Vec<&str> = q.split('&').filter(|kv| !kv.is_empty() && !kv.starts_with("from=")).collect();
+            if kept.is_empty() { base.to_string() } else { format!("{base}?{}", kept.join("&")) }
+        }
+        None => url.to_string(),
+    }
+}
+
+fn abs_pos(lc: &LastCast, raw_pos: i64) -> i64 {
+    if raw_pos > 0 { raw_pos + lc.offset_ms.max(0) } else { 0 }
+}
+
+/// 把音箱原始状态按我们记录的暂停/切断/偏移状态归一化，供前端同步显示：
+/// - halted（暂停时音箱不听话，已把流停掉）：只要音箱没在播别的内容，就回报「已暂停在 paused_ms」；
+/// - soft_paused（假暂停：仍报播放但位置不动）：位置没动 → 回报「已暂停」；位置动了说明它自己又放起来了 → 当作播放；
+/// - offset_ms > 0（断点续播的片段流）：把音箱回报的片段内位置换算成整首歌的绝对位置，时长用整首时长。
+fn normalize_status(g: &mut XiaomiState, raw: CastStatusInfo) -> CastStatusInfo {
+    let Some(lc) = g.last_cast.clone() else { return raw };
+    // 音箱在播别的内容（语音点播 / 其它 App，带别的 audio_id）：原样交给前端按「被占用」处理
+    if raw.playing && !raw.audio_id.is_empty() && raw.audio_id != OUR_AUDIO_ID {
+        return raw;
+    }
+    if lc.halted {
+        let mut s = raw;
+        if s.playing && s.audio_id.is_empty() {
+            // 停流之后又有 audio_id 为空的音频在播：不是我们的流（我们已停），交给前端当「其它内容」
+            s.is_ours = false;
+            return s;
+        }
+        s.status = 2;
+        s.playing = false;
+        s.is_ours = true;
+        s.position_ms = lc.paused_ms;
+        if s.duration_ms <= 0 {
+            s.duration_ms = lc.duration_ms;
+        }
+        return s;
+    }
+    if lc.soft_paused && raw.playing && raw.is_ours {
+        let abs = abs_pos(&lc, raw.position_ms);
+        if raw.position_ms <= 0 || abs == lc.paused_ms {
+            let mut s = raw;
+            s.status = 2;
+            s.playing = false;
+            s.is_ours = true;
+            s.position_ms = lc.paused_ms;
+            if s.duration_ms <= 0 {
+                s.duration_ms = lc.duration_ms;
+            }
+            return s;
+        }
+        // 位置动了：音箱自己又播起来了，清掉软暂停标记
+        if let Some(x) = g.last_cast.as_mut() {
+            x.soft_paused = false;
+        }
+    }
+    let mut s = raw;
+    if lc.offset_ms > 0 && (s.playing || s.status == 2) && (s.is_ours || s.audio_id.is_empty()) {
+        if s.position_ms > 0 {
+            s.position_ms += lc.offset_ms;
+        } else if s.playing {
+            s.position_ms = lc.offset_ms;
+        }
+        s.duration_ms = lc.duration_ms;
+    }
+    s
+}
+
+/// 暂停：真机有的型号确认了 pause 却继续放，按 trackferry 的经验做三层确认：
+/// ① 发 pause → 350ms 后状态已不是播放中 → 成功；
+/// ② 仍报播放但位置「先动过、随后 800ms 不动」→ 判为已暂停（soft_paused，仍回报播放的型号）；
+/// ③ 两次都不听话 → 对我们的流直接 pause+stop 把流停掉（halted），恢复时按 paused_ms 带偏移重推。
 pub async fn pause_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<CastStatusInfo, String> {
     let mut g = st.xiaomi.lock().await;
     ensure_control(&g, user_id, is_admin)?;
     touch_owner(&mut g, user_id);
-    ubus_inner(&mut g, "player_play_operation", "mediaplayer", json!({ "action": "pause", "media": "app_ios" })).await?;
-    tokio::time::sleep(Duration::from_millis(350)).await;
-    let status = probe_best_effort(&mut g).await;
-    g.last_status = Some(status.clone());
-    Ok(status)
+    let Some(lc) = g.last_cast.clone() else {
+        return Err("小爱音箱当前没有正在流转的歌曲".into());
+    };
+    let lc_vol = g.last_status.as_ref().map(|s| s.volume).unwrap_or(-1);
+    // 暂停前先读一次：记下位置（有的型号暂停后位置报 0），也用来判断「位置在不在动」
+    let before = status_inner(&mut g).await.ok();
+    let before_pos = before.as_ref().and_then(|s| { let p = abs_pos(&lc, s.position_ms); if p > 0 { Some(p) } else { None } });
+    let before_vol = before.as_ref().map(|s| s.volume).filter(|v| *v >= 0).unwrap_or(lc_vol);
+    let estimate_pos = before_pos.unwrap_or_else(|| (now_ms() - lc.started_at).clamp(0, lc.duration_ms.max(0)));
+
+    let mut paused_ok = false;
+    let mut soft = false;
+    let mut observed: Option<i64> = None;
+    for attempt in 0..2 {
+        match player_op(&mut g, "pause").await {
+            Ok(_) => {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                match status_inner(&mut g).await {
+                    Ok(s) => {
+                        let p = abs_pos(&lc, s.position_ms);
+                        if p > 0 { observed = Some(p); }
+                        if !s.playing { paused_ok = true; break; }
+                        // 位置不动判定（仅第一轮做，少等一次 800ms）
+                        if attempt == 0 {
+                            if let Some(b) = before_pos {
+                                if p > 0 && p != b {
+                                    let pa = p;
+                                    tokio::time::sleep(Duration::from_millis(800)).await;
+                                    match status_inner(&mut g).await {
+                                        Ok(s2) => {
+                                            let p2 = abs_pos(&lc, s2.position_ms);
+                                            if !s2.playing {
+                                                paused_ok = true; observed = Some(if p2 > 0 { p2 } else { pa }); break;
+                                            }
+                                            if p2 > 0 && p2 == pa {
+                                                paused_ok = true; soft = true; observed = Some(pa); break;
+                                            }
+                                            if p2 > 0 { observed = Some(p2); }
+                                        }
+                                        Err(_) => {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            Err(_) => {}
+        }
+    }
+
+    if paused_ok {
+        let pos = observed.unwrap_or(estimate_pos).clamp(0, lc.duration_ms.max(0));
+        if let Some(x) = &mut g.last_cast {
+            x.paused_ms = pos;
+            x.soft_paused = soft;
+            x.halted = false;
+        }
+        let out = CastStatusInfo { status: 2, playing: false, volume: before_vol, audio_id: String::new(), is_ours: true, position_ms: pos, duration_ms: lc.duration_ms };
+        g.last_status = Some(out.clone());
+        tracing::info!("小爱音箱：已暂停（{}，位置 {} ms）", if soft { "位置不动判定" } else { "状态确认" }, pos);
+        return Ok(out);
+    }
+
+    // ③ 暂停两次都没生效：直接把我们的流停掉（pause+stop 连发两轮，同 stop_cast 的可靠手法），保留 lastCast 与占用者
+    let mut any_ok = false;
+    let mut halt_err = String::new();
+    let mut stopped = false;
+    for round in 0..2 {
+        for action in ["pause", "stop"] {
+            match player_op(&mut g, action).await {
+                Ok(_) => any_ok = true,
+                Err(e) => halt_err = e,
+            }
+        }
+        if round == 0 {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        if let Ok(s) = status_inner(&mut g).await {
+            if !s.playing { stopped = true; break; }
+        }
+    }
+    if !any_ok && !halt_err.is_empty() {
+        return Err(halt_err);
+    }
+    let pos = observed.unwrap_or(estimate_pos).clamp(0, lc.duration_ms.max(0));
+    if let Some(x) = &mut g.last_cast {
+        x.halted = true;
+        x.soft_paused = false;
+        x.paused_ms = pos;
+    }
+    let out = CastStatusInfo { status: 2, playing: false, volume: before_vol, audio_id: String::new(), is_ours: true, position_ms: pos, duration_ms: lc.duration_ms };
+    g.last_status = Some(out.clone());
+    tracing::info!("小爱音箱：该型号不接受暂停，已停流并记为暂停在 {} ms（{}）", pos, if stopped { "已停住" } else { "已发停止指令" });
+    Ok(out)
 }
 
+/// 恢复播放：
+/// - 正常暂停（未被切断）：先发 play 并确认；
+/// - 已切断（暂停时停了流）或 play 没生效：按暂停位置带 `from=<ms>` 重新推流（服务端从该偏移生成缓存片段），
+///   并记录 offset_ms，让前端仍按整首歌的绝对进度显示；
+/// - 恢复后把 `started_at` 重设为「现在 - 恢复位置」，避免长暂停后预计结束时间/自动续播错乱。
 pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<CastStatusInfo, String> {
     let mut g = st.xiaomi.lock().await;
     ensure_control(&g, user_id, is_admin)?;
@@ -1915,21 +2172,60 @@ pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result
     let Some(lc) = g.last_cast.clone() else {
         return Err("小爱音箱当前没有正在流转的歌曲".into());
     };
-    // 先试 player_play_operation("play")；若 1 秒后并没在播放，就按原地址重新推流（从头播放，保证有声）
-    let ok_play = ubus_inner(&mut g, "player_play_operation", "mediaplayer", json!({ "action": "play", "media": "app_ios" })).await.is_ok();
-    if ok_play {
-        tokio::time::sleep(Duration::from_millis(900)).await;
-        let s = probe_best_effort(&mut g).await;
-        if s.playing {
-            g.last_status = Some(s.clone());
-            return Ok(s);
+    let dur = lc.duration_ms.max(0);
+    let resume_pos = lc.paused_ms.clamp(0, dur.saturating_sub(300).max(0));
+    let lc_vol = g.last_status.as_ref().map(|s| s.volume).unwrap_or(-1);
+    let mut played = false;
+    let mut play_pos = resume_pos;
+    if !lc.halted {
+        if player_op(&mut g, "play").await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            if let Ok(s) = status_inner(&mut g).await {
+                if s.playing {
+                    played = true;
+                    let p = abs_pos(&lc, s.position_ms);
+                    play_pos = if p > 0 { p } else { resume_pos }.clamp(0, dur.max(0));
+                }
+            }
         }
     }
-    play_url_inner(&mut g, &lc.url).await?;
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    let s = probe_best_effort(&mut g).await;
-    g.last_status = Some(s.clone());
-    Ok(s)
+    if !played {
+        let base_url = strip_from_param(&lc.url);
+        let sep = if base_url.contains('?') { '&' } else { '?' };
+        let push_url = format!("{base_url}{sep}from={resume_pos}");
+        play_url_inner(&mut g, &push_url).await?;
+        play_pos = resume_pos;
+        if let Some(x) = &mut g.last_cast {
+            x.url = push_url;
+            x.offset_ms = resume_pos;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let now = now_ms();
+    if let Some(x) = &mut g.last_cast {
+        x.started_at = now - play_pos;
+        x.halted = false;
+        x.soft_paused = false;
+        x.paused_ms = play_pos;
+    }
+    let mut out = match status_inner(&mut g).await {
+        Ok(raw) => normalize_status(&mut g, raw),
+        Err(_) => CastStatusInfo { status: 1, playing: true, volume: lc_vol, audio_id: String::new(), is_ours: true, position_ms: play_pos, duration_ms: dur },
+    };
+    if !out.playing {
+        out.playing = true;
+        out.status = 1;
+        out.is_ours = true;
+    }
+    if out.position_ms <= 0 {
+        out.position_ms = play_pos;
+    }
+    if out.duration_ms <= 0 {
+        out.duration_ms = dur;
+    }
+    g.last_status = Some(out.clone());
+    tracing::info!("小爱音箱：已恢复播放（{}，位置 {} ms）", if played { "继续播放" } else { "带偏移重推" }, play_pos);
+    Ok(out)
 }
 
 async fn player_op(g: &mut XiaomiState, action: &str) -> Result<Value, String> {
@@ -1983,7 +2279,8 @@ pub async fn live_status(st: &AppState, viewer_id: &str) -> Result<Value, String
     if !g.configured() && !g.logged_in() {
         return Err("还没有绑定小米账号".into());
     }
-    let status = status_inner(&mut g).await?;
+    let raw = status_inner(&mut g).await?;
+    let status = normalize_status(&mut g, raw);
     g.last_status = Some(status.clone());
     touch_owner(&mut g, viewer_id);
     Ok(json!({ "status": status, "lastCast": g.last_cast }))
@@ -2007,6 +2304,7 @@ pub async fn snapshot(st: &AppState, viewer_id: &str, viewer_is_admin: bool) -> 
         "deviceId": g.cfg.device_id,
         "deviceName": g.cfg.device_name,
         "deviceModel": g.cfg.device_model,
+        "volumeFloor": volume_floor(&g.cfg.device_model),
         "castBaseOverride": g.cfg.cast_base,
         "lastCast": g.last_cast,
         "status": g.last_status,
@@ -2017,6 +2315,20 @@ pub async fn snapshot(st: &AppState, viewer_id: &str, viewer_is_admin: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_and_volume_helpers() {
+        assert_eq!(volume_floor("L17A"), 1);
+        assert_eq!(volume_floor("l17a"), 1);
+        assert_eq!(volume_floor("LX06"), 7);
+        assert_eq!(volume_floor("OH2P"), 6);
+        assert_eq!(volume_floor("LX5A"), 13);
+        assert_eq!(volume_floor("S12"), 2);
+        assert_eq!(volume_floor("UNKNOWN"), 12);
+        assert_eq!(strip_from_param("http://h:1/api/v1/cast/audio/abc"), "http://h:1/api/v1/cast/audio/abc");
+        assert_eq!(strip_from_param("http://h:1/api/v1/cast/audio/abc?from=1234"), "http://h:1/api/v1/cast/audio/abc");
+        assert_eq!(strip_from_param("http://h:1/a?x=1&from=22&y=2"), "http://h:1/a?x=1&y=2");
+    }
 
     #[test]
     fn qr_helpers() {

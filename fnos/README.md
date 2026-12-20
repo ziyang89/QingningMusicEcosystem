@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.2.4`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.2.5`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,14 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.2.5 更新记录（2026-12-21）
+
+- **真机暂停/恢复可靠化**（对齐 trackferry 的实机经验）：`POST /api/v1/cast/pause` 改为三层确认——① 发 pause 等 350ms，状态已非播放中即成功；② 仍回报播放、但位置「暂停前先动过、随后 800ms 不动」→ 记 `softPaused`（假暂停），`/cast/live` 归一化回报「已暂停」；③ 两次都不听话 → 连发 `pause+stop` 把流停掉并记 `halted` + `pausedMs`，`/cast/live` 仍回报「已暂停在 pausedMs」。前端暂停态不再被音箱回报的 `status=1` 弹回「播放中」。
+- **恢复播放（断点续播）**：正常暂停发 `player_play_operation("play")` 并确认；`halted` 或 play 没生效时，按暂停位置重推 `…/cast/audio/<token>?from=<pausedMs>`——拉流接口新增 `from` 偏移支持：mp3/flac 用 ffmpeg 流拷贝秒出片段（`cast_cache/resume_*`），无损转码目标用 FLAC，m4a 等转 MP3 192k；同时记录 `offsetMs`，live 把片段内位置换算成整曲绝对位置，前端进度/歌词/自动续播仍按整首计。恢复后重置 `startedAt`，避免长暂停后误判播完。
+- **静音按型号下限判定**：新增各型号「设 0 后实际落到的最低音量」表（L17A≈1、S12/LX01≈2、OH2≈5、OH2P≈6、LX06≈7、LX5A≈13，未知型号 12），`/api/v1/cast/status` 返回 `volumeFloor`；前端静音判断改为「音量 ≤ 下限即已静音」，记住静音前音量（至少高于下限一档），解除时恢复——设 0 后音箱回报 1/5 不再让静音图标和滑杆弹回。
+- 顺带：`/cast/live` 在 `halted` 后若发现音箱在播 `audio_id` 为空的其它内容，会返回 `isOurs=false`（按被占用处理，自动切回本机）。
+- 测试：接口 147/147（新增假暂停、无视暂停→停流→带 `from` 续播→片段拉流、二次暂停偏移不重复、停流后被占用、`volumeFloor` 与静音回报）；界面 64/64（新增假暂停不回弹、无视暂停停流续播、下限静音保持/恢复）；占用锁界面 13/13 回归通过。
 
 ### 0.2.4 更新记录（2026-12-21）
 

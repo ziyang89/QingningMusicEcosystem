@@ -1585,14 +1585,25 @@ async fn cast_volume(State(st): State<AppState>, user: AuthUser, Json(req): Json
     Ok(ok(json!({ "volume": v })))
 }
 
-/// 音箱自己来拉流：不需要登录，URL 里的随机 token 即凭证（短效、仅对本次流转的曲目有效）
-async fn cast_audio(State(st): State<AppState>, Path(token): Path<String>, headers: HeaderMap) -> AppResult<Response> {
+#[derive(Deserialize)]
+struct CastAudioQuery {
+    /// 断点续播：从整首歌的第几毫秒起（毫秒）；服务端按该偏移生成缓存片段再返回
+    from: Option<i64>,
+}
+
+/// 音箱自己来拉流：不需要登录，URL 里的随机 token 即凭证（短效、仅对本次流转的曲目有效）。
+/// 带 `?from=<ms>` 时返回从该偏移起的续播片段（暂停时被停流的型号恢复播放用）。
+async fn cast_audio(State(st): State<AppState>, Path(token): Path<String>, Query(q): Query<CastAudioQuery>, headers: HeaderMap) -> AppResult<Response> {
     if token.len() < 16 || !token.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(AppError::not_found("流转链接不存在"));
     }
     let Some(media) = xiaomi::get_media(&st, &token).await else {
         return Err(AppError::not_found("流转链接不存在或已过期"));
     };
+    if let Some(from) = q.from.filter(|v| *v >= 800) {
+        let (path, ct) = xiaomi::resume_clip_for(&st, &media, from).await.map_err(AppError::bad_request)?;
+        return serve_file_range(&library::path_string(&path), &ct, &headers).await;
+    }
     let path = xiaomi::audio_path(&st, &media).await.map_err(AppError::not_found)?;
     serve_file_range(&library::path_string(&path), &media.content_type, &headers).await
 }

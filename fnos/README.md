@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.16`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.17`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
@@ -63,6 +63,12 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.17 更新记录（2026-12-20）
+
+- 右栏「正在播放」卡的播放模式按钮 `#npcRepeat` 改为三态循环（与播放页 `#plMode` 共用 `cyclePlayMode`）：列表循环 → 单曲循环 → 随机播放，图标/提示/`aria-pressed` 随模式同步；启动时调用 `setPlayMode` 统一初始 UI。
+- 首页「漫游播放」调用 `setPlayMode('shuffle')` 后，右栏与播放页按钮立即显示随机播放（交叉箭头）。
+- 登录页副文案改为：飞牛 NAS 专属个人音乐平台，你的私人曲库，打开就能听。
 
 ### 0.1.16 更新记录（2026-12-20）
 

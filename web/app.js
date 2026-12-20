@@ -529,11 +529,12 @@
       btn.title = m.label;
       btn.classList.toggle('is-active', m.id !== 'list');
     }
+    // 右栏正在播放卡的播放模式按钮与播放页同步三态：列表循环 → 单曲循环 → 随机播放（漫游播放会自动切到随机并在这里显示）
     const rp = $('npcRepeat');
     if (rp) {
-      rp.setAttribute('aria-pressed', String(m.id === 'one'));
-      rp.innerHTML = ICON(m.id === 'one' ? 'repeat-one' : 'repeat');
-      rp.title = m.id === 'one' ? '单曲循环' : '列表循环';
+      rp.setAttribute('aria-pressed', String(m.id !== 'list'));
+      rp.innerHTML = ICON(m.icon);
+      rp.title = '播放模式：' + m.label + '（点击切换）';
       rp.setAttribute('aria-label', rp.title);
     }
   }
@@ -1736,10 +1737,7 @@
     $('npcPlay').addEventListener('click', togglePlay);
     $('npcPrev').addEventListener('click', prevTrack);
     $('npcNext').addEventListener('click', () => nextTrack(false));
-    $('npcRepeat').addEventListener('click', () => {
-      if (state.playMode === 'one') { setPlayMode('list'); toast('播放模式：列表循环'); }
-      else { setPlayMode('one'); toast('播放模式：单曲循环'); }
-    });
+    $('npcRepeat').addEventListener('click', cyclePlayMode);
     $('npcFav').addEventListener('click', () => { const t = currentTrack(); if (t) toggleFav(t.id, null); });
     $('btnVol').addEventListener('click', () => { audio.muted = !audio.muted; syncMute(); });
     // 首页右栏「正在播放」卡的播放列表按钮：就在首页拉出队列抽屉，不跳转播放页（进播放页用右上角展开按钮 npcOpen）
@@ -2349,6 +2347,7 @@
   async function boot() {
     bindEvents();
     resetPlayerUi();
+    setPlayMode(state.playMode);
     audio.volume = state.prefs.volume / 100;
     syncVolumeUi();
     syncMute();

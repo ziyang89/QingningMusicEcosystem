@@ -14,6 +14,7 @@ ZIG_DIR="$(ls -d "$TOOL"/zig-x86_64-windows-* 2>/dev/null | head -n 1 || true)"
 
 PKG="$ROOT/fnos/qingningmusic"
 VERSION="$(grep -E '^version' "$PKG/manifest" | head -n 1 | awk '{print $3}')"
+APPNAME="$(grep -E '^appname' "$PKG/manifest" | head -n 1 | awk '{print $3}')"
 
 SKIP_BUILD=0
 NO_SIGN=0
@@ -59,10 +60,10 @@ if [ "$NO_SIGN" != "1" ]; then
 fi
 echo "==> fnpack build ${SIGN_DESC}"
 mkdir -p "$ROOT/dist"
-rm -f "$ROOT/fnos/qingningmusic.fpk"
+rm -f "$ROOT/fnos/${APPNAME}.fpk" "$ROOT/fnos/qingningmusic.fpk"
 ( cd "$ROOT/fnos" && "$TOOL/fnpack.exe" build "${SIGN_ARGS[@]}" -d "$PKG" )
-FPK="$ROOT/fnos/qingningmusic.fpk"
+FPK="$ROOT/fnos/${APPNAME}.fpk"
 [ -f "$FPK" ] || { echo "未找到生成的 $FPK，请检查 fnpack 输出"; exit 1; }
-DEST="$ROOT/dist/qingningmusic_${VERSION}_x86.fpk"
+DEST="$ROOT/dist/${APPNAME}_${VERSION}_x86.fpk"
 mv -f "$FPK" "$DEST"
 echo "==> 产物：$DEST ($(du -h "$DEST" | cut -f1))"

@@ -4,7 +4,7 @@
 > **在正式切换前与「青柠音乐」完全隔离**：不改动 `car-app / tv-app / tv-app-legacy / pad-app / github-publish` 任何文件，不共用版本号、数据库、端口与发布包。
 
 - 立项日期：2026-12-20
-- 当前状态：**P1 核心后端 + P2 Web 端 + 飞牛 .fpk 应用包 已完成**（见下「进度」）；工程目录仍叫 `orange-music/`，产品名、包名、二进制、环境变量已统一为**青柠音乐 / `qingning-music` / `qingningmusic` / `QN_*`**（2026-12-20 起不再使用旧代号）
+- 当前状态：**P1 核心后端 + P2 Web 端 + 飞牛 .fpk 应用包 已完成**（见下「进度」）；工程目录仍叫 `orange-music/`，产品名、二进制、环境变量已统一为**青柠音乐 / `qingning-music` / `QN_*`**，飞牛应用包名为 **`com.qingning.music`**（2026-12-20 起）（2026-12-20 起不再使用旧代号）
 - 技术栈：**Rust**（Axum + Tokio + rusqlite/SQLite WAL + Lofty + ffmpeg 子进程）+ 原生 JS Web 端（嵌入二进制，视觉语言沿用青柠音乐客户端：深梅夜色 + 品牌猩红 + 柔光玻璃）
 
 ## 目录
@@ -28,7 +28,7 @@ orange-music/
 ├─ fnos/                   飞牛 fnOS 应用包工程（qingningmusic/ + README.md 部署说明）
 ├─ docs/API.md             API v1 契约（给客户端适配用）
 ├─ reports/                可行性调研报告（feasibility-2026-12-20.md）
-├─ dist/                   打包产物（qingningmusic_<ver>_x86.fpk，已 gitignore）
+├─ dist/                   打包产物（com.qingning.music_<ver>_x86.fpk，已 gitignore）
 ├─ testdata/               测试曲库（由 make-fixtures.sh 生成，已 gitignore）
 ├─ devdata/                开发运行数据（SQLite、封面缓存、日志，已 gitignore）
 └─ .toolchain/             便携 mingw-w64 gcc + zig 0.14.1 + fnpack（仅 Windows 编译/打包用，已 gitignore）
@@ -128,6 +128,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 - **鉴权**：Argon2 密码哈希；登录返回 token 并种 `qn_token` HttpOnly Cookie；`Authorization: Bearer` / Cookie / `?token=` 三选一（`<audio>` 用 query）。
 - **删除/修改音乐文件**：服务端只读音乐目录；v0 不提供删歌/写标签接口。
 - **单曲队列自动随机（0.1.18）**：播放列表只有一首歌且没有设置单曲循环时，这首歌放完（或点下一首）不再原地循环，而是自动切到随机播放——拉取整库打乱成新队列（避开当前这首作为第一首）接着随机放，右栏与播放页的模式按钮同步显示随机播放，并提示「播放列表只有一首歌，已自动切换为随机播放」；开了单曲循环则照旧单曲重复。
+- **飞牛包名改为 com.qingning.music（0.1.19）**：`manifest.appname` = `com.qingning.music`，桌面入口 ID `com.qingning.music.Application`，产物 `com.qingning.music_<ver>_x86.fpk`；运行用户/组与 data-share 名保持 `qingningmusic`，重装后曲库数据沿用。旧包名不能覆盖升级，需先卸载旧包（保留数据）再装新包并重新授权音乐目录。
 - **播放模式三态同步（0.1.17）**：右栏「正在播放」卡的播放模式按钮从两态（列表循环/单曲循环）改为与播放页一致的三态循环：列表循环 → 单曲循环 → 随机播放（图标随模式切换为循环/单曲循环/交叉箭头）；点首页「漫游播放」自动切到随机播放并同步到右栏与播放页按钮。登录页副文案改为「飞牛 NAS 专属个人音乐平台，你的私人曲库，打开就能听。」
 - **合唱艺术家拆分（0.1.16）**：多歌手署名的歌不再生成「张学友/周慧敏」这种联合艺术家——拆成独立艺术家（默认拆 `/ ／ × ✕ & ＆ 、 ; ； , ，` 与 `feat./ft./featuring/with`，白名单保护 `AC/DC`、`Tyler, The Creator`、`Bob Marley & The Wailers` 等名字自带分隔符的乐队/艺人，`群星/Various Artists` 保留为群星、`未知歌手` 原样）；新增 `track_artists` 曲目↔艺术家多对多表，同一首合唱同时出现在每位参与者名下；歌曲列表/播放页/队列/专辑仍显示原始署名。老库启动时按 `PRAGMA user_version` 自动一次性重建关联。
 - **登录页文案（0.1.15）**：主标题改为按浏览器本地时段自动换词——清晨（5–11 点）/ 午后（11–18 点）/ 晚上（18–23 点）/ 深夜（23–5 点），如「自己的曲库，深夜慢慢听。」；副文案重写为「把存在 NAS 里的歌收进一个曲库——无损原声、专辑封面、滚动歌词和你的收藏，打开浏览器就能接着听。」
@@ -161,9 +162,9 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 
 ## 飞牛 fnOS 应用包（.fpk）
 
-- **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；包名 / appname / 数据目录仍为内部代号 `qingningmusic`。
-- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.18_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
-- 要点（含 0.1.0 真机修复：未授权音乐目录时 `QN_MUSIC_DIRS` 空值导致启动失败，已在脚本与服务端双端兜底；启动失败弹窗附带日志尾行）：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `type: url` + `protocol: http` + 端口 58300（官方文档语义：在浏览器标签页打开，不用 iframe；入口配置安装时固化，改后需卸载重装）；数据目录用 data-share `qingningmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `QN_MUSIC_DIRS`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/qingningmusic/info.log`。
+- **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；飞牛应用包名（`appname`）为 `com.qingning.music`（0.1.19 起）；运行用户与 data-share 名仍沿用 `qingningmusic` 以保留旧数据。
+- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/com.qingning.music_0.1.19_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `com.qingning.music`；桌面入口 `type: url` 新标签页打开）。
+- 要点（含 0.1.0 真机修复：未授权音乐目录时 `QN_MUSIC_DIRS` 空值导致启动失败，已在脚本与服务端双端兜底；启动失败弹窗附带日志尾行）：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `type: url` + `protocol: http` + 端口 58300（官方文档语义：在浏览器标签页打开，不用 iframe；入口配置安装时固化，改后需卸载重装）；数据目录用 data-share `qingningmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `QN_MUSIC_DIRS`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/com.qingning.music/info.log`。
 
 ## 下一步（P3）
 

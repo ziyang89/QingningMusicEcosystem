@@ -2,21 +2,21 @@
 
 把 `qingning-music` 打包成飞牛 fnOS 原生应用：桌面有图标、应用中心可启停、数据落在应用共享目录、只通过「可访问文件」授权读取音乐目录。
 
-> 对外显示名与图标均为**青柠音乐**（`display_name` / 桌面入口 `title` / `ICON*.PNG` / Web 端品牌与 logo / favicon）；包内 `appname` 为 `qingningmusic`（安装目录、`/vol1/@appdata/qingningmusic/` 日志路径都以它为准）。二进制、环境变量（`QN_*`）、数据库文件（`qingning.db`）、浏览器存储键（`qn_token` / `qn_prefs`）已全部从旧代号改为 qingning。
+> 对外显示名与图标均为**青柠音乐**（`display_name` / 桌面入口 `title` / `ICON*.PNG` / Web 端品牌与 logo / favicon）；包内 `appname` 为 `com.qingning.music`（安装目录、`/vol1/@appdata/com.qingning.music/` 日志路径都以它为准；运行用户/组与 data-share 名仍沿用 `qingningmusic`，重装后原曲库数据可继续使用）。二进制、环境变量（`QN_*`）、数据库文件（`qingning.db`）、浏览器存储键（`qn_token` / `qn_prefs`）已全部从旧代号改为 qingning。
 
 ## 包信息
 
 | 项 | 值 |
 | --- | --- |
-| appname | `qingningmusic` |
-| 版本 | `0.1.18`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| appname | `com.qingning.music` |
+| 版本 | `0.1.19`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
-| 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
+| 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
 | 桌面入口 | `app/ui/config`：`type: "url"` + `protocol: "http"` + `port: "58300"` + `url: "/"` —— 按官方文档「`url`：在浏览器标签页或外部 Web 视图中打开」，点桌面图标会在**新标签页**直接打开 `http://<NAS IP>:58300/`（不用 `iframe`：fnOS 桌面多为 HTTPS，内嵌 http 端口会被浏览器拦或走网关前缀导致资源 404）；`allUsers: true`（应用自带登录） |
 | 数据目录 | `config/resource` 声明 data-share `qingningmusic`（`TRIM_DATA_SHARE_PATHS`，实测为 `/vol1/@appshare/qingningmusic`），存 `qingning.db` 与封面缓存；不可写时依次回退 `${TRIM_PKGVAR}/data` → `${TRIM_PKGTMP}/data` |
 | 音乐目录 | ① 应用中心「青柠音乐 → 应用设置 → 可访问文件」授权，`cmd/main` 把 `TRIM_DATA_ACCESSIBLE_PATHS`（冒号分隔）转成逗号传给 `QN_MUSIC_DIRS`；② 网页「设置 → 曲库 → 添加文件夹」直接输入绝对路径（如 `/vol1/1000/音乐`）即可，**无需重启**，写入 `data_dir/settings.json` 后立即生效并自动重扫；也可逐项移除 |
-| 默认账号 | `admin` / `qingning1234`（首次启动创建，仅当库里没有用户时；日志 `${TRIM_PKGVAR}/info.log`（实际 `/vol1/@appdata/qingningmusic/info.log`）会打印一次；可用环境变量 `QN_ADMIN_USER` / `QN_ADMIN_PASSWORD` 覆盖——注意只在首次初始化生效） |
+| 默认账号 | `admin` / `qingning1234`（首次启动创建，仅当库里没有用户时；日志 `${TRIM_PKGVAR}/info.log`（实际 `/vol1/@appdata/com.qingning.music/info.log`）会打印一次；可用环境变量 `QN_ADMIN_USER` / `QN_ADMIN_PASSWORD` 覆盖——注意只在首次初始化生效） |
 | 启动行为 | 拉起时带 `QN_SCAN_ON_START=true`（增量扫描）；ffmpeg 自动探测（`command -v ffmpeg`，找不到也不影响无损直放） |
 
 ## 目录
@@ -41,7 +41,7 @@ fnos/qingningmusic/
 ```bash
 bash orange-music/scripts/build-fnos.sh              # 交叉编译 + 图标 + 打包
 bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新打包
-# 产物：orange-music/dist/qingningmusic_<version>_x86.fpk
+# 产物：orange-music/dist/com.qingning.music_<version>_x86.fpk
 ```
 
 说明：
@@ -49,20 +49,26 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 - zig 交叉编译在沙箱里会报 `unable to build libubsan: AccessDenied`，需在非沙箱终端执行（或直接跑上面的脚本）；
 - `fnpack build --nosign` 生成的是**未签名本地测试包**，只能手动安装，不能上架；
 - Windows 上 fnpack 打出的 `cmd/*` 与 `app.tgz` 内文件权限是 `666`；`cmd/main` 启动时会自行 `chmod +x` 服务端二进制。若应用中心执行 `cmd/main` 报权限错误，SSH 登录设备后执行一次：
-  `chmod +x /var/apps/qingningmusic/target/bin/qingning-music /var/apps/qingningmusic/cmd/*`（路径以实际安装位置为准）。
+  `chmod +x /var/apps/com.qingning.music/target/bin/qingning-music /var/apps/com.qingning.music/cmd/*`（路径以实际安装位置为准）。
 
 ## 部署到飞牛（手动安装）
 
-1. 把 `qingningmusic_0.1.0_x86.fpk` 放到 NAS 能访问的位置（已同步到共享目录 `软件/青柠音乐/`）。
+1. 把 `com.qingning.music_0.1.19_x86.fpk` 放到 NAS 能访问的位置（已同步到共享目录 `软件/青柠音乐/`）。
 2. 打开「应用中心」→ 手动安装，选这个 fpk。
    - 手动安装入口默认关闭；如界面没有入口，SSH 登录 NAS 执行一次：`appcenter-cli manual-install enable`
-   - 或者命令行直接装：`appcenter-cli install-fpk /vol1/.../qingningmusic_0.1.0_x86.fpk`
-   - **装过旧包要先卸载**（旧 `xiaochengmusic` 包 appname 不同不能覆盖；即使同为 `qingningmusic`，入口配置是安装时写进应用中心数据库的，改了 `ui/config` 也必须卸载重装才会生效），再装这个新包。
+   - 或者命令行直接装：`appcenter-cli install-fpk /vol1/.../com.qingning.music_0.1.19_x86.fpk`
+   - **0.1.18 及更早的 `qingningmusic` 包与新版不同包名，不能覆盖升级**：先卸载旧包（保留数据目录，不要删除 `/vol1/@appshare/qingningmusic`），再手动安装 `com.qingning.music_0.1.19_x86.fpk`；装好后再去「应用设置 → 可访问文件」重新授权音乐目录。数据目录（data-share 名 `qingningmusic`）不变，账号、收藏、历史、曲库索引与在线补全缓存都会沿用。
    - 打开方式：桌面图标现在是**新标签页打开** `http://<NAS IP>:58300/`（`type: url`），不再用桌面内嵌 iframe。若浏览器没弹新标签页，直接访问该地址即可。
 3. 安装完成后进入「应用中心 → 青柠音乐 → 应用设置 → 可访问文件」，把你存放音乐的文件夹加进去（例如飞牛音乐原来扫描的目录）。
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
-6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.1.19 更新记录（2026-12-20）
+
+- 飞牛应用包名（`manifest.appname`）由 `qingningmusic` 改为 **`com.qingning.music`**，桌面入口 ID 同步改为 `com.qingning.music.Application`（`desktop_applaunchname` 与 `app/ui/config` 一致），打包产物改名 `com.qingning.music_<version>_x86.fpk`。
+- 运行用户/组（`config/privilege`）与 data-share 名（`config/resource`）保持 `qingningmusic` 不变：Linux 用户名不合法字符问题规避，且重装后共享目录 `/vol1/@appshare/qingningmusic` 里的曲库数据库、账号、收藏、历史、封面缓存继续沿用；日志/包变量目录变为 `/vol1/@appdata/com.qingning.music/`。
+- 升级注意：与旧包名不同不能覆盖升级，需卸载旧 `qingningmusic` 包（保留数据）后手动安装新包，并在应用设置里重新授权音乐目录。
 
 ### 0.1.18 更新记录（2026-12-20）
 

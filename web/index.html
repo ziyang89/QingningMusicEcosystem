@@ -82,78 +82,124 @@
       </div>
     </div>
 
-    <nav class="rail__nav" id="nav" aria-label="浏览">
-      <p class="rail__label">浏览</p>
-      <button type="button" class="rail-link" data-view="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span class="rail-link__text">首页</span></button>
-      <button type="button" class="rail-link" data-view="tracks"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg><span class="rail-link__text">全部歌曲</span><span class="rail-link__count num" id="countTracks"></span></button>
-      <button type="button" class="rail-link" data-view="albums"><svg class="icon" aria-hidden="true"><use href="#i-disc"/></svg><span class="rail-link__text">专辑</span><span class="rail-link__count num" id="countAlbums"></span></button>
-      <button type="button" class="rail-link" data-view="artists"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span class="rail-link__text">歌手</span><span class="rail-link__count num" id="countArtists"></span></button>
-      <button type="button" class="rail-link" data-view="favorites"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="rail-link__text">收藏</span><span class="rail-link__count num" id="countFavorites"></span></button>
-      <button type="button" class="rail-link" data-view="history"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span class="rail-link__text">最近播放</span></button>
+    <nav class="rail__scroll" id="nav" aria-label="浏览">
+      <div class="rail__group">
+        <p class="rail__label">菜单</p>
+        <button type="button" class="rail-link" data-view="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span class="rail-link__text">首页</span></button>
+        <button type="button" class="rail-link" id="navSearch"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="rail-link__text">搜索</span></button>
+        <button type="button" class="rail-link" data-view="tracks"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg><span class="rail-link__text">全部歌曲</span><span class="rail-link__count num" id="countTracks"></span></button>
+        <button type="button" class="rail-link" data-view="albums"><svg class="icon" aria-hidden="true"><use href="#i-disc"/></svg><span class="rail-link__text">专辑</span><span class="rail-link__count num" id="countAlbums"></span></button>
+        <button type="button" class="rail-link" data-view="artists"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span class="rail-link__text">歌手</span><span class="rail-link__count num" id="countArtists"></span></button>
+      </div>
+
+      <div class="rail__group rail__group--pl">
+        <div class="rail__group-head">
+          <p class="rail__label">我的专辑</p>
+          <button type="button" class="rail__mini" id="scanBtn" aria-label="扫描曲库" title="扫描曲库"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg></button>
+        </div>
+        <div class="rail__pl" id="railAlbums"></div>
+        <p class="rail__note" id="scanSummary">正在读取曲库信息…</p>
+        <p class="rail__status" id="scanStatus" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="rail__group rail__foot">
+        <button type="button" class="rail-link" data-view="favorites"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="rail-link__text">收藏</span><span class="rail-link__count num" id="countFavorites"></span></button>
+        <button type="button" class="rail-link" data-view="history"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span class="rail-link__text">最近播放</span></button>
+        <button type="button" class="rail-link rail__logout" id="logoutBtn"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span class="rail-link__text">退出登录</span></button>
+      </div>
     </nav>
-
-    <section class="rail__lib" aria-label="曲库维护">
-      <p class="rail__label">曲库</p>
-      <p class="rail__note" id="scanSummary">正在读取曲库信息…</p>
-      <button type="button" id="scanBtn" class="scan-btn"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span id="scanBtnText">扫描曲库</span></button>
-      <p class="rail__status" id="scanStatus" role="status" aria-live="polite"></p>
-    </section>
-
-    <div class="rail__user">
-      <span class="avatar" aria-hidden="true"><svg class="icon"><use href="#i-mic"/></svg></span>
-      <span class="rail__who" id="userName"></span>
-      <button type="button" id="logoutBtn" class="iconbtn rail__logout" aria-label="退出登录" title="退出登录"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg></button>
-    </div>
   </aside>
 
+  <header class="topbar">
+    <label class="topbar__search" for="searchInput">
+      <svg class="icon search__icon" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="searchInput" class="search__input" type="search" placeholder="搜索歌曲、歌手或专辑" autocomplete="off" aria-label="搜索歌曲、歌手或专辑">
+    </label>
+    <button type="button" class="topbar__go" id="searchGo" aria-label="搜索" title="搜索"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
+    <div class="topbar__right">
+      <button type="button" class="topbar__icon" id="topPlayerBtn" aria-label="打开播放页" title="播放页"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg></button>
+      <div class="topbar__user">
+        <span class="topbar__avatar" id="userAvatar" aria-hidden="true">?</span>
+        <span class="topbar__name" id="userName"></span>
+        <svg class="icon topbar__chev" aria-hidden="true"><use href="#i-down"/></svg>
+      </div>
+    </div>
+  </header>
+
   <section class="stage" aria-label="曲库内容">
-    <header class="stage__head">
+    <header class="stage__head" id="stageHead" hidden>
       <div class="stage__title">
         <h1 id="viewTitle">首页</h1>
         <p id="viewMeta" class="stage__meta"></p>
       </div>
       <div class="stage__tools">
-        <label class="search" for="searchInput">
-          <svg class="icon search__icon" aria-hidden="true"><use href="#i-search"/></svg>
-          <input id="searchInput" class="search__input" type="search" placeholder="搜索歌名、歌手或专辑" autocomplete="off" aria-label="搜索歌名、歌手或专辑">
-        </label>
         <button type="button" id="playAllBtn" class="btn btn--primary" hidden><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>播放全部</span></button>
       </div>
     </header>
     <main class="content" id="content" tabindex="-1">
       <p class="loading" role="status">正在加载曲库…</p>
     </main>
-    <footer class="dock" id="dock" aria-label="正在播放">
-      <div class="dock__now">
-        <button type="button" class="dock__open" id="openPlayer" aria-label="展开播放页" title="展开播放页">
-          <span class="art dock__art" id="pCover"></span>
-          <span class="dock__text">
-            <span class="dock__title" id="pTitle">未在播放</span>
-            <span class="dock__sub" id="pSub"><span>从列表里选一首歌开始</span></span>
-          </span>
-        </button>
-      </div>
-      <div class="dock__center">
-        <div class="transport">
-          <button type="button" class="tbtn" id="btnPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
-          <button type="button" class="tbtn tbtn--primary" id="btnPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
-          <button type="button" class="tbtn" id="btnNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
-        </div>
-        <div class="timeline">
-          <span class="timeline__time num" id="tCur">0:00</span>
-          <input id="progress" class="fader" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度">
-          <span class="timeline__time num" id="tDur">0:00</span>
-        </div>
-      </div>
-      <div class="dock__side">
-        <p class="dock__fmt" id="pFmt"></p>
-        <div class="volume">
-          <button type="button" class="iconbtn" id="btnVol" aria-label="静音" aria-pressed="false" title="静音"><svg class="icon" aria-hidden="true"><use href="#i-volume"/></svg></button>
-          <input id="volume" class="fader fader--vol" type="range" min="0" max="100" value="100" step="1" aria-label="音量">
-        </div>
-      </div>
-    </footer>
   </section>
+
+  <aside class="rightbar" aria-label="正在播放与最近播放">
+    <section class="npc" id="npc" aria-label="正在播放">
+      <button type="button" class="npc__open" id="npcOpen" aria-label="打开播放页" title="打开播放页">
+        <span class="npc__disc">
+          <svg class="npc__ring" viewBox="0 0 132 132" aria-hidden="true"><circle class="npc__ring-track" cx="66" cy="66" r="60"/><circle class="npc__ring-fill" id="npcRing" cx="66" cy="66" r="60"/></svg>
+          <span class="art npc__art" id="npcArt"></span>
+        </span>
+        <span class="npc__time num"><span id="npcCur">0:00</span><span class="npc__dash" aria-hidden="true">/</span><span id="npcDur">0:00</span></span>
+        <span class="npc__title" id="npcTitle">未在播放</span>
+        <span class="npc__artist" id="npcArtist">从列表里选一首歌开始</span>
+      </button>
+      <div class="npc__transport">
+        <button type="button" class="npc__side" id="npcPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+        <button type="button" class="npc__play" id="npcPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+        <button type="button" class="npc__side" id="npcNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+      </div>
+      <div class="npc__modes">
+        <button type="button" class="npc__mode" id="npcShuffle" aria-label="随机播放" aria-pressed="false" title="随机播放"><svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg></button>
+        <button type="button" class="npc__mode" id="npcRepeat" aria-label="列表循环" aria-pressed="false" title="列表循环"><svg class="icon" aria-hidden="true"><use href="#i-repeat"/></svg></button>
+      </div>
+    </section>
+
+    <section class="recent" aria-label="最近播放">
+      <h2 class="recent__title">最近播放</h2>
+      <ol class="recent__list" id="recentList"></ol>
+      <button type="button" class="linkbtn recent__more" id="recentMore"><span>查看全部</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+    </section>
+  </aside>
+
+  <footer class="dock" id="dock" aria-label="正在播放">
+    <div class="dock__now">
+      <button type="button" class="dock__open" id="openPlayer" aria-label="展开播放页" title="展开播放页">
+        <span class="art dock__art" id="pCover"></span>
+        <span class="dock__text">
+          <span class="dock__title" id="pTitle">未在播放</span>
+          <span class="dock__sub" id="pSub"><span>从列表里选一首歌开始</span></span>
+        </span>
+      </button>
+    </div>
+    <div class="dock__center">
+      <div class="transport">
+        <button type="button" class="tbtn" id="btnPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+        <button type="button" class="tbtn tbtn--primary" id="btnPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+        <button type="button" class="tbtn" id="btnNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+      </div>
+      <div class="timeline">
+        <span class="timeline__time num" id="tCur">0:00</span>
+        <input id="progress" class="fader" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度">
+        <span class="timeline__time num" id="tDur">0:00</span>
+      </div>
+    </div>
+    <div class="dock__side">
+      <p class="dock__fmt" id="pFmt"></p>
+      <div class="volume">
+        <button type="button" class="iconbtn" id="btnVol" aria-label="静音" aria-pressed="false" title="静音"><svg class="icon" aria-hidden="true"><use href="#i-volume"/></svg></button>
+        <input id="volume" class="fader fader--vol" type="range" min="0" max="100" value="100" step="1" aria-label="音量">
+      </div>
+    </div>
+  </footer>
 </div>
 
 <div id="playerView" class="player" role="dialog" aria-modal="true" aria-label="播放页" aria-hidden="true">

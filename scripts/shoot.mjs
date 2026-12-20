@@ -64,7 +64,7 @@ await page.type('#loginUser', 'admin');
 await page.click('#loginPass');
 await page.type('#loginPass', 'test1234');
 await page.click('#loginBtn');
-await page.waitForSelector('.hero', { timeout: 12000 });
+await page.waitForSelector('.bcard', { timeout: 12000 });
 await settle(page);
 await metrics('home-1440');
 await shot('02-home-1440');
@@ -76,19 +76,17 @@ await sleep(200);
 
 // 3) play「这些那些」(has .lrc lyrics) from the recent list on home
 await page.evaluate(() => {
-  const rows = [...document.querySelectorAll('.track')];
+  const rows = [...document.querySelectorAll('#homeTrackList .track')];
   const row = rows.find((r) => (r.querySelector('.track__title') || {}).textContent === '这些那些') || rows[0];
   row.querySelector('.track__main').click();
 });
-await sleep(1300);
-await page.evaluate(() => { const row = document.querySelector('.track.is-playing'); if (row) row.scrollIntoView({ block: 'center' }); });
-await sleep(500);
+await sleep(1800);
 await metrics('playing-1440');
-await shot('03-playing-1440');
-await page.evaluate(() => { const c = document.querySelector('#content'); if (c) c.scrollTop = 0; });
+await shot('03-home-playing-1440');
+console.log('npc:', await page.evaluate(() => document.getElementById('npcTitle').textContent + ' | ' + document.getElementById('npcCur').textContent + ' / ' + document.getElementById('npcDur').textContent + ' | ring ' + document.getElementById('npcRing').style.strokeDashoffset));
 
-// 3b) open the player page (播放页): lyrics + big cover + transport
-await page.evaluate(() => document.getElementById('openPlayer').click());
+// 3b) open the player page (播放页) from the now-playing disc: lyrics + big cover + transport
+await page.evaluate(() => document.getElementById('npcOpen').click());
 await sleep(1900);
 await metrics('player-1440');
 await shot('15-player-1440');
@@ -160,7 +158,7 @@ await shot('09-search-1440');
 // 10) home across viewports
 await page.evaluate(() => { document.querySelector('#searchInput').value = ''; });
 await click('.rail-link[data-view="home"]');
-await page.waitForSelector('.hero', { timeout: 8000 });
+await page.waitForSelector('.bcard', { timeout: 8000 });
 await settle(page);
 await page.setViewport({ width: 1280, height: 800 });
 await sleep(500); await settle(page); await metrics('home-1280'); await shot('10-home-1280');
@@ -176,10 +174,17 @@ await click('.rail-link[data-view="tracks"]');
 await page.waitForSelector('.track', { timeout: 8000 });
 await sleep(500); await settle(page); await metrics('tracks-390'); await shot('14-tracks-390');
 
-// 12) player page on phone (start a track first: the viewport switch reloads the page)
+// 12) home on phone (top area + full) and player page on phone
+await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+await click('.rail-link[data-view="home"]');
+await page.waitForSelector('.bcard', { timeout: 8000 });
+await sleep(700); await settle(page); await metrics('home-390'); await shot('20-home-390');
+await click('.rail-link[data-view="tracks"]');
+await page.waitForSelector('.track', { timeout: 8000 });
+await sleep(500);
 await page.evaluate(() => { const m = document.querySelector('.track__main'); if (m) m.click(); });
 await sleep(1200);
-await page.evaluate(() => document.getElementById('openPlayer').click());
+await page.evaluate(() => document.getElementById('topPlayerBtn').click());
 await sleep(1100);
 await metrics('player-390');
 await shot('19-player-390');

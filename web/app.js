@@ -104,6 +104,9 @@
     castOpPending: 0,         // 在途的暂停/继续指令数：期间轮询不覆盖乐观状态
     castEndedToken: '',
     castPopOpen: false,
+    castLock: null,           // 服务端音箱占用锁 { busy, mine, name, sinceMs, canForce }
+    castLockPoll: null,       // 占用状态轮询定时器（所有登录用户都有，用来锁定/解锁别人的推送按钮）
+    castPresenceSeq: 0,
     speakerVol: null,         // 流转模式下正在显示/控制的音箱音量（本机音量偏好 prefs.volume 保持不变）
     castPrevVol: null,
     localLoadedId: '',        // 本机 audio 元素当前装载的曲目 id
@@ -678,12 +681,23 @@
     if (!pbUid()) return null;
     try { return JSON.parse(localStorage.getItem(castFlagKey()) || 'null'); } catch (e) { return null; }
   }
+  /** 小爱音箱是否正被别的用户占用（本机未处于流转模式时才锁按钮） */
+  function castLockedByOther() {
+    const l = state.castLock;
+    return !!(l && l.busy && !l.mine);
+  }
+  function castLockWho() { return (state.castLock && state.castLock.name) || '其他用户'; }
   function paintCastButtons() {
     const on = !!state.castOn;
+    const locked = !on && castLockedByOther();
     document.querySelectorAll('#npcCast, #plCast').forEach((b) => {
       b.classList.toggle('is-on', on);
+      b.classList.toggle('is-locked', locked);
       b.setAttribute('aria-pressed', String(on));
-      b.title = on ? '正在通过小爱音箱播放（再点一下取消推送，切回本机）' : '推送到小爱音箱';
+      b.setAttribute('aria-disabled', locked ? 'true' : 'false');
+      b.title = on ? '正在通过小爱音箱播放（再点一下取消推送，切回本机）'
+        : locked ? ('小爱音箱正由「' + castLockWho() + '」推送，结束后才能再推')
+        : '推送到小爱音箱';
       b.setAttribute('aria-label', b.title);
     });
     paintCastTag();
@@ -700,11 +714,54 @@
       if (tx) tx.textContent = text; else el.textContent = text;
     });
   }
+  function applyCastLockFrom(c) {
+    const cur = (c && c.castLock) || null;
+    state.castLock = cur;
+    // 气泡正开着时被别人抢先占用 → 关掉气泡并提示
+    if (state.castPopOpen && cur && cur.busy && !cur.mine) {
+      closeCastPop();
+      toast('小爱音箱正由「' + (cur.name || '其他用户') + '」推送，等对方结束后再推');
+    }
+    paintCastButtons();
+  }
   async function refreshCastUi() {
     try {
-      state.cast = await api('/api/v1/cast/status');
-      paintCastButtons();
+      const c = await api('/api/v1/cast/status');
+      state.cast = c;
+      applyCastLockFrom(c);
     } catch (e) { /* 忽略：流转状态不影响正常听歌 */ }
+  }
+  /** 占用状态轮询（所有登录用户）：只合并占用锁与设备信息；流转中不用本地快照覆盖 live 轮询维护的 status/lastCast */
+  async function refreshCastPresence() {
+    try {
+      const c = await api('/api/v1/cast/status');
+      if (state.castOn && state.cast) {
+        state.cast.castLock = c.castLock;
+        state.cast.deviceName = c.deviceName;
+        state.cast.deviceModel = c.deviceModel;
+      } else {
+        state.cast = c;
+      }
+      applyCastLockFrom(c);
+    } catch (e) { /* 忽略：下次再试 */ }
+  }
+  function startCastPresencePoll(delay) {
+    clearTimeout(state.castLockPoll);
+    state.castLockPoll = null;
+    const seq = (state.castPresenceSeq = (state.castPresenceSeq || 0) + 1);
+    if (!state.token || !state.user) return;
+    const tick = async () => {
+      if (seq !== state.castPresenceSeq || !state.token || !state.user) return;
+      await refreshCastPresence();
+      if (seq !== state.castPresenceSeq || !state.token || !state.user) return;
+      state.castLockPoll = setTimeout(tick, document.hidden ? 8000 : 3000);
+    };
+    state.castLockPoll = setTimeout(tick, delay == null ? 3000 : delay);
+  }
+  function stopCastPresencePoll() {
+    state.castPresenceSeq = (state.castPresenceSeq || 0) + 1;
+    clearTimeout(state.castLockPoll);
+    state.castLockPoll = null;
   }
   function castTrackDurMs() {
     const cs = state.castSync || {};
@@ -852,7 +909,12 @@
       if (!alive()) return;
       const cur = state.castSync;
       if (!cur || cur.token !== token) { schedule(400); return; }
-      const lc = d.lastCast || ((state.cast && state.cast.lastCast) || {});
+      if (!d.lastCast) {
+        // 服务端已没有本次流转会话（管理员强制结束 / 服务重启）：退出流转，本机接着放
+        castFallbackToLocal('小爱推送已被结束，已切回本机播放', null, { autoplay: true });
+        return;
+      }
+      const lc = d.lastCast;
       if (d.lastCast && d.lastCast.token && d.lastCast.token !== token) { schedule(500); return; }
       cur.fails = 0;
       if (state.cast) { state.cast.status = d.status || state.cast.status; if (d.lastCast) state.cast.lastCast = d.lastCast; }
@@ -970,6 +1032,7 @@
       if (state.castSync) { state.castSync.playing = false; state.castSync.token = ''; }
       castSetPlayingUi(false);
       castPaintProgress();
+      refreshCastPresence();
     }
   }
   /** 弹出的小气泡里点一下音箱：把当前曲推送到小爱，进入流转模式 */
@@ -1009,6 +1072,7 @@
       // 推送失败：若这是从本机发起的，退回本机原来的进度
       if (!already) castFallbackToLocal('推送到小爱失败：' + e.message, localPos, { autoplay: wasLocalPlaying });
       else { toast('推送到小爱失败：' + e.message); if (state.castSync) { state.castSync.playing = false; state.castSync.token = ''; } castSetPlayingUi(false); }
+      refreshCastPresence();
     }
   }
   /** 流转模式下的播放/暂停按钮：发给音箱 */
@@ -1177,6 +1241,12 @@
     const anchor = raw && raw.closest ? (raw.closest('#npcCast, #plCast') || raw) : raw;
     if (state.castOn) { closeCastPop(); cancelCastToLocal(); return; }
     if (state.castPopOpen) { closeCastPop(); return; }
+    if (castLockedByOther()) {
+      // 按钮置灰但保留点击反馈：说明是谁在用，并顺手刷新一次占用状态（对方可能刚好结束）
+      toast('小爱音箱正由「' + castLockWho() + '」推送，等对方结束后才能再推');
+      refreshCastPresence();
+      return;
+    }
     openCastPop(anchor || $('npcCast'));
   }
   function openPlayer() {
@@ -1300,6 +1370,10 @@
     state.lyricsCache.clear();
     state.viewCache = {};
     state.cast = null;
+    state.castLock = null;
+    state.castPopOpen = false;
+    stopCastPresencePoll();
+    paintCastButtons();
     resetPlayerUi();
     showLogin();
   }
@@ -1317,6 +1391,7 @@
     watchEnrich();
     await refreshCastUi();
     await tryRestoreCastMode();
+    startCastPresencePoll(2500);
   }
 
   // 左侧「我的专辑」= 当前账号最近听过的专辑：按播放历史（最近播放在前）去重专辑取前 5 张，每切一首歌自动更新；
@@ -2676,7 +2751,10 @@
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) { stopRecTimer(); if (state.queue.length) savePlaybackPos(); } else startRecTimer();
+      // 切回前台立即刷新一次小爱音箱占用状态（别人是否正在推送）
+      if (!document.hidden && state.token && state.user) startCastPresencePoll(0);
     });
+    window.addEventListener('focus', () => { if (state.token && state.user && !document.hidden) startCastPresencePoll(0); });
 
     // 播放页
     $('playerClose').addEventListener('click', closePlayer);
@@ -2951,8 +3029,18 @@
       ? '<div class="set-row"><div class="k"><b>目标音箱</b><span id="setCastDevHint">' + esc(c.deviceName ? ('当前：' + c.deviceName + (c.deviceModel ? '（' + c.deviceModel + '）' : '')) : '从米家账号下的小爱音箱里选一台') + '</span></div>'
         + '<div class="v"><select id="setCastDevice" class="set-input cast-select" aria-label="目标音箱" disabled><option value="">正在读取设备…</option></select></div></div>'
       : '';
+    const lk = c.castLock || {};
+    const lockRow = lk.busy
+      ? '<div class="set-row"><div class="k"><b>' + (lk.mine ? '小爱音箱使用中（你）' : '小爱音箱使用中') + '</b><span>'
+        + (lk.mine
+          ? '你正在推送到小爱音箱，其他用户的流转按钮已锁定；取消推送或退出登录后自动释放'
+          : '「' + esc(lk.name || '其他用户') + '」正在推送到小爱音箱，其他用户的流转按钮已锁定；对方取消推送后自动释放')
+        + '</span></div>'
+        + (lk.canForce ? '<div class="v"><button type="button" class="set-btn is-danger" id="setCastForceStop"><span>强制结束占用</span></button></div>' : '')
+        + '</div>'
+      : '';
     return '<section class="set-card" aria-labelledby="setHAi"><div class="set-h"><h2 id="setHAi">小爱音箱</h2><span class="s">把歌曲流转到同一局域网的小爱音箱播放</span></div><div class="set-list">'
-      + acc + devRow
+      + acc + lockRow + devRow
       + '<div class="set-row set-row--col"><div class="k"><b>音箱访问地址（可选）</b><span>音箱会按这个地址来拉流；留空自动使用当前访问地址（局域网 IP 时即 http://IP:端口），通过域名或反向代理访问时建议填写 NAS 的局域网地址</span></div>'
       + '<div class="cast-form"><input id="setCastBase" class="set-input" type="text" placeholder="' + esc(c.castBase || '自动') + '" value="' + esc(c.castBaseOverride || '') + '" autocomplete="off" spellcheck="false" aria-label="音箱访问地址"><button type="button" class="set-btn" id="setCastBaseSave"><span>保存</span></button></div></div>'
       + '</div></section>';
@@ -3128,6 +3216,22 @@
     on('castQrReload', 'click', qrStart);
     if ($('castQrBox')) qrResume();
     on('castPwToggle', 'click', () => { const w = $('castPwWrap'); castShowPw(w ? w.hidden : true); });
+    // 强制结束别人的推送占用（管理员）
+    on('setCastForceStop', 'click', async () => {
+      const lk = (state.cast && state.cast.castLock) || {};
+      const who = lk.name || '其他用户';
+      if (!window.confirm('强制结束「' + who + '」的小爱推送占用？对方会切回本机播放。')) return;
+      const btn = $('setCastForceStop');
+      if (btn) btn.disabled = true;
+      try {
+        await api('/api/v1/cast/stop', { method: 'POST' });
+        toast('已结束「' + who + '」的小爱推送占用');
+        await loadSettings();
+      } catch (e) {
+        toast('强制结束失败：' + e.message);
+        if (btn && btn.isConnected) btn.disabled = false;
+      }
+    });
     // 解除绑定
     on('setCastLogout', 'click', async () => {
       if (!window.confirm('解除小米账号绑定？服务端保存的小米登录凭据、会话与音箱选择会被清除。')) return;

@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.2.3`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.2.4`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,13 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.2.4 更新记录（2026-12-21）
+
+- **小爱音箱推送占用锁**（多人共用 NAS 时防止互相抢音箱）：推送成功后调用者成为占用者（记录 `user_id` + 昵称）；占用期间其他用户的流转按钮在首页右栏与播放页都**置灰锁定**（`aria-disabled`，悬停/点击提示「小爱音箱正由「XXX」推送，结束后才能再推」），且服务端拒绝其推送（409）、暂停/继续/停止/音量（403）。占用者本人（含同账号另一标签页）不受限。
+- 释放时机：占用者再点按钮取消推送、退出登录、管理员强制结束、账号被删除，或占用者页面心跳（流转模式下 `/cast/live` 轮询）超过 90 秒未更新且当前曲预计结束 + 60 秒宽限已过；他人尝试推送时若发现心跳过期会实时探测音箱，确认已空闲则自动回收。
+- 管理员入口：设置 → 小爱音箱卡片显示「小爱音箱使用中」占用行（谁在用 + 说明），非本人占用时出现「**强制结束占用**」按钮（二次确认）；结束后对方页面在约 1 秒内收到会话失效并自动切回本机播放。
+- 所有登录用户每 ~3 秒轻量轮询 `GET /api/v1/cast/status`（本地快照，不访问小米云端；切回前台/窗口聚焦立即刷新）来同步占用状态；`castLock: { busy, mine, name, sinceMs, canForce }` 也随之写入接口文档。
 
 ### 0.2.3 更新记录（2026-12-20）
 

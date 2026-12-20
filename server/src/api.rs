@@ -525,6 +525,7 @@ async fn delete_user(State(st): State<AppState>, admin: AdminUser, Path(id): Pat
         tx.commit()?;
         Ok(())
     })?;
+    xiaomi::release_cast_owner(&st, &uid).await;
     tracing::info!("管理员删除账号「{}」", uid);
     Ok(ok(json!({ "deleted": uid })))
 }
@@ -1377,9 +1378,9 @@ fn host_of(headers: &HeaderMap) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-async fn cast_status(State(st): State<AppState>, _user: AuthUser, headers: HeaderMap) -> AppResult<Json<JsonValue>> {
+async fn cast_status(State(st): State<AppState>, user: AuthUser, headers: HeaderMap) -> AppResult<Json<JsonValue>> {
     let base = xiaomi::public_base(&st, host_of(&headers).as_deref()).await;
-    let mut snap = xiaomi::snapshot(&st).await;
+    let mut snap = xiaomi::snapshot(&st, &user.user_id, user.is_admin).await;
     if let Some(o) = snap.as_object_mut() {
         o.insert("castBase".into(), json!(base));
         o.insert("ffmpeg".into(), json!(st.cfg.ffmpeg));
@@ -1387,8 +1388,43 @@ async fn cast_status(State(st): State<AppState>, _user: AuthUser, headers: Heade
     Ok(ok(snap))
 }
 
-async fn cast_live(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
-    xiaomi::live_status(&st).await.map(ok).map_err(xiaomi_err)
+async fn cast_live(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    xiaomi::live_status(&st, &user.user_id).await.map(ok).map_err(xiaomi_err)
+}
+
+/// 占用者账号显示名：优先用户设置的昵称，其次登录名
+fn cast_owner_name(st: &AppState, user: &AuthUser) -> String {
+    use rusqlite::OptionalExtension;
+    st.db
+        .call(|c| {
+            c.query_row("SELECT display_name, username FROM users WHERE id = ?1", [&user.user_id], |r| {
+                Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
+            })
+            .optional()
+        })
+        .ok()
+        .flatten()
+        .map(|(dn, un)| effective_display_name(&dn.unwrap_or_default(), &un))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| user.username.clone())
+}
+
+/// 推送冲突（音箱正被别的用户占用）→ 409；其余仍按小爱错误分类
+fn cast_play_err(e: String) -> AppError {
+    if e.contains("正由「") {
+        AppError::conflict(e)
+    } else {
+        xiaomi_err(e)
+    }
+}
+
+/// 控制类接口：被别的用户占用 → 403；其余按小爱错误分类
+fn cast_ctrl_err(e: String) -> AppError {
+    if e.contains("正由「") {
+        AppError::forbidden(e)
+    } else {
+        xiaomi_err(e)
+    }
 }
 
 #[derive(Deserialize)]
@@ -1489,7 +1525,18 @@ struct CastPlayReq {
 }
 
 /// 流转：把曲库里的一首歌推给小爱音箱（`dryRun: true` 只准备拉流地址与转码缓存，不碰音箱，用于自测）
-async fn cast_play(State(st): State<AppState>, _user: AuthUser, headers: HeaderMap, Json(req): Json<CastPlayReq>) -> AppResult<Json<JsonValue>> {
+async fn cast_play(State(st): State<AppState>, user: AuthUser, headers: HeaderMap, Json(req): Json<CastPlayReq>) -> AppResult<Json<JsonValue>> {
+    // 先做占用校验（别人正在推送 → 409，不等转码）；真正的占用判定在 push_cast 的互斥锁里再做一次，防并发抢推。
+    // dryRun 只准备拉流地址与转码缓存、不碰音箱，不受占用限制。
+    if !req.dry_run {
+        if let Err(why) = xiaomi::check_cast_available(&st, &user.user_id).await {
+            return if why.starts_with("还没有绑定") || why.starts_with("缺少") {
+                Err(AppError::bad_request(why))
+            } else {
+                Err(AppError::conflict(format!("小爱音箱正由「{why}」推送中，等对方结束推送后再试")))
+            };
+        }
+    }
     let media = xiaomi::issue_media(&st, &req.track_id).await.map_err(AppError::bad_request)?;
     if media.transcode {
         xiaomi::ensure_media_ready(&st, &media).await.map_err(AppError::bad_request)?;
@@ -1499,7 +1546,8 @@ async fn cast_play(State(st): State<AppState>, _user: AuthUser, headers: HeaderM
     if req.dry_run {
         return Ok(ok(json!({ "dryRun": true, "url": url, "token": media.token, "format": media.format, "transcode": media.transcode })));
     }
-    let out = xiaomi::push_cast(&st, &media, &url).await.map_err(xiaomi_err)?;
+    let owner_name = cast_owner_name(&st, &user);
+    let out = xiaomi::push_cast(&st, &media, &url, &user.user_id, &owner_name).await.map_err(cast_play_err)?;
     Ok(ok(json!({
         "ok": true,
         "url": url,
@@ -1511,18 +1559,19 @@ async fn cast_play(State(st): State<AppState>, _user: AuthUser, headers: HeaderM
     })))
 }
 
-async fn cast_pause(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
-    let s = xiaomi::pause_cast(&st).await.map_err(xiaomi_err)?;
+async fn cast_pause(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let s = xiaomi::pause_cast(&st, &user.user_id, user.is_admin).await.map_err(cast_ctrl_err)?;
     Ok(ok(json!({ "status": s })))
 }
 
-async fn cast_resume(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
-    let s = xiaomi::resume_cast(&st).await.map_err(xiaomi_err)?;
+async fn cast_resume(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let s = xiaomi::resume_cast(&st, &user.user_id, user.is_admin).await.map_err(cast_ctrl_err)?;
     Ok(ok(json!({ "status": s })))
 }
 
-async fn cast_stop(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
-    let s = xiaomi::stop_cast(&st).await.map_err(xiaomi_err)?;
+/// 停止播放并释放占用：占用者本人 = 取消推送；管理员 = 强制结束别人的占用
+async fn cast_stop(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let s = xiaomi::stop_cast(&st, &user.user_id, user.is_admin).await.map_err(cast_ctrl_err)?;
     Ok(ok(json!({ "status": s })))
 }
 
@@ -1531,8 +1580,8 @@ struct CastVolumeReq {
     volume: i64,
 }
 
-async fn cast_volume(State(st): State<AppState>, _user: AuthUser, Json(req): Json<CastVolumeReq>) -> AppResult<Json<JsonValue>> {
-    let v = xiaomi::set_volume_cast(&st, req.volume).await.map_err(xiaomi_err)?;
+async fn cast_volume(State(st): State<AppState>, user: AuthUser, Json(req): Json<CastVolumeReq>) -> AppResult<Json<JsonValue>> {
+    let v = xiaomi::set_volume_cast(&st, req.volume, &user.user_id, user.is_admin).await.map_err(cast_ctrl_err)?;
     Ok(ok(json!({ "volume": v })))
 }
 

@@ -104,7 +104,7 @@
 
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
-| GET | `/api/v1/cast/status` | 登录 | 本地快照（不访问小米云端）→ `{ configured, loggedIn, loginMode("password"\|"qr"), account, deviceId, deviceName, deviceModel, castBaseOverride, castBase, ffmpeg, lastCast, status }`；`lastCast: { trackId, title, artist, format, token, url, startedAt, durationMs } \| null`；`status: { status(0停/1播/2暂停/3空闲), playing, volume, audioId, isOurs, positionMs, durationMs } \| null` |
+| GET | `/api/v1/cast/status` | 登录 | 本地快照（不访问小米云端）→ `{ configured, loggedIn, loginMode("password"\|"qr"), account, deviceId, deviceName, deviceModel, castBaseOverride, castBase, ffmpeg, lastCast, status, castLock }`；`castLock: { busy, mine, name, sinceMs, canForce }` 是音箱占用锁（登录用户每 ~3 秒轮询一次用来锁定/解锁推送按钮） |；`lastCast: { trackId, title, artist, format, token, url, startedAt, durationMs } \| null`；`status: { status(0停/1播/2暂停/3空闲), playing, volume, audioId, isOurs, positionMs, durationMs } \| null` |
 | GET | `/api/v1/cast/live` | 登录 | 实时探测音箱 `player_get_play_status` → `{ status, lastCast }`（云端/音箱失败 → 502）。前端流转模式下约每 0.9~1.8s 轮询一次：用 `status.positionMs/durationMs` 驱动进度条与歌词、用 `playing/isOurs/status` 判断在播 / 已暂停 / 被其它内容占用 / 自然播完（播完自动推下一首）；`player_play_url` 型号暂停（status=2、audio_id 为空）时同样识别为 `isOurs: true` |
 | POST | `/api/v1/cast/account` | 管理员 | body `{ username, password }` → `{ state: "ok" }` 或 `{ state: "captcha", image?(base64 PNG), message }` 或 `{ state: "verify", message, verifyUrl? }`（`verifyUrl` 为小米二次验证页面，浏览器打开后点「获取验证码」）。失败 400（账号或密码错误等） |
 | POST | `/api/v1/cast/captcha` | 管理员 | body `{ code }` 提交图形验证码 → 同上三种 state（错误时再返回一张新图） |
@@ -118,12 +118,14 @@
 | GET | `/api/v1/cast/devices` | 管理员 | 米家账号下的小爱音箱 → `{ devices: [{ deviceId, name, alias, model, hardware, miotDid, presence, ip }] }`（云端失败 502） |
 | POST | `/api/v1/cast/device` | 管理员 | body `{ deviceId }` 选择目标音箱（必须在设备列表里）→ `{ device }` |
 | POST | `/api/v1/cast/config` | 管理员 | body `{ castBase }` 音箱访问本服务的地址覆盖（如 `http://192.168.5.6:58300`，空串=自动）→ `{ castBaseOverride, castBase }` |
-| POST | `/api/v1/cast/play` | 登录 | body `{ trackId, dryRun? }`：规划格式（mp3/flac/m4a(AAC) 直通；ALAC/APE/WAV→FLAC；其余→MP3 192k，ffmpeg 转码并缓存到 `data_dir/cast_cache/`）、签发拉流令牌并推流给音箱 → `{ ok, url, format, transcode, deviceName, lastCast, status }`；`dryRun: true` 仅准备转码与地址返回 `{ dryRun, url, token, format, transcode }`（不访问音箱，便于自测） |
-| POST | `/api/v1/cast/pause` | 登录 | 暂停音箱 → `{ status }` |
-| POST | `/api/v1/cast/resume` | 登录 | 继续播放最近流转的曲目（`player_play_operation("play")`，若 1 秒内未起播则按原地址重推）→ `{ status }` |
-| POST | `/api/v1/cast/stop` | 登录 | 停止（`pause` + `stop` 连发两轮，兼容部分型号）并清空最近流转 → `{ status }` |
-| POST | `/api/v1/cast/volume` | 登录 | body `{ volume: 0-100 }` → `{ volume }` |
+| POST | `/api/v1/cast/play` | 登录 | body `{ trackId, dryRun? }`：**被其他用户占用时返回 409**（`小爱音箱正由「昵称」推送中…`），`dryRun` 不受占用限制。规划格式（mp3/flac/m4a(AAC) 直通；ALAC/APE/WAV→FLAC；其余→MP3 192k，ffmpeg 转码并缓存到 `data_dir/cast_cache/`）、签发拉流令牌并推流给音箱 → `{ ok, url, format, transcode, deviceName, lastCast, status }`；`dryRun: true` 仅准备转码与地址返回 `{ dryRun, url, token, format, transcode }`（不访问音箱，便于自测） |
+| POST | `/api/v1/cast/pause` | 登录（仅占用者/管理员） | 暂停音箱 → `{ status }`；被他人占用 → 403 |
+| POST | `/api/v1/cast/resume` | 登录（仅占用者/管理员） | 继续播放最近流转的曲目（`player_play_operation("play")`，若 1 秒内未起播则按原地址重推）→ `{ status }` |
+| POST | `/api/v1/cast/stop` | 登录（仅占用者/管理员） | 停止（`pause` + `stop` 连发两轮，兼容部分型号）、清空最近流转并**释放占用** → `{ status }`；占用者调用 = 取消推送，管理员调用 = 强制结束他人占用；被他人占用且非管理员 → 403 |
+| POST | `/api/v1/cast/volume` | 登录（仅占用者/管理员） | body `{ volume: 0-100 }` → `{ volume }`；被他人占用 → 403 |
 | GET | `/api/v1/cast/audio/{token}` | 公开（token 即凭证） | 音箱拉流地址：随机 64 位十六进制令牌（12h 有效），返回音频字节流，支持 `Range`；直通读原文件，转码读 `cast_cache` 缓存（缓存丢失时按需补转） |
+
+**小爱音箱占用锁（0.2.4 起）**：同一时间只允许一个用户使用小爱音箱。`/cast/play` 成功后调用者成为占用者；占用期间其他登录用户的推送返回 409、控制接口返回 403，`/cast/status` 的 `castLock` 给出占用者昵称与 `mine / canForce`。占用者页面在流转模式下约每秒轮询 `/cast/live`（即心跳）；释放条件：占用者调用 `/cast/stop` 取消、退出登录、管理员强制结束（管理员调用 `/cast/stop`）、占用者账号被删除，或心跳超过 90 秒未更新且当前曲预计结束 + 60 秒宽限已过；此外其他用户尝试推送时若发现占用者心跳已过期，会实时探测音箱，确认已不在播放/暂停我们的流则自动回收占用。
 
 补充：`QN_XIAOMI_ACCOUNT_BASE` / `QN_XIAOMI_API_BASE` 环境变量可覆盖小米账号 / Mina API 地址（默认 `https://account.xiaomi.com`、`https://api2.mina.mi.com`），用于对接模拟云端联调。
 

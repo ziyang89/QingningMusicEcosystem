@@ -398,6 +398,8 @@ pub struct XiaomiState {
     pub media: HashMap<String, CastMedia>,
     pub last_cast: Option<LastCast>,
     pub last_status: Option<CastStatusInfo>,
+    /// 当前占用小爱音箱的用户（同一时间只允许一个用户推送/控制，管理员可强制结束）
+    pub cast_owner: Option<CastOwner>,
     pub data_dir: PathBuf,
 }
 
@@ -420,6 +422,7 @@ impl XiaomiState {
             media: HashMap::new(),
             last_cast: None,
             last_status: None,
+            cast_owner: None,
             data_dir: data_dir.to_path_buf(),
         }
     }
@@ -475,6 +478,15 @@ impl XiaomiState {
         } else {
             mask_account(&self.cfg.username)
         }
+    }
+    /// 本地判断当前占用者是否仍然有效（不访问小米云端）：占用者心跳新鲜，或还没到「当前曲预计结束 + 宽限」
+    fn active_owner(&self) -> Option<CastOwner> {
+        let o = self.cast_owner.as_ref()?;
+        let lc = self.last_cast.as_ref()?;
+        let now = now_ms();
+        let hb_fresh = now - o.last_seen_ms <= CAST_HEARTBEAT_MS;
+        let before_end = now <= lc.started_at + lc.duration_ms.max(0) + CAST_END_GRACE_MS;
+        if hb_fresh || before_end { Some(o.clone()) } else { None }
     }
 }
 
@@ -1273,6 +1285,7 @@ pub async fn unbind(st: &AppState) -> Result<(), String> {
     g.media.clear();
     g.last_cast = None;
     g.last_status = None;
+    g.cast_owner = None;
     g.save_cfg()?;
     g.save_session()?;
     tracing::info!("小爱音箱：已解除小米账号绑定");
@@ -1778,13 +1791,85 @@ pub struct PushOutcome {
     pub status: CastStatusInfo,
 }
 
-/// 把一首已备好的媒体推给音箱
-pub async fn push_cast(st: &AppState, media: &CastMedia, url: &str) -> Result<PushOutcome, String> {
+/// 当前占用小爱音箱的用户：同一时间只允许一个人推送与控制，其他人的推送按钮锁定
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastOwner {
+    pub user_id: String,
+    pub name: String,
+    pub since_ms: i64,
+    pub last_seen_ms: i64,
+}
+
+/// 占用者心跳（流转模式下前端约每秒轮询 /cast/live 即心跳）超过这个时间没更新视为可能已离开；
+/// 后台标签被浏览器降频时轮询最慢约每分钟一次，所以留到 90 秒
+const CAST_HEARTBEAT_MS: i64 = 90 * 1000;
+/// 心跳缺失时占用最多保留到「推送时间 + 时长 + 宽限」，之后自动释放
+const CAST_END_GRACE_MS: i64 = 60 * 1000;
+
+fn ensure_control(g: &XiaomiState, user_id: &str, is_admin: bool) -> Result<(), String> {
+    if is_admin {
+        return Ok(());
+    }
+    if let Some(o) = g.active_owner() {
+        if o.user_id != user_id {
+            return Err(format!("小爱音箱正由「{}」推送中，只有对方或管理员可以操作", o.name));
+        }
+    }
+    Ok(())
+}
+
+/// 推送前校验：被他人占用时返回占用者名称。本地判定占用已陈旧时实时探测一次音箱，
+/// 确认已经没在播/暂停我们的流（占用者页面关了/提前停了）就回收占用并放行。
+pub async fn check_cast_available(st: &AppState, user_id: &str) -> Result<(), String> {
     let mut g = st.xiaomi.lock().await;
     if !g.configured() && !g.logged_in() {
         return Err("还没有绑定小米账号，请到「设置 → 小爱音箱」登录".into());
     }
+    let Some(owner) = g.active_owner() else {
+        g.cast_owner = None;
+        return Ok(());
+    };
+    if owner.user_id == user_id {
+        return Ok(());
+    }
+    if now_ms() - owner.last_seen_ms > CAST_HEARTBEAT_MS {
+        // 心跳断了（例如占用者关了页面）：实时看一眼音箱；探测失败时保守一点按仍被占用处理
+        let still_ours = match status_inner(&mut g).await {
+            Ok(s) => s.is_ours && (s.playing || s.status == 2),
+            Err(_) => true,
+        };
+        if !still_ours {
+            g.cast_owner = None;
+            tracing::info!("小爱音箱：占用者「{}」心跳已过期且音箱已空闲，自动释放占用", owner.name);
+            return Ok(());
+        }
+    }
+    Err(owner.name)
+}
+
+/// 管理员删除占用者账号时清理占用（不访问音箱）
+pub async fn release_cast_owner(st: &AppState, user_id: &str) {
+    let mut g = st.xiaomi.lock().await;
+    if g.cast_owner.as_ref().map(|o| o.user_id == user_id).unwrap_or(false) {
+        g.cast_owner = None;
+        tracing::info!("小爱音箱：占用者账号已删除，释放占用");
+    }
+}
+
+/// 把一首已备好的媒体推给音箱：别人占用时拒绝；成功后 `user_id / user_name` 成为占用者（连续推送沿用原 since）
+pub async fn push_cast(st: &AppState, media: &CastMedia, url: &str, user_id: &str, user_name: &str) -> Result<PushOutcome, String> {
+    let mut g = st.xiaomi.lock().await;
+    if !g.configured() && !g.logged_in() {
+        return Err("还没有绑定小米账号，请到「设置 → 小爱音箱」登录".into());
+    }
+    if let Some(o) = g.active_owner() {
+        if o.user_id != user_id {
+            return Err(format!("小爱音箱正由「{}」推送中，等对方结束推送后再试", o.name));
+        }
+    }
     play_url_inner(&mut g, url).await?;
+    let now = now_ms();
     let device_name = if g.cfg.device_name.is_empty() { "小爱音箱".to_string() } else { g.cfg.device_name.clone() };
     let last = LastCast {
         track_id: media.track_id.clone(),
@@ -1793,17 +1878,29 @@ pub async fn push_cast(st: &AppState, media: &CastMedia, url: &str) -> Result<Pu
         format: media.format.clone(),
         token: media.token.clone(),
         url: url.to_string(),
-        started_at: now_ms(),
+        started_at: now,
         duration_ms: media.duration_ms,
     };
     g.last_cast = Some(last.clone());
+    let since = g.cast_owner.as_ref().filter(|o| o.user_id == user_id).map(|o| o.since_ms).unwrap_or(now);
+    g.cast_owner = Some(CastOwner { user_id: user_id.to_string(), name: user_name.to_string(), since_ms: since, last_seen_ms: now });
     let status = CastStatusInfo { status: 1, playing: true, volume: -1, audio_id: String::new(), is_ours: true, position_ms: 0, duration_ms: media.duration_ms };
     g.last_status = Some(status.clone());
     Ok(PushOutcome { device_name, last_cast: last, status })
 }
 
-pub async fn pause_cast(st: &AppState) -> Result<CastStatusInfo, String> {
+fn touch_owner(g: &mut XiaomiState, user_id: &str) {
+    if let Some(o) = &mut g.cast_owner {
+        if o.user_id == user_id {
+            o.last_seen_ms = now_ms();
+        }
+    }
+}
+
+pub async fn pause_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<CastStatusInfo, String> {
     let mut g = st.xiaomi.lock().await;
+    ensure_control(&g, user_id, is_admin)?;
+    touch_owner(&mut g, user_id);
     ubus_inner(&mut g, "player_play_operation", "mediaplayer", json!({ "action": "pause", "media": "app_ios" })).await?;
     tokio::time::sleep(Duration::from_millis(350)).await;
     let status = probe_best_effort(&mut g).await;
@@ -1811,8 +1908,10 @@ pub async fn pause_cast(st: &AppState) -> Result<CastStatusInfo, String> {
     Ok(status)
 }
 
-pub async fn resume_cast(st: &AppState) -> Result<CastStatusInfo, String> {
+pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<CastStatusInfo, String> {
     let mut g = st.xiaomi.lock().await;
+    ensure_control(&g, user_id, is_admin)?;
+    touch_owner(&mut g, user_id);
     let Some(lc) = g.last_cast.clone() else {
         return Err("小爱音箱当前没有正在流转的歌曲".into());
     };
@@ -1837,9 +1936,11 @@ async fn player_op(g: &mut XiaomiState, action: &str) -> Result<Value, String> {
     ubus_inner(g, "player_play_operation", "mediaplayer", json!({ "action": action, "media": "app_ios" })).await
 }
 
-/// 停止：部分型号对单独 stop 无响应，按 TrackFerry 的做法连发两轮 pause + stop（中间 600ms）
-pub async fn stop_cast(st: &AppState) -> Result<CastStatusInfo, String> {
+/// 停止：部分型号对单独 stop 无响应，按 TrackFerry 的做法连发两轮 pause + stop（中间 600ms）。
+/// 占用者本人取消会释放占用；管理员调用即「强制结束占用」。
+pub async fn stop_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<CastStatusInfo, String> {
     let mut g = st.xiaomi.lock().await;
+    ensure_control(&g, user_id, is_admin)?;
     let mut any_ok = false;
     let mut last_err = String::new();
     for round in 0..2 {
@@ -1853,18 +1954,22 @@ pub async fn stop_cast(st: &AppState) -> Result<CastStatusInfo, String> {
             tokio::time::sleep(Duration::from_millis(600)).await;
         }
     }
+    // 无论音箱是否全部应答，调用者（占用者/管理员）明确要求结束：释放占用，避免锁死
+    g.last_cast = None;
+    g.cast_owner = None;
     if !any_ok && !last_err.is_empty() {
         return Err(last_err);
     }
-    g.last_cast = None;
     let status = CastStatusInfo { status: 0, playing: false, volume: g.last_status.as_ref().map(|s| s.volume).unwrap_or(-1), ..Default::default() };
     g.last_status = Some(status.clone());
     Ok(status)
 }
 
-pub async fn set_volume_cast(st: &AppState, volume: i64) -> Result<i64, String> {
+pub async fn set_volume_cast(st: &AppState, volume: i64, user_id: &str, is_admin: bool) -> Result<i64, String> {
     let v = volume.clamp(0, 100);
     let mut g = st.xiaomi.lock().await;
+    ensure_control(&g, user_id, is_admin)?;
+    touch_owner(&mut g, user_id);
     ubus_inner(&mut g, "player_set_volume", "mediaplayer", json!({ "volume": v, "media": "app_ios" })).await?;
     if let Some(s) = &mut g.last_status {
         s.volume = v;
@@ -1872,20 +1977,28 @@ pub async fn set_volume_cast(st: &AppState, volume: i64) -> Result<i64, String> 
     Ok(v)
 }
 
-/// 实时探测音箱状态（云端调用）；同时刷新缓存的 last_status
-pub async fn live_status(st: &AppState) -> Result<Value, String> {
+/// 实时探测音箱状态（云端调用）；同时刷新缓存的 last_status；占用者调用即刷新占用心跳
+pub async fn live_status(st: &AppState, viewer_id: &str) -> Result<Value, String> {
     let mut g = st.xiaomi.lock().await;
     if !g.configured() && !g.logged_in() {
         return Err("还没有绑定小米账号".into());
     }
     let status = status_inner(&mut g).await?;
     g.last_status = Some(status.clone());
+    touch_owner(&mut g, viewer_id);
     Ok(json!({ "status": status, "lastCast": g.last_cast }))
 }
 
-/// 本地快照（不访问小米云端）：设置页/弹层首屏用
-pub async fn snapshot(st: &AppState) -> Value {
+/// 本地快照（不访问小米云端）：设置页/弹层首屏/各端占用状态轮询用；`castLock` 告诉前端音箱是否被别人占用
+pub async fn snapshot(st: &AppState, viewer_id: &str, viewer_is_admin: bool) -> Value {
     let g = st.xiaomi.lock().await;
+    let lock = match g.active_owner() {
+        Some(o) => {
+            let mine = o.user_id == viewer_id;
+            json!({ "busy": true, "mine": mine, "name": o.name, "sinceMs": o.since_ms, "canForce": viewer_is_admin && !mine })
+        }
+        None => json!({ "busy": false, "mine": false, "name": "", "sinceMs": 0, "canForce": false }),
+    };
     json!({
         "configured": g.configured(),
         "loggedIn": g.logged_in(),
@@ -1897,6 +2010,7 @@ pub async fn snapshot(st: &AppState) -> Value {
         "castBaseOverride": g.cfg.cast_base,
         "lastCast": g.last_cast,
         "status": g.last_status,
+        "castLock": lock,
     })
 }
 

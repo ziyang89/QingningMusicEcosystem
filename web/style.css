@@ -756,6 +756,8 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .np-cast{ position:relative; }
 /* 红点只在「小爱音箱正在播放我们流转的流」时亮起（由 paintCastButtons 切 .is-on） */
 .np-cast.is-on::after{ content:''; position:absolute; top:5px; right:5px; width:5px; height:5px; border-radius:50%; background:var(--accent); pointer-events:none; }
+.np-cast.is-locked{ opacity:.36; cursor:not-allowed; }
+.np-cast.is-locked:hover{ background:transparent; }
 .np-vol{ display:flex; align-items:center; gap:var(--s-3); margin-top:var(--s-2); padding:0 var(--s-2); }
 .np-vol .fader{ max-width:none; }
 .np-vol-v{ width:24px; flex:none; font-size:11px; color:var(--fg-dim); text-align:right; font-variant-numeric:tabular-nums; }

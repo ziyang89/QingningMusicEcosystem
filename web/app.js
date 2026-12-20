@@ -978,21 +978,27 @@
 
     cards.push('<button type="button" class="bt bt-b" data-goto="favorites">'
       + '<span class="bt-art" aria-hidden="true"></span>'
+      + '<span class="bt-deco" aria-hidden="true">' + ICON('heart-fill') + '</span>'
+      + '<span class="bt-num num" aria-hidden="true"><span id="bentoFavCount">' + state.favs.size + '</span><small>首</small></span>'
       + '<span class="bt-t">我的收藏</span>'
-      + '<span class="bt-s">已收藏 <span id="bentoFavCount">' + state.favs.size + '</span> 首</span>'
+      + '<span class="bt-s">收藏的歌曲都在这里</span>'
       + '<span class="bt-play" aria-hidden="true">' + ICON('chevron') + '</span></button>');
 
     cards.push('<button type="button" class="bt bt-c" data-roam="1">'
       + '<span class="bt-art" aria-hidden="true"></span>'
+      + '<span class="bt-badge" aria-hidden="true">' + ICON('shuffle') + '</span>'
       + '<span class="bt-t">漫游播放</span>'
-      + '<span class="bt-s">整库随机 · ' + fmtNum(stats.tracks) + ' 首</span>'
+      + '<span class="bt-s">随机播放整库 · ' + fmtNum(stats.tracks) + ' 首</span>'
       + '<span class="bt-play" aria-hidden="true">' + ICON('play') + '</span></button>');
 
     const cont = recent[0] || null;
+    const contArt = cont || tracks[0] || null;
     if (cont) {
       const sub = [cont.artist, cont.album].filter(Boolean).join(' · ');
       cards.push('<button type="button" class="bt bt-d" data-continue="1">'
         + '<span class="bt-art" aria-hidden="true"></span>'
+        + '<span class="bt-cover" aria-hidden="true">' + coverHtml(cont, '', 360) + '</span>'
+        + '<span class="bt-k">继续聆听</span>'
         + '<span class="bt-t">' + esc(cont.title) + '</span>'
         + '<span class="bt-s">' + esc(sub) + '</span>'
         + '<span class="bt-btn">接着听</span>'
@@ -1000,22 +1006,28 @@
     } else {
       cards.push('<button type="button" class="bt bt-d" data-home-play="all">'
         + '<span class="bt-art" aria-hidden="true"></span>'
+        + (contArt ? '<span class="bt-cover" aria-hidden="true">' + coverHtml(contArt, '', 360) + '</span>' : '')
+        + '<span class="bt-k">整库播放</span>'
         + '<span class="bt-t">继续聆听</span>'
         + '<span class="bt-s">' + fmtNum(stats.tracks) + ' 首 · 从最近入库开始</span>'
         + '<span class="bt-btn">播放全部</span>'
         + '<span class="bt-play" aria-hidden="true">' + ICON('play') + '</span></button>');
     }
 
+    const collage = albums.slice(0, 3);
     cards.push('<button type="button" class="bt bt-e" data-goto="albums">'
       + '<span class="bt-art" aria-hidden="true"></span>'
+      + (collage.length ? '<span class="bt-collage" aria-hidden="true">' + collage.map((a) => coverHtml(a, '', 240, a.name || a.id)).join('') + '</span>' : '')
+      + '<span class="bt-k">专辑</span>'
       + '<span class="bt-t">专辑全览</span>'
       + '<span class="bt-s">' + fmtNum(stats.albums) + ' 张专辑 · ' + fmtNum(stats.artists) + ' 位艺术家</span>'
-      + '<span class="bt-play" aria-hidden="true">' + ICON('chevron') + '</span></button>');
+      + '<span class="bt-play" aria-hidden="true">' + ICON('disc') + '</span></button>');
 
     cards.push('<button type="button" class="bt bt-f" data-goto="tracks">'
       + '<span class="bt-art" aria-hidden="true"></span>'
+      + '<span class="bt-num bt-num--sm num" aria-hidden="true">' + fmtNum(stats.tracks) + '<small>首</small></span>'
       + '<span class="bt-t">全部歌曲</span>'
-      + '<span class="bt-s">' + fmtNum(stats.tracks) + ' 首' + (stats.durationMs ? ' · ' + esc(fmtLong(stats.durationMs)) : '') + '</span>'
+      + '<span class="bt-s">' + (stats.durationMs ? '总时长 ' + esc(fmtLong(stats.durationMs)) + ' · ' : '') + '按最近入库排序</span>'
       + '<span class="bt-play" aria-hidden="true">' + ICON('chevron') + '</span></button>');
 
     return cards.join('');

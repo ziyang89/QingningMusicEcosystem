@@ -492,6 +492,7 @@ fn tracks_page(st: &AppState, user_id: &str, q: &TracksQuery) -> AppResult<JsonV
         "title,asc" | "title" => "t.title COLLATE NOCASE ASC, t.id ASC",
         "artist,asc" | "artist" => "t.artist_name COLLATE NOCASE ASC, t.album_name COLLATE NOCASE ASC, t.track_no ASC, t.title ASC",
         "album,asc" | "album" => "t.album_name COLLATE NOCASE ASC, t.disc_no ASC, t.track_no ASC, t.title ASC",
+        "plays,desc" | "playCount,desc" | "playcount,desc" => "COALESCE((SELECT COUNT(*) FROM play_history h WHERE h.track_id = t.id), 0) DESC, t.created_at DESC, t.id DESC",
         "random" => "RANDOM()",
         _ => "t.created_at DESC, t.id DESC",
     };

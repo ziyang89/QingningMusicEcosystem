@@ -920,16 +920,16 @@
     state.loading = true;
     try {
       if (reset) { state.tracks = []; state.page = 1; }
-      const d = await api('/api/v1/tracks?page=' + state.page + '&size=100&sort=createdAt,desc');
+      const d = await api('/api/v1/tracks?page=' + state.page + '&size=100&sort=plays,desc');
       state.total = d.total;
       state.tracks = state.tracks.concat(d.list);
       state.viewTracks = state.tracks;
       const totalDur = state.tracks.reduce((n, t) => n + (t.durationMs || 0), 0);
-      const sub = '共 ' + fmtNum(state.total) + ' 首' + (state.tracks.length >= state.total && totalDur ? ' · ' + fmtLong(totalDur) : '');
+      const sub = '共 ' + fmtNum(state.total) + ' 首 · 按播放次数' + (state.tracks.length >= state.total && totalDur ? ' · ' + fmtLong(totalDur) : '');
       const more = state.tracks.length < state.total;
       const top = $('content').scrollTop;
       $('content').innerHTML = '<section class="view" id="view-tracks">'
-        + '<div class="sec-h"><h2>全部曲目</h2><span class="s">' + esc(sub) + '</span>' + (state.tracks.length ? playAllBtnHtml() : '') + '</div>'
+        + '<div class="sec-h"><h2>全部歌曲</h2><span class="s">' + esc(sub) + '</span>' + (state.tracks.length ? playAllBtnHtml() : '') + '</div>'
         + (state.tracks.length
           ? tblHtml(state.tracks) + (more ? '<button type="button" class="btn-ghost loadmore" id="loadMoreBtn">加载更多</button>' : '')
           : emptyHtml('note', '曲库还是空的', '在左侧点扫描按钮，把音乐目录收进来。'))
@@ -1268,7 +1268,7 @@
       + '<span class="bt-art" aria-hidden="true"></span>'
       + '<span class="bt-num bt-num--sm num" aria-hidden="true">' + fmtNum(stats.tracks) + '<small>首</small></span>'
       + '<span class="bt-t">全部歌曲</span>'
-      + '<span class="bt-s">' + (stats.durationMs ? '总时长 ' + esc(fmtLong(stats.durationMs)) + ' · ' : '') + '按最近入库排序</span>'
+      + '<span class="bt-s">' + (stats.durationMs ? '总时长 ' + esc(fmtLong(stats.durationMs)) + ' · ' : '') + '按播放次数排序</span>'
       + '<span class="bt-play" aria-hidden="true">' + ICON('chevron') + '</span></button>');
 
     return cards.join('');
@@ -1297,6 +1297,8 @@
   function homeFilteredTracks() {
     const all = state.homeTracks || [];
     const c = state.homeChip || 'all';
+    // 「全部」= 全部歌曲，按全库播放次数倒序（后端 sort=plays,desc）；其余筛选仍基于最新入库的 100 首
+    if (c === 'all') return state.homePlayTracks || all;
     if (c === 'recent') { const cut = Date.now() / 1000 - 7 * 86400; return all.filter((t) => !t.createdAt || t.createdAt >= cut); }
     if (c === 'lossless') return all.filter(isLossless);
     if (c === 'fav') return all.filter((t) => state.favs.has(t.id));
@@ -1304,10 +1306,11 @@
     return all;
   }
   function homeListMeta(list) {
-    const titles = { all: '最近添加', recent: '最近添加', lossless: '无损音质', fav: '我的收藏' };
-    let title = titles[state.homeChip] || (state.homeChip.indexOf('genre:') === 0 ? state.homeChip.slice(6) : '歌曲');
+    if (state.homeChip === 'all') return { title: '全部歌曲', sub: '共 ' + fmtNum(state.homeTotal || list.length) + ' 首 · 按播放次数' };
+    const titles = { recent: '最近添加', lossless: '无损音质', fav: '我的收藏' };
+    const title = titles[state.homeChip] || (state.homeChip.indexOf('genre:') === 0 ? state.homeChip.slice(6) : '歌曲');
     let sub = '共 ' + fmtNum(list.length) + ' 首';
-    if (state.homeChip === 'all' || state.homeChip === 'recent') {
+    if (state.homeChip === 'recent') {
       const today = (state.homeTracks || []).filter((t) => isToday(t.createdAt)).length;
       sub = today ? '今天 ' + today + ' 首' : '共 ' + fmtNum(state.homeTracks.length) + ' 首';
     }
@@ -1334,15 +1337,18 @@
     document.title = '首页 - 青柠音乐';
     $('content').innerHTML = '<p class="loading" role="status">正在读取曲库…</p>';
     try {
-      const [albumsD, tracksD, stats, historyD] = await Promise.all([
+      const [albumsD, tracksD, playedD, stats, historyD] = await Promise.all([
         api('/api/v1/albums?size=24'),
         api('/api/v1/tracks?page=1&size=100&sort=createdAt,desc'),
+        api('/api/v1/tracks?page=1&size=100&sort=plays,desc'),
         api('/api/v1/library/stats'),
         api('/api/v1/history?limit=5').catch(() => ({ list: [] })),
       ]);
       const albums = albumsD.list || [];
       const tracks = tracksD.list || [];
       state.homeTracks = tracks;
+      state.homePlayTracks = playedD.list || [];
+      state.homeTotal = playedD.total || stats.tracks || 0;
       state.homeAlbums = albums;
       state.recentTracks = historyD.list || [];
       renderStats(stats);

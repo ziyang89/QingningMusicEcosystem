@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.10`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.11`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
@@ -63,6 +63,12 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.11 更新记录（2026-12-20）
+
+- 首页曲库列表默认视图由「最近添加」改为**「全部歌曲」**，按播放次数倒序排列：后端 `/api/v1/tracks` 新增 `sort=plays,desc`（统计 `play_history` 全库播放次数，同次数按入库时间倒序；并给 `play_history.track_id` 加索引）；副标题显示「共 N 首 · 按播放次数」。
+- 「全部歌曲」页（侧栏/首页「全部 >」进入）同步改为按播放次数排序，标题统一为「全部歌曲」。
+- 「最近添加 / 无损音质 / 收藏 / 流派」筛选保持原逻辑不变。
 
 ### 0.1.10 更新记录（2026-12-20）
 

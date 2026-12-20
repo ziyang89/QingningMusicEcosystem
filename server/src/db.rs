@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS play_history (
   played_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_history_user ON play_history(user_id, played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_history_track ON play_history(track_id);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> bool {

@@ -51,7 +51,7 @@
 
 | 方法 | 路径 | 参数 | 返回 data |
 | --- | --- | --- | --- |
-| GET | `/api/v1/tracks` | `page`(1) `size`(100, ≤500) `sort`=`createdAt,desc`\|`title,asc`\|`artist,asc`\|`album,asc`\|`random`；可选 `favorite=1`、`artistId`、`albumId` | `{ total, page, size, list: Track[] }`（只含未缺失曲目） |
+| GET | `/api/v1/tracks` | `page`(1) `size`(100, ≤500) `sort`=`createdAt,desc`\|`plays,desc`（按全库播放次数倒序，同次数按入库时间倒序）\|`title,asc`\|`artist,asc`\|`album,asc`\|`random`；可选 `favorite=1`、`artistId`、`albumId` | `{ total, page, size, list: Track[] }`（只含未缺失曲目） |
 | GET | `/api/v1/tracks/{id}` | — | `Track` |
 | GET | `/api/v1/albums` | `page` `size` | `{ total, page, size, list: Album[] }`，按最近入库排序 |
 | GET | `/api/v1/albums/{id}` | — | `{ album: Album, tracks: Track[] }`（按 disc、trackNo 排序） |

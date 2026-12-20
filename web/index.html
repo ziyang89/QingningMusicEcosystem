@@ -179,6 +179,7 @@
       <div class="np-time num"><span id="npcCur">00:00</span><span class="np-dash" aria-hidden="true">/</span><span id="npcDur">00:00</span></div>
       <div class="np-t" id="npcTitle">未在播放</div>
       <div class="np-a" id="npcArtist">从列表里选一首歌开始</div>
+      <div class="np-cast-tag" id="npcCastTag" hidden><span class="np-cast-dot" aria-hidden="true"></span><span id="npcCastTagText"></span></div>
 
       <div class="np-ctrl">
         <button type="button" class="icon-btn" id="npcPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
@@ -265,6 +266,7 @@
         <button type="button" class="pill-btn" id="plFavBtn" aria-pressed="false" aria-label="收藏当前歌曲" title="收藏" disabled><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></button>
         <button type="button" class="pill-btn" id="plInfoBtn" aria-label="歌曲信息" title="歌曲信息" disabled><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button>
         <button type="button" class="pill-btn np-cast" id="plCast" aria-label="流转到小爱音箱" aria-pressed="false" title="流转到小爱音箱"><svg class="icon" aria-hidden="true"><use href="#i-speaker"/></svg></button>
+        <span class="cast-tag" id="plCastTag" hidden><span class="cast-tag-dot" aria-hidden="true"></span><span id="plCastTagText"></span></span>
       </div>
 
       <div class="player__seek">
@@ -301,6 +303,7 @@
   </aside>
 
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<div id="castPop" class="cast-pop" role="dialog" aria-label="推送到小爱音箱" hidden></div>
 <noscript><p class="noscript">青柠音乐需要启用 JavaScript 才能使用。</p></noscript>
 <audio id="audio" preload="metadata"></audio>
 <script src="/app.js"></script>

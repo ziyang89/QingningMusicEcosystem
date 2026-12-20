@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.2.2`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.2.3`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,16 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.2.3 更新记录（2026-12-20）
+
+- **小爱流转改为「播放器跟随音箱」的同步模式**：点气泡里的音箱推送后，本机 `<audio>` 暂停不出声，但播放器状态延续——曲目、进度条、时间、歌词高亮、播放/暂停图标、音量滑杆全部按小爱音箱的真实状态与进度同步（`GET /api/v1/cast/live` 约每 1 秒轮询，进度在两次轮询之间按本地时钟平滑推进）。
+- 流转模式下所有播放操作都发给音箱：播放/暂停（`/cast/pause|resume`）、上一首/下一首（按列表/单曲/随机模式重新推流；播放超过 3 秒按上一首 = 从头重放当前曲）、音量滑杆与静音（`/cast/volume`，本机音量偏好保持不变）、点歌/播放全部/漫游、键盘空格与媒体键；进度条在流转模式下暂不支持拖动。
+- 自动续播：当前曲播完（按 `lastCast.startedAt+durationMs` 或音箱回报位置到结尾判定）按播放模式自动推下一首（单曲循环重放本曲、列表下一首、随机下一首；队列只有一首时同本机逻辑切整库漫游随机）。
+- 取消推送 = 再点一下流转按钮：停止小爱（pause+stop×2）、清空流转会话，本机从音箱当前进度接着播放并恢复本机音量显示；若小爱被语音/其它内容占用或云端连续失败 4 次，自动退出流转并把本机接回来。
+- 流转按钮交互简化：未推送时只弹出「音箱图标 + 名称」小气泡，点一下即推送；推送中按钮亮红点并在首页正在播放卡/播放页显示「小爱播放中 · 客厅小爱」标记。旧的流转大面板与其中控件已移除。
+- 刷新/重新登录后自动接管仍在进行的流转（`localStorage qn_cast_<uid>` 记录本次推流令牌，并用实时状态确认）；退出登录时停止小爱播放并退出流转。
+- 服务端：`status_inner` 把「暂停且 audio_id 为空但有 lastCast」的 `player_play_url` 型号也识别为我们的流（isOurs），其余接口不变。
 
 ### 0.2.2 更新记录（2026-12-20）
 

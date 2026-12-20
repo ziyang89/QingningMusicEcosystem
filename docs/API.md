@@ -105,7 +105,7 @@
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | GET | `/api/v1/cast/status` | 登录 | 本地快照（不访问小米云端）→ `{ configured, loggedIn, loginMode("password"\|"qr"), account, deviceId, deviceName, deviceModel, castBaseOverride, castBase, ffmpeg, lastCast, status }`；`lastCast: { trackId, title, artist, format, token, url, startedAt, durationMs } \| null`；`status: { status(0停/1播/2暂停/3空闲), playing, volume, audioId, isOurs, positionMs, durationMs } \| null` |
-| GET | `/api/v1/cast/live` | 登录 | 实时探测音箱 `player_get_play_status` → `{ status, lastCast }`（云端/音箱失败 → 502） |
+| GET | `/api/v1/cast/live` | 登录 | 实时探测音箱 `player_get_play_status` → `{ status, lastCast }`（云端/音箱失败 → 502）。前端流转模式下约每 0.9~1.8s 轮询一次：用 `status.positionMs/durationMs` 驱动进度条与歌词、用 `playing/isOurs/status` 判断在播 / 已暂停 / 被其它内容占用 / 自然播完（播完自动推下一首）；`player_play_url` 型号暂停（status=2、audio_id 为空）时同样识别为 `isOurs: true` |
 | POST | `/api/v1/cast/account` | 管理员 | body `{ username, password }` → `{ state: "ok" }` 或 `{ state: "captcha", image?(base64 PNG), message }` 或 `{ state: "verify", message, verifyUrl? }`（`verifyUrl` 为小米二次验证页面，浏览器打开后点「获取验证码」）。失败 400（账号或密码错误等） |
 | POST | `/api/v1/cast/captcha` | 管理员 | body `{ code }` 提交图形验证码 → 同上三种 state（错误时再返回一张新图） |
 | POST | `/api/v1/cast/captcha/refresh` | 管理员 | 重新拉一张图形验证码图 → `{ state: "captcha", image, message }` |

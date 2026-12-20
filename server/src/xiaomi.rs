@@ -1561,8 +1561,8 @@ async fn status_inner(g: &mut XiaomiState) -> Result<CastStatusInfo, String> {
     let position_ms = detail["position"].as_i64().unwrap_or(0);
     let duration_ms = detail["duration"].as_i64().unwrap_or(0);
     // 识别「音箱在播我们的流」：触屏型号会回报哨兵 audio_id；部分型号走 player_play_url 时 audio_id 为空，
-    // 这时只要正在播放且我们刚推过流，也算我们的（避免把其它来源误判成我们的）
-    let is_ours = audio_id == OUR_AUDIO_ID || (audio_id.is_empty() && status == 1 && g.last_cast.is_some());
+    // 这时只要正在播放/暂停且我们刚推过流，也算我们的（避免把其它来源误判成我们的；暂停态也要认出来，播放器才能同步显示「已暂停」）
+    let is_ours = audio_id == OUR_AUDIO_ID || (audio_id.is_empty() && (status == 1 || status == 2) && g.last_cast.is_some());
     Ok(CastStatusInfo { status, playing: status == 1, volume, audio_id, is_ours, position_ms, duration_ms })
 }
 

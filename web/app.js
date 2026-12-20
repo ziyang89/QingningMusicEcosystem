@@ -92,6 +92,21 @@
     enrichWatching: false,
     cast: null,
     castTimer: null,
+    castOn: false,            // 流转模式：本机静音，播放器状态/进度/歌词/音量都与小爱音箱同步
+    castSync: null,           // { token, trackId, posBase, at, playing, durationMs, fails, ended }
+    castGen: 0,               // 进入/退出流转模式的代次（异步回调据此丢弃过期结果）
+    castTickSeq: 0,           // 状态轮询链代次（重开轮询时旧链自动退出）
+    castPushSeq: 0,           // 推流请求代次（连续点下一首时只认最后一次）
+    castProgressTimer: null,
+    castVolTimer: null,
+    castVolAt: 0,
+    castOpSeq: 0,             // 暂停/继续指令代次（连点时只认最后一次）
+    castOpPending: 0,         // 在途的暂停/继续指令数：期间轮询不覆盖乐观状态
+    castEndedToken: '',
+    castPopOpen: false,
+    speakerVol: null,         // 流转模式下正在显示/控制的音箱音量（本机音量偏好 prefs.volume 保持不变）
+    castPrevVol: null,
+    localLoadedId: '',        // 本机 audio 元素当前装载的曲目 id
     armTimer: null,
     stats: null,
     prefs: loadPrefs(),
@@ -301,7 +316,7 @@
     const lines = state.lyrics;
     const box = $('plLyrics');
     if (!lines || !lines.length || !box) return;
-    const t = audio.currentTime || 0;
+    const t = (state.castOn && state.castSync) ? (castPosMs() / 1000) : (audio.currentTime || 0);
     let idx = -1;
     for (let i = 0; i < lines.length; i++) { if (lines[i].time <= t + 0.15) idx = i; else break; }
     if (!force && idx === state.lyricIndex) return;
@@ -633,7 +648,6 @@
     state.sheet = kind;
     if (kind === 'queue') renderQueueSheet();
     else if (kind === 'info') renderInfoSheet();
-    else renderCastSheet();
     $('plScrim').hidden = false;
     const sheet = $('plSheet');
     sheet.classList.add('is-open');
@@ -641,7 +655,6 @@
   }
   function closeSheet() {
     state.sheet = '';
-    clearTimeout(state.castTimer);
     const sheet = $('plSheet');
     if (sheet) { sheet.classList.remove('is-open'); sheet.setAttribute('aria-hidden', 'true'); }
     const scrim = $('plScrim');
@@ -649,25 +662,42 @@
   }
 
   // ------------------------------------------------------------ 小爱音箱流转（小米账号 + Mina UBus，服务端实现见 server/src/xiaomi.rs）
-  function castStatusLine() {
-    const c = state.cast || {};
-    const stt = c.status || {};
-    const lc = c.lastCast;
-    if (stt.playing) {
-      if (stt.isOurs && lc) return { text: '正在小爱音箱播放：' + lc.title + (lc.artist ? ' — ' + lc.artist : ''), on: true };
-      return { text: '小爱音箱正在播放其它内容', on: false };
-    }
-    if (stt.status === 2) return { text: lc ? ('已暂停：' + lc.title) : '小爱音箱已暂停', on: false };
-    if (lc) return { text: '最近流转：' + lc.title + '（小爱音箱当前未在播放）', on: false };
-    return { text: '小爱音箱当前空闲', on: false };
+  // 流转模式 state.castOn：本机 audio 暂停不出声，播放器 UI（曲目/进度/歌词/播放状态/音量）改为跟小爱音箱同步；
+  // 上一首/下一首/暂停/续播/音量/点歌全部发给音箱，这一首放完按播放模式自动续播下一首；
+  // 再点一下流转按钮（取消推送）= 停止音箱并把本机播放从当前进度接回来。
+  function castFlagKey() { return 'qn_cast_' + pbUid(); }
+  function castFlagSave(token, trackId) {
+    if (!pbUid()) return;
+    try { localStorage.setItem(castFlagKey(), JSON.stringify({ token: token || '', trackId: trackId || '' })); } catch (e) { /* ignore */ }
+  }
+  function castFlagClear() {
+    if (!pbUid()) return;
+    try { localStorage.removeItem(castFlagKey()); } catch (e) { /* ignore */ }
+  }
+  function castFlagRead() {
+    if (!pbUid()) return null;
+    try { return JSON.parse(localStorage.getItem(castFlagKey()) || 'null'); } catch (e) { return null; }
   }
   function paintCastButtons() {
-    const c = state.cast || {};
-    const on = !!(c.loggedIn && c.lastCast && c.status && c.status.playing && c.status.isOurs);
+    const on = !!state.castOn;
     document.querySelectorAll('#npcCast, #plCast').forEach((b) => {
       b.classList.toggle('is-on', on);
       b.setAttribute('aria-pressed', String(on));
-      b.title = on ? '小爱音箱正在播放（点击管理流转）' : '流转到小爱音箱';
+      b.title = on ? '正在通过小爱音箱播放（再点一下取消推送，切回本机）' : '推送到小爱音箱';
+      b.setAttribute('aria-label', b.title);
+    });
+    paintCastTag();
+  }
+  function paintCastTag() {
+    const c = state.cast || {};
+    const cs = state.castSync || {};
+    const text = state.castOn ? ((cs.playing ? '小爱播放中' : '小爱已暂停') + (c.deviceName ? ' · ' + c.deviceName : '')) : '';
+    ['npcCastTag', 'plCastTag'].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.hidden = !state.castOn;
+      const tx = $(id + 'Text');
+      if (tx) tx.textContent = text; else el.textContent = text;
     });
   }
   async function refreshCastUi() {
@@ -676,138 +706,478 @@
       paintCastButtons();
     } catch (e) { /* 忽略：流转状态不影响正常听歌 */ }
   }
-  function openCastPanel() {
-    if (state.sheet === 'cast') { closeSheet(); return; }
-    openSheet('cast');
-  }
-  function renderCastSheet() {
-    $('plSheetTitle').textContent = '流转到小爱音箱';
-    $('plSheetBody').innerHTML = '<div class="cast-panel"><div class="sheet__empty" id="castLoading">正在读取小爱音箱…</div></div>';
-    clearTimeout(state.castTimer);
-    loadCastSheet();
-  }
-  async function loadCastSheet() {
-    try {
-      const c = await api('/api/v1/cast/status');
-      state.cast = c;
-      paintCastButtons();
-      paintCastSheet();
-      if (c.loggedIn) refreshCastLive();
-    } catch (e) {
-      const el = $('castLoading');
-      if (el) el.textContent = '读取失败：' + e.message;
-    }
-  }
-  function paintCastSheet() {
-    if (state.sheet !== 'cast') return;
-    const body = $('plSheetBody');
-    if (!body) return;
-    const c = state.cast || {};
-    if (!c.loggedIn) {
-      body.innerHTML = '<div class="cast-panel"><div class="cast-hint">'
-        + ICON('speaker')
-        + '<p>' + (c.configured || c.account ? '小米账号登录已失效，请到「设置 → 小爱音箱」重新登录或扫码。' : '还没有绑定小米账号。绑定后就能把歌流转到同一局域网的小爱音箱播放。') + '</p>'
-        + (state.user && state.user.isAdmin
-          ? '<button type="button" class="btn-primary cast-btn" data-cast-act="settings"><span>去设置里绑定</span></button>'
-          : '<p class="cast-sub">请联系管理员在「设置 → 小爱音箱」里完成绑定。</p>')
-        + '</div></div>';
-      return;
-    }
+  function castTrackDurMs() {
+    const cs = state.castSync || {};
+    const lc = (state.cast && state.cast.lastCast) || {};
     const t = currentTrack();
-    const stt = c.status || {};
-    const dev = c.deviceName
-      ? ('<b>' + esc(c.deviceName) + '</b><span>' + esc([c.deviceModel, c.account].filter(Boolean).join(' · ')) + '</span>')
-      : '<b>未选择音箱</b><span>到「设置 → 小爱音箱」里选择一台</span>';
-    const line = castStatusLine();
-    body.innerHTML = '<div class="cast-panel">'
-      + '<div class="cast-dev">' + ICON('speaker') + '<div>' + dev + '</div></div>'
-      + '<div class="cast-now">' + (t
-        ? '当前曲目：<b>' + esc(t.title) + '</b>' + (t.artist ? ' — ' + esc(t.artist) : '')
-        : '还没有播放中的歌曲，先从曲库点一首歌') + '</div>'
-      + '<div class="cast-state' + (line.on ? ' is-on' : '') + '" id="castState" role="status" aria-live="polite">' + esc(line.text) + '</div>'
-      + '<div class="cast-actions">'
-      + '<button type="button" class="btn-primary cast-btn cast-btn--wide" data-cast-act="play"' + (t ? '' : ' disabled') + '>' + ICON('speaker') + '<span>把当前歌曲推送到小爱</span></button>'
-      + '<button type="button" class="set-btn" data-cast-act="pause"><span>暂停</span></button>'
-      + '<button type="button" class="set-btn" data-cast-act="resume"><span>继续</span></button>'
-      + '<button type="button" class="set-btn is-danger cast-btn--wide" data-cast-act="stop"><span>停止小爱播放</span></button>'
-      + '</div>'
-      + '<div class="cast-vol"><span>音箱音量</span><input id="castVol" type="range" min="0" max="100" step="1" value="' + (stt.volume >= 0 ? stt.volume : 50) + '" aria-label="小爱音箱音量"><span class="num" id="castVolVal">' + (stt.volume >= 0 ? stt.volume : '—') + '</span></div>'
-      + '<p class="cast-sub">推送后这台设备会暂停播放，由小爱音箱接着放；这一首放完即停（自动续播下一首会在后续版本补上）。</p>'
-      + '</div>';
-    updateCastSheetState();
+    return Number(cs.durationMs) || Number(lc.durationMs) || Number(t && t.durationMs) || 0;
   }
-  function updateCastSheetState() {
-    if (state.sheet !== 'cast') return;
-    const c = state.cast || {};
-    const stt = c.status || {};
-    const lc = c.lastCast;
-    const line = castStatusLine();
-    const el = $('castState');
-    if (el) { el.textContent = line.text; el.classList.toggle('is-on', line.on); }
-    const btn = (a) => document.querySelector('#plSheetBody [data-cast-act="' + a + '"]');
-    const pb = btn('pause'); if (pb) pb.disabled = !(stt.playing && stt.isOurs);
-    const rb = btn('resume'); if (rb) rb.disabled = !(lc && stt.status === 2);
-    const sb = btn('stop'); if (sb) sb.disabled = !lc;
-    const vol = $('castVol'); const vv = $('castVolVal');
-    if (vol && stt.volume >= 0 && document.activeElement !== vol) { vol.value = stt.volume; if (vv) vv.textContent = stt.volume; }
+  function castPosMs() {
+    const cs = state.castSync;
+    if (!cs) return 0;
+    let p = Number(cs.posBase) || 0;
+    if (cs.playing) p += Math.max(0, Date.now() - (cs.at || Date.now()));
+    const dur = castTrackDurMs();
+    if (dur > 0) p = Math.min(p, dur);
+    return Math.max(0, p);
   }
-  async function refreshCastLive() {
-    clearTimeout(state.castTimer);
-    if (state.sheet !== 'cast' || !state.cast || !state.cast.loggedIn) return;
-    try {
-      const d = await api('/api/v1/cast/live');
-      if (state.sheet !== 'cast') return;
-      if (state.cast) { state.cast.status = d.status; state.cast.lastCast = d.lastCast; }
-      paintCastButtons();
-      updateCastSheetState();
-    } catch (e) { /* 探测失败：保留上次显示，稍后再试 */ }
-    if (state.sheet === 'cast') state.castTimer = setTimeout(refreshCastLive, 4000);
-  }
-  async function handleCastAction(act, btn) {
-    if (act === 'settings') {
-      closeSheet();
-      if (state.playerOpen) closePlayer();
-      if (state.user && state.user.isAdmin) setView('settings');
-      return;
+  function castPaintProgress() {
+    if (!state.castOn || !state.castSync) return;
+    const dur = castTrackDurMs();
+    const pos = castPosMs();
+    $('plCur').textContent = fmtTime(pos / 1000);
+    $('npcCur').textContent = fmtClock(pos / 1000);
+    if (dur > 0) {
+      $('plDur').textContent = fmtTime(dur / 1000);
+      $('npcDur').textContent = fmtClock(dur / 1000);
+      const el = $('plProgress');
+      if (el && document.activeElement !== el) setProgress(pos / dur);
     }
-    if (act === 'play') {
-      const t = currentTrack();
-      if (!t) { toast('还没有播放中的歌曲'); return; }
-      const old = btn ? btn.innerHTML : '';
-      if (btn) { btn.disabled = true; btn.textContent = '正在推送到小爱…'; }
-      try {
-        const d = await api('/api/v1/cast/play', { method: 'POST', body: { trackId: t.id } });
-        if (!audio.paused) audio.pause();
-        toast('已流转到「' + (d.deviceName || '小爱音箱') + '」：' + t.title + (d.transcode ? '（已转为 ' + String(d.format).toUpperCase() + '）' : ''));
-        state.cast = state.cast || {};
-        state.cast.lastCast = d.lastCast;
-        state.cast.status = d.status;
-        if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = old; }
-        paintCastButtons();
-        updateCastSheetState();
-        clearTimeout(state.castTimer);
-        state.castTimer = setTimeout(refreshCastLive, 2500); // 音箱起播有缓冲，过几秒再探真实状态
-      } catch (e) {
-        toast(e.message);
-        if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = old; }
+    if (state.playerOpen) updateLyricHighlight(false);
+    if ('mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function' && dur > 0) {
+      const now = Date.now();
+      if (!state.lastPosUi || now - state.lastPosUi > 1000) {
+        state.lastPosUi = now;
+        try { navigator.mediaSession.setPositionState({ duration: dur / 1000, playbackRate: 1, position: Math.min(pos / 1000, dur / 1000) }); } catch (e) { /* ignore */ }
       }
-      return;
     }
-    if (act === 'pause' || act === 'resume' || act === 'stop') {
-      if (btn) btn.disabled = true;
+  }
+  function castSetPlayingUi(playing) {
+    state.playing = !!playing;
+    setPlayIcon(!!playing);
+    syncDiscSpin();
+    paintCastTag();
+  }
+  function castSetVolume(raw, immediate) {
+    const v = Math.max(0, Math.min(100, Math.round(Number(raw) || 0)));
+    state.speakerVol = v;
+    state.castVolAt = Date.now();
+    if (state.cast) { state.cast.status = state.cast.status || {}; state.cast.status.volume = v; }
+    syncVolumeUi();
+    syncMute();
+    const send = async () => {
+      state.castVolTimer = null;
       try {
-        const d = await api('/api/v1/cast/' + act, { method: 'POST' });
-        state.cast = state.cast || {};
-        state.cast.status = d.status;
-        if (act === 'stop') state.cast.lastCast = null;
-        toast(act === 'pause' ? '已暂停小爱音箱' : act === 'resume' ? '已让小爱音箱继续播放' : '已停止小爱音箱播放');
-        paintCastButtons();
-        updateCastSheetState();
-        if (act === 'resume') { clearTimeout(state.castTimer); state.castTimer = setTimeout(refreshCastLive, 1800); }
-      } catch (e) { toast(e.message); }
-      if (btn) btn.disabled = false;
-      updateCastSheetState();
+        const d = await api('/api/v1/cast/volume', { method: 'POST', body: { volume: v } });
+        if (state.castOn && state.speakerVol === v && d && typeof d.volume === 'number') {
+          state.speakerVol = d.volume;
+          if (state.cast && state.cast.status) state.cast.status.volume = d.volume;
+          syncVolumeUi();
+          syncMute();
+        }
+      } catch (e) { toast('调节小爱音箱音量失败：' + e.message); }
+    };
+    clearTimeout(state.castVolTimer);
+    if (immediate) send(); else state.castVolTimer = setTimeout(send, 140);
+  }
+  function castToggleMute() {
+    if ((state.speakerVol || 0) > 0) { state.castPrevVol = state.speakerVol || 50; castSetVolume(0); }
+    else castSetVolume(state.castPrevVol || state.prefs.volume || 50);
+  }
+  function castStopTimers() {
+    clearTimeout(state.castTimer); state.castTimer = null;
+    clearInterval(state.castProgressTimer); state.castProgressTimer = null;
+    clearTimeout(state.castVolTimer); state.castVolTimer = null;
+    state.castTickSeq = (state.castTickSeq || 0) + 1;
+  }
+  function castEnterMode() {
+    state.castOn = true;
+    state.castGen = (state.castGen || 0) + 1;
+    state.castEndedToken = '';
+    const st = state.cast && state.cast.status;
+    state.speakerVol = st && typeof st.volume === 'number' && st.volume >= 0 ? st.volume : null;
+    state.castPrevVol = null;
+    syncVolumeUi();
+    syncMute();
+    paintCastButtons();
+    clearInterval(state.castProgressTimer);
+    state.castProgressTimer = setInterval(() => { if (state.castOn) castPaintProgress(); }, 250);
+  }
+  function castLeaveMode() {
+    state.castOn = false;
+    state.castSync = null;
+    state.castGen = (state.castGen || 0) + 1;
+    state.castEndedToken = '';
+    state.castOpPending = 0;
+    castStopTimers();
+    state.speakerVol = null;
+    castFlagClear();
+    syncVolumeUi();
+    syncMute();
+    paintCastButtons();
+  }
+  /** 一次推流成功返回后，建立该曲的同步基线（token 防止把上一次推流的探测结果套到新曲上） */
+  function castAdoptPush(d, trackId, seq) {
+    const lc = (d && d.lastCast) || {};
+    state.cast = state.cast || {};
+    if (d && d.status) state.cast.status = d.status;
+    if (d && d.deviceName) state.cast.deviceName = d.deviceName;
+    if (lc.token) state.cast.lastCast = lc;
+    const t = currentTrack();
+    const dur = Number(lc.durationMs) || Number(t && t.durationMs) || 0;
+    state.castSync = {
+      token: lc.token || '', trackId: lc.trackId || trackId, posBase: 0, at: Date.now(), playing: true,
+      durationMs: dur, fails: 0, ended: false, pushSeq: seq,
+    };
+    if (d && d.status && typeof d.status.volume === 'number' && d.status.volume >= 0 && state.speakerVol == null) {
+      state.speakerVol = d.status.volume;
+      syncVolumeUi();
+      syncMute();
     }
+    castFlagSave(lc.token, lc.trackId || trackId);
+  }
+  /** 状态轮询：每 ~1 秒问一次 /api/v1/cast/live，把音箱的真实状态、进度套回播放器 */
+  function castStartSync(delayMs) {
+    if (!state.castOn) return;
+    clearTimeout(state.castTimer);
+    const tickId = ++state.castTickSeq;
+    const gen = state.castGen;
+    const alive = () => state.castOn && gen === state.castGen && tickId === state.castTickSeq;
+    const schedule = (ms) => { if (!alive()) return; clearTimeout(state.castTimer); state.castTimer = setTimeout(tick, ms); };
+    const tick = async () => {
+      if (!alive()) return;
+      const cs = state.castSync;
+      if (!cs || !cs.token) { schedule(300); return; }
+      const token = cs.token;
+      let d;
+      try { d = await api('/api/v1/cast/live'); }
+      catch (e) {
+        if (!alive()) return;
+        const c2 = state.castSync;
+        if (!c2 || c2.token !== token) { schedule(400); return; }
+        c2.fails = (c2.fails || 0) + 1;
+        if (c2.fails >= 4) { castFallbackToLocal('连接小爱音箱失败，已切回本机播放', null, { autoplay: true }); return; }
+        schedule(1500); return;
+      }
+      if (!alive()) return;
+      const cur = state.castSync;
+      if (!cur || cur.token !== token) { schedule(400); return; }
+      const lc = d.lastCast || ((state.cast && state.cast.lastCast) || {});
+      if (d.lastCast && d.lastCast.token && d.lastCast.token !== token) { schedule(500); return; }
+      cur.fails = 0;
+      if (state.cast) { state.cast.status = d.status || state.cast.status; if (d.lastCast) state.cast.lastCast = d.lastCast; }
+      const keep = castApplyLive(d.status || {}, lc);
+      if (!alive() || !keep) return;
+      schedule((state.castSync && state.castSync.playing) ? 900 : 1800);
+    };
+    state.castTimer = setTimeout(tick, delayMs == null ? 700 : delayMs);
+  }
+  /** 把一次实时探测结果套到同步状态与播放器 UI；返回 false 表示已触发自动续播/退出流转，当前轮询应让位 */
+  function castApplyLive(stt, lc) {
+    const cs = state.castSync;
+    if (!cs || !state.castOn) return false;
+    if (state.castOpPending > 0) return true; // 暂停/继续指令在途：保持乐观状态，轮询稍后再校准
+    const now = Date.now();
+    const dur = castTrackDurMs();
+    const playState = Number(stt.status);
+    if (typeof stt.volume === 'number' && stt.volume >= 0 && !state.castVolTimer && now - (state.castVolAt || 0) > 1200 && state.speakerVol !== stt.volume) {
+      state.speakerVol = stt.volume;
+      syncVolumeUi();
+      syncMute();
+    }
+    const ours = !!(stt.playing && stt.isOurs);
+    const pausedByUser = playState === 2;
+    const startedAt = Number(lc.startedAt) || 0;
+    const grace = startedAt > 0 && now - startedAt < 4500; // 刚推流：音箱起播有缓冲
+    const reportedPos = Number(stt.positionMs) > 0 ? Number(stt.positionMs) : 0;
+    const atEndByPos = dur > 0 && reportedPos >= dur - 1500;
+    const pastEnd = dur > 0 && startedAt > 0 && now >= startedAt + dur - 2000;
+
+    if (ours) {
+      const stalled = dur > 0 && startedAt > 0 && now - startedAt > dur + 6000;
+      if (stalled) return castDoEnded(lc);
+      cs.posBase = reportedPos > 0 ? reportedPos : castPosMs();
+      cs.at = now;
+      cs.playing = true;
+    } else if (pausedByUser) {
+      cs.posBase = reportedPos > 0 ? reportedPos : castPosMs();
+      cs.at = now;
+      cs.playing = false;
+    } else if (stt.playing && !stt.isOurs) {
+      // 音箱开始播其它内容（语音点播 / 其它 App）：退出流转，本机接着放
+      castFallbackToLocal('小爱音箱开始播放其它内容，已切回本机播放', null, { autoplay: true });
+      return false;
+    } else {
+      // 空闲 / 已停止
+      if (grace && cs.playing) {
+        // 还在起播缓冲
+      } else if (pastEnd || atEndByPos) {
+        return castDoEnded(lc);
+      } else {
+        // 被语音或音箱按键提前停掉：停在流转模式里的「已暂停」，等用户按播放或取消推送
+        cs.posBase = reportedPos > 0 ? reportedPos : castPosMs();
+        cs.at = now;
+        cs.playing = false;
+      }
+    }
+    castSetPlayingUi(!!cs.playing);
+    castPaintProgress();
+    return true;
+  }
+  /** 这一首自然放完：按播放模式自动续播下一首（规则与本地 nextTrack(true) 一致） */
+  function castDoEnded(lc) {
+    if (!state.castOn) return false;
+    const token = (lc && lc.token) || '';
+    if (token && state.castEndedToken === token) return true;
+    state.castEndedToken = token;
+    const q = state.queue;
+    if (!q.length) { if (state.castSync) state.castSync.playing = false; castSetPlayingUi(false); return false; }
+    if (state.playMode === 'one') { castPlayIndex(state.qIndex); return false; }
+    if (q.length <= 1) { roamPlay(true); return false; }
+    if (state.playMode === 'shuffle') { castPlayIndex(pickShuffleIndex()); return false; }
+    castPlayIndex(state.qIndex + 1 < q.length ? state.qIndex + 1 : 0);
+    return false;
+  }
+  function castGoNext() {
+    if (!state.queue.length) return;
+    if (state.queue.length <= 1 && state.playMode !== 'one') { roamPlay(true); return; }
+    if (state.playMode === 'shuffle') { castPlayIndex(pickShuffleIndex()); return; }
+    castPlayIndex(state.qIndex + 1 < state.queue.length ? state.qIndex + 1 : 0);
+  }
+  function castGoPrev() {
+    if (!state.queue.length) return;
+    if (state.playMode === 'shuffle') { castPlayIndex(pickShuffleIndex()); return; }
+    castPlayIndex(state.qIndex - 1 >= 0 ? state.qIndex - 1 : state.queue.length - 1);
+  }
+  /** 流转模式下切换曲目：本机 audio 继续静音不动，只把新曲推给音箱并更新播放器 UI */
+  async function castPlayIndex(index) {
+    const list = state.queue;
+    if (index < 0 || index >= list.length) return;
+    const t = list[index];
+    state.qIndex = index;
+    state.pendingSeek = 0;
+    state.lastPosSave = 0;
+    setProgress(0);
+    resetTonearm();
+    applyNowPlaying(t);
+    const seq = ++state.castPushSeq;
+    const gen = state.castGen;
+    state.castEndedToken = '';
+    state.castSync = { token: '', trackId: t.id, posBase: 0, at: Date.now(), playing: true, durationMs: Number(t.durationMs) || 0, fails: 0, ended: false, pushSeq: seq };
+    castSetPlayingUi(true);
+    castPaintProgress();
+    try {
+      const d = await api('/api/v1/cast/play', { method: 'POST', body: { trackId: t.id } });
+      if (!state.castOn || gen !== state.castGen || seq !== state.castPushSeq) return;
+      castAdoptPush(d, t.id, seq);
+      castSetPlayingUi(true);
+      castPaintProgress();
+      castStartSync();
+      if (d && d.transcode) toast('已转为 ' + String(d.format).toUpperCase() + ' 并推送到小爱音箱');
+    } catch (e) {
+      if (!state.castOn || gen !== state.castGen || seq !== state.castPushSeq) return;
+      toast('推送到小爱失败：' + e.message);
+      if (state.castSync) { state.castSync.playing = false; state.castSync.token = ''; }
+      castSetPlayingUi(false);
+      castPaintProgress();
+    }
+  }
+  /** 弹出的小气泡里点一下音箱：把当前曲推送到小爱，进入流转模式 */
+  async function startCastPush() {
+    const t = currentTrack();
+    if (!t) { toast('还没有播放中的歌曲，先从曲库点一首歌'); return; }
+    const c = state.cast || {};
+    if (!c.loggedIn) { toast(c.configured || c.account ? '小米账号登录已失效，请到「设置 → 小爱音箱」重新登录或扫码' : '请先到「设置 → 小爱音箱」扫码绑定小米账号'); return; }
+    if (!c.deviceName) { toast('还没有选择音箱，请先到「设置 → 小爱音箱」选一台小爱音箱'); return; }
+    closeCastPop();
+    const wasLocalPlaying = !audio.paused;
+    const localPos = Number(audio.currentTime) || 0;
+    const already = state.castOn;
+    if (!already) {
+      castEnterMode();
+      if (!audio.paused) audio.pause();
+    }
+    const seq = ++state.castPushSeq;
+    const gen = ++state.castGen;
+    state.castEndedToken = '';
+    state.castSync = { token: '', trackId: t.id, posBase: 0, at: Date.now(), playing: true, durationMs: Number(t.durationMs) || 0, fails: 0, ended: false, pushSeq: seq };
+    setProgress(0);
+    $('plCur').textContent = '00:00';
+    $('npcCur').textContent = '00:00';
+    castSetPlayingUi(true);
+    castPaintProgress();
+    try {
+      const d = await api('/api/v1/cast/play', { method: 'POST', body: { trackId: t.id } });
+      if (!state.castOn || gen !== state.castGen || seq !== state.castPushSeq) return;
+      castAdoptPush(d, t.id, seq);
+      castSetPlayingUi(true);
+      castPaintProgress();
+      castStartSync();
+      toast('已推送到「' + ((d && d.deviceName) || c.deviceName || '小爱音箱') + '」：' + t.title + (d && d.transcode ? '（已转为 ' + String(d.format).toUpperCase() + '）' : ''));
+    } catch (e) {
+      if (gen !== state.castGen) return;
+      // 推送失败：若这是从本机发起的，退回本机原来的进度
+      if (!already) castFallbackToLocal('推送到小爱失败：' + e.message, localPos, { autoplay: wasLocalPlaying });
+      else { toast('推送到小爱失败：' + e.message); if (state.castSync) { state.castSync.playing = false; state.castSync.token = ''; } castSetPlayingUi(false); }
+    }
+  }
+  /** 流转模式下的播放/暂停按钮：发给音箱 */
+  async function castTogglePlay() {
+    if (!state.castOn) return;
+    const cs = state.castSync;
+    if (!cs) return;
+    if (!cs.token) { castPlayIndex(state.qIndex); return; } // 上次推送没成功：重推当前曲
+    const wasPlaying = !!cs.playing;
+    const target = !wasPlaying;
+    const seq = (state.castOpSeq = (state.castOpSeq || 0) + 1);
+    state.castOpPending = (state.castOpPending || 0) + 1;
+    if (wasPlaying) { cs.posBase = castPosMs(); cs.at = Date.now(); }
+    else { cs.at = Date.now(); }
+    cs.playing = target;
+    castSetPlayingUi(target);
+    castPaintProgress();
+    try {
+      const d = await api('/api/v1/cast/' + (wasPlaying ? 'pause' : 'resume'), { method: 'POST' });
+      if (state.castOn && state.castSync === cs && seq === state.castOpSeq) {
+        const stt = (d && d.status) || {};
+        if (state.cast) state.cast.status = stt;
+        // 指令已被云端受理即视为生效（部分型号探测有延迟/不回位置），真实状态由随后的轮询校准
+        cs.playing = target;
+        cs.at = Date.now();
+        if (Number(stt.positionMs) > 0) cs.posBase = Number(stt.positionMs);
+        castSetPlayingUi(cs.playing);
+        castPaintProgress();
+      }
+    } catch (e) {
+      if (state.castOn && state.castSync === cs && seq === state.castOpSeq) {
+        cs.playing = wasPlaying;
+        cs.at = Date.now();
+        castSetPlayingUi(wasPlaying);
+        toast('控制小爱音箱失败：' + e.message);
+      }
+    } finally {
+      state.castOpPending = Math.max(0, (state.castOpPending || 1) - 1);
+      if (state.castOn && state.castSync === cs && seq === state.castOpSeq) castStartSync(900);
+    }
+  }
+  /** 本机从指定进度装载并播放当前曲（取消推送 / 音箱被占用 / 推送失败时用） */
+  function localResumeTrack(t, posMs, autoplay) {
+    state.transcodeTried = '';
+    state.pendingSeek = 0;
+    state.lastPosSave = 0;
+    const dur = Number(t.durationMs) || 0;
+    setProgress(dur > 0 ? Math.min(1, Math.max(0, posMs / dur)) : 0);
+    $('plCur').textContent = fmtTime(posMs / 1000);
+    $('npcCur').textContent = fmtClock(posMs / 1000);
+    if (dur > 0) { $('plDur').textContent = fmtTime(dur / 1000); $('npcDur').textContent = fmtClock(dur / 1000); }
+    resetTonearm();
+    if (state.localLoadedId !== t.id) { audio.src = streamUrl(t); state.localLoadedId = t.id; }
+    let done = false;
+    const apply = () => {
+      if (done) return; done = true;
+      try {
+        const d = isFinite(audio.duration) ? audio.duration : dur / 1000;
+        if (posMs > 1000 && d > 0) audio.currentTime = Math.min(Math.max(0, d - 0.3), posMs / 1000);
+      } catch (e) { /* ignore */ }
+      if (autoplay) {
+        audio.play().then(() => { state.playing = true; setPlayIcon(true); syncDiscSpin(); }).catch((err) => { if (err && err.name === 'NotSupportedError') return; toast('播放失败：' + (err.message || err)); });
+      } else { state.playing = false; setPlayIcon(false); syncDiscSpin(); }
+      updateLyricHighlight(true);
+    };
+    if (audio.readyState >= 1) apply(); else audio.addEventListener('loadedmetadata', apply, { once: true });
+  }
+  /** 退出流转并把本机播放接回来（取消推送 / 音箱被占用 / 连接失败 / 推送失败共用） */
+  function castFallbackToLocal(message, posOverrideMs, opts) {
+    opts = opts || {};
+    if (!state.castOn) return;
+    const t = currentTrack();
+    const pos = typeof posOverrideMs === 'number' ? posOverrideMs : castPosMs();
+    castLeaveMode();
+    closeCastPop();
+    if (message) toast(message);
+    if (t) localResumeTrack(t, pos, opts.autoplay !== false);
+  }
+  /** 再点一下流转按钮：停止小爱播放并清掉流转会话，本机从当前进度继续播放 */
+  async function cancelCastToLocal() {
+    if (!state.castOn) return;
+    const t = currentTrack();
+    const pos = castPosMs();
+    castLeaveMode();
+    closeCastPop();
+    try {
+      const d = await api('/api/v1/cast/stop', { method: 'POST' });
+      if (state.cast) { state.cast.lastCast = null; state.cast.status = (d && d.status) || state.cast.status; }
+    } catch (e) {
+      if (state.cast) { state.cast.lastCast = null; }
+    }
+    paintCastButtons();
+    if (t) {
+      localResumeTrack(t, pos, true);
+      toast('已取消推送，本机从 ' + fmtClock(pos / 1000) + ' 继续播放');
+    } else {
+      castSetPlayingUi(false);
+    }
+  }
+  /** 页面刷新/重新登录后接管仍在进行的流转（本机保持静音，继续同步/控制音箱） */
+  async function tryRestoreCastMode() {
+    const f = castFlagRead();
+    if (!f || !f.token) return;
+    const c = state.cast;
+    const cur = currentTrack();
+    if (!c || !c.loggedIn || !c.lastCast || c.lastCast.token !== f.token || !cur || cur.id !== c.lastCast.trackId) { castFlagClear(); return; }
+    let live = null;
+    try { live = await api('/api/v1/cast/live'); } catch (e) { castFlagClear(); return; }
+    const stt = (live && live.status) || {};
+    const lc = (live && live.lastCast) || c.lastCast;
+    const now = Date.now();
+    const dur = Number(lc.durationMs) || 0;
+    const ours = !!(stt.playing && stt.isOurs);
+    const pausedOurs = Number(stt.status) === 2;
+    const nearEnd = dur > 0 && Number(lc.startedAt) > 0 && now < Number(lc.startedAt) + dur + 8000;
+    if (!(ours || pausedOurs || nearEnd)) { castFlagClear(); return; }
+    if (!audio.paused) audio.pause();
+    castEnterMode();
+    state.cast.status = stt;
+    state.cast.lastCast = lc;
+    const playing = ours || (stt.status !== 2 && nearEnd && Number(stt.status) !== 0);
+    state.castSync = {
+      token: lc.token, trackId: cur.id,
+      posBase: Number(stt.positionMs) > 0 ? Number(stt.positionMs) : Math.max(0, Math.min(dur || 1e12, now - (Number(lc.startedAt) || now))),
+      at: now, playing, durationMs: dur, fails: 0, ended: false,
+    };
+    castSetPlayingUi(playing);
+    castStartSync(500);
+    castPaintProgress();
+  }
+  function closeCastPop() {
+    const pop = $('castPop');
+    if (pop) { pop.hidden = true; pop.innerHTML = ''; }
+    state.castPopOpen = false;
+  }
+  function openCastPop(anchor) {
+    const c = state.cast || {};
+    if (!c.loggedIn) { toast(c.configured || c.account ? '小米账号登录已失效，请到「设置 → 小爱音箱」重新登录或扫码' : '请先到「设置 → 小爱音箱」扫码绑定小米账号'); return; }
+    if (!c.deviceName) { toast('还没有选择音箱，请先到「设置 → 小爱音箱」选一台小爱音箱'); return; }
+    const pop = $('castPop');
+    if (!pop || !anchor) return;
+    const t = currentTrack();
+    pop.innerHTML = '<button type="button" class="cast-pop-item" id="castPopItem" aria-label="推送到 ' + esc(c.deviceName) + '">'
+      + '<span class="cast-pop-ic" aria-hidden="true">' + ICON('speaker') + '</span>'
+      + '<span class="cast-pop-tx"><b>' + esc(c.deviceName) + '</b><i>' + (t ? '点一下，把当前歌曲推送到这台小爱' : '先从曲库点一首歌，再推送到这台小爱') + '</i></span>'
+      + '</button>';
+    pop.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    const pw = pop.offsetWidth || 252, ph = pop.offsetHeight || 64;
+    let left = r.left + r.width / 2 - pw / 2;
+    left = Math.max(12, Math.min(window.innerWidth - pw - 12, left));
+    let top = r.top - ph - 10;
+    if (top < 12) top = Math.min(window.innerHeight - ph - 12, r.bottom + 10);
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+    state.castPopOpen = true;
+    const item = $('castPopItem');
+    if (item) {
+      item.focus({ preventScroll: true });
+      item.addEventListener('click', () => { closeCastPop(); startCastPush(); });
+    }
+  }
+  /** 流转按钮：未推送 → 弹「音箱图标 + 名称」小气泡，点一下即推送；推送中 → 再点一下取消推送并恢复本机播放 */
+  function openCastPanel(ev) {
+    const raw = ev && (ev.currentTarget || ev.target);
+    const anchor = raw && raw.closest ? (raw.closest('#npcCast, #plCast') || raw) : raw;
+    if (state.castOn) { closeCastPop(); cancelCastToLocal(); return; }
+    if (state.castPopOpen) { closeCastPop(); return; }
+    openCastPop(anchor || $('npcCast'));
   }
   function openPlayer() {
     const pv = $('playerView');
@@ -909,6 +1279,9 @@
   }
   function logout(silent) {
     if (state.queue.length) { savePlaybackPos(); savePlaybackState(); }
+    // 退出登录：退出流转模式并让小爱停止播放（不再把本机接回来）
+    if (state.castOn) { api('/api/v1/cast/stop', { method: 'POST' }).catch(() => {}); castLeaveMode(); }
+    closeCastPop();
     if (!silent && state.token) { api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {}); }
     state.token = '';
     state.user = null;
@@ -927,8 +1300,6 @@
     state.lyricsCache.clear();
     state.viewCache = {};
     state.cast = null;
-    clearTimeout(state.castTimer);
-    document.querySelectorAll('#npcCast, #plCast').forEach((b) => { b.classList.remove('is-on'); b.setAttribute('aria-pressed', 'false'); });
     resetPlayerUi();
     showLogin();
   }
@@ -944,7 +1315,8 @@
     await setView('home');
     refreshScanStatus();
     watchEnrich();
-    refreshCastUi();
+    await refreshCastUi();
+    await tryRestoreCastMode();
   }
 
   // 左侧「我的专辑」= 当前账号最近听过的专辑：按播放历史（最近播放在前）去重专辑取前 5 张，每切一首歌自动更新；
@@ -1873,7 +2245,7 @@
   }
 
   function syncMute() {
-    const muted = audio.muted;
+    const muted = state.castOn ? (state.speakerVol === 0) : audio.muted;
     [['btnVol', 'npc'], ['plMute', 'pl']].forEach(([id]) => {
       const b = $(id);
       if (!b) return;
@@ -1883,10 +2255,15 @@
       b.setAttribute('aria-label', b.title);
     });
   }
+  function toggleMute() {
+    if (state.castOn) { castToggleMute(); return; }
+    audio.muted = !audio.muted;
+    syncMute();
+  }
 
-  /* 音量：右栏、播放页、设置页三处滑杆共用同一份偏好并持久化 */
+  /* 音量：右栏、播放页、设置页三处滑杆共用同一份偏好并持久化；流转模式下显示/调节的是小爱音箱的音量 */
   function syncVolumeUi() {
-    const v = state.prefs.volume;
+    const v = (state.castOn && state.speakerVol != null) ? state.speakerVol : state.prefs.volume;
     ['volume', 'npVol', 'setVol'].forEach((id) => {
       const el = $(id);
       if (!el) return;
@@ -1900,6 +2277,7 @@
     let v = Math.round(Number(raw));
     if (!isFinite(v)) v = 100;
     v = Math.max(0, Math.min(100, v));
+    if (state.castOn) { castSetVolume(v); return; }
     state.prefs.volume = v;
     audio.volume = v / 100;
     audio.muted = false;
@@ -1934,7 +2312,7 @@
     const t = currentTrack();
     if (!uid || !t) return;
     try {
-      const pos = Number(audio.currentTime) || 0;
+      const pos = state.castOn ? (castPosMs() / 1000) : (Number(audio.currentTime) || 0);
       localStorage.setItem(pbPosKey(uid), JSON.stringify({ id: t.id, t: Math.max(0, pos) }));
       state.lastPosSave = pos;
     } catch (e) { /* ignore */ }
@@ -1987,6 +2365,7 @@
     resetTonearm();
     setProgress(0);
     audio.src = streamUrl(t);
+    state.localLoadedId = t.id;
     $('npcTitle').textContent = t.title;
     $('npcArtist').textContent = [t.artist, t.album].filter(Boolean).join(' · ') || '未知艺术家';
     $('npcCur').textContent = '00:00';
@@ -2039,6 +2418,7 @@
   }
   function seekBy(delta) {
     if (!state.queue.length) return;
+    if (state.castOn) { toast('小爱音箱播放时暂不支持拖动进度'); return; }
     try {
       const d = isFinite(audio.duration) ? audio.duration : 0;
       const next = Math.max(0, Math.min(d || 1e9, (Number(audio.currentTime) || 0) + delta));
@@ -2055,18 +2435,8 @@
     savePlaybackQueue(); // 队列整体变化时才序列化整个队列
   }
 
-  function playIndex(index) {
-    const list = state.queue;
-    if (index < 0 || index >= list.length) return;
-    state.qIndex = index;
-    const t = list[index];
-    state.transcodeTried = '';
-    state.pendingSeek = 0;
-    state.lastPosSave = 0;
-    setProgress(0);
-    resetTonearm();
-    audio.src = streamUrl(t);
-    audio.play().then(() => { state.playing = true; setPlayIcon(true); }).catch((err) => { if (err && err.name === 'NotSupportedError') return; toast('播放失败：' + (err.message || err)); });
+  /* 切歌后的播放器信息刷新（标题/歌手/封面/歌词/历史/标题栏/高亮/持久化）：本机播放与流转模式共用 */
+  function applyNowPlaying(t) {
     $('npcTitle').textContent = t.title;
     $('npcArtist').textContent = [t.artist, t.album].filter(Boolean).join(' · ') || '未知艺术家';
     $('npcCur').textContent = '00:00';
@@ -2088,6 +2458,23 @@
     if (railBox && railBox.dataset.first !== t.albumId) loadRailAlbums();
     refreshPlayingHighlight();
     savePlaybackState();
+  }
+
+  function playIndex(index) {
+    const list = state.queue;
+    if (index < 0 || index >= list.length) return;
+    if (state.castOn) { castPlayIndex(index); return; } // 流转模式：点歌/播放全部/漫游都改成推给音箱
+    state.qIndex = index;
+    const t = list[index];
+    state.transcodeTried = '';
+    state.pendingSeek = 0;
+    state.lastPosSave = 0;
+    setProgress(0);
+    resetTonearm();
+    audio.src = streamUrl(t);
+    state.localLoadedId = t.id;
+    audio.play().then(() => { state.playing = true; setPlayIcon(true); }).catch((err) => { if (err && err.name === 'NotSupportedError') return; toast('播放失败：' + (err.message || err)); });
+    applyNowPlaying(t);
     savePlaybackPos();
     preloadNextTrack();
   }
@@ -2101,6 +2488,7 @@
 
   function togglePlay() {
     if (!state.queue.length) return;
+    if (state.castOn) { castTogglePlay(); return; } // 流转模式：播放/暂停发给小爱音箱
     if (audio.paused) audio.play().catch((e) => toast('播放失败：' + (e.message || e)));
     else audio.pause();
   }
@@ -2112,6 +2500,11 @@
   }
   function nextTrack(fromEnded) {
     if (!state.queue.length) return;
+    if (state.castOn) { // 流转模式：下一首/自然播完都由音箱接着放
+      if (fromEnded) castDoEnded((state.cast && state.cast.lastCast) || {});
+      else castGoNext();
+      return;
+    }
     if (state.playMode === 'one' && fromEnded) {
       audio.currentTime = 0;
       audio.play().catch((e) => toast('播放失败：' + (e.message || e)));
@@ -2124,6 +2517,12 @@
   }
   function prevTrack() {
     if (!state.queue.length) return;
+    if (state.castOn) { // 流转模式：播放超过 3 秒 = 从头重放当前曲；否则上一首
+      const cs = state.castSync;
+      if (!cs || !cs.token || castPosMs() > 3000) castPlayIndex(state.qIndex);
+      else castGoPrev();
+      return;
+    }
     if (audio.currentTime > 3) { audio.currentTime = 0; updateLyricHighlight(true); return; }
     if (state.playMode === 'shuffle') { playIndex(pickShuffleIndex()); return; }
     playIndex(state.qIndex - 1 >= 0 ? state.qIndex - 1 : state.queue.length - 1);
@@ -2205,7 +2604,7 @@
     $('npcNext').addEventListener('click', () => nextTrack(false));
     $('npcRepeat').addEventListener('click', cyclePlayMode);
     $('npcFav').addEventListener('click', () => { const t = currentTrack(); if (t) toggleFav(t.id, null); });
-    $('btnVol').addEventListener('click', () => { audio.muted = !audio.muted; syncMute(); });
+    $('btnVol').addEventListener('click', toggleMute);
     // 首页右栏「正在播放」卡的播放列表按钮：就在首页拉出队列抽屉，不跳转播放页（进播放页用右上角展开按钮 npcOpen）
     $('npcQueue').addEventListener('click', () => {
       if (state.sheet === 'queue') { closeSheet(); return; }
@@ -2292,35 +2691,28 @@
     $('plFavBtn').addEventListener('click', () => { const t = currentTrack(); if (t) toggleFav(t.id, null); });
     $('plCast').addEventListener('click', openCastPanel);
     $('plSheetBody').addEventListener('click', (e) => {
-      const castBtn = e.target.closest('[data-cast-act]');
-      if (castBtn) { handleCastAction(castBtn.dataset.castAct, castBtn); return; }
       const qi = e.target.closest('[data-q]');
       if (qi) playIndex(Number(qi.dataset.q));
     });
-    $('plSheetBody').addEventListener('input', (e) => {
-      if (e.target && e.target.id === 'castVol') { const vv = $('castVolVal'); if (vv) vv.textContent = e.target.value; }
+    document.addEventListener('click', (e) => {
+      if (!state.castPopOpen) return;
+      if (e.target.closest && (e.target.closest('#castPop') || e.target.closest('#npcCast, #plCast'))) return;
+      closeCastPop();
     });
-    $('plSheetBody').addEventListener('change', async (e) => {
-      if (e.target && e.target.id === 'castVol') {
-        const v = Number(e.target.value);
-        try {
-          await api('/api/v1/cast/volume', { method: 'POST', body: { volume: v } });
-          if (state.cast && state.cast.status) state.cast.status.volume = v;
-        } catch (err) { toast(err.message); }
-      }
-    });
+    window.addEventListener('resize', () => { if (state.castPopOpen) closeCastPop(); });
     $('plSheetBody').addEventListener('scroll', () => {
       if (state.sheet !== 'queue' || state.queue.length <= 40) return;
       if (state.qRaf) return;
       state.qRaf = requestAnimationFrame(() => { state.qRaf = 0; renderQueueWindow(false); });
     });
     $('plProgress').addEventListener('input', () => {
+      if (state.castOn) { toast('小爱音箱播放时暂不支持拖动进度'); castPaintProgress(); return; }
       const v = Number($('plProgress').value) / 1000;
       $('plProgress').style.setProperty('--pct', (v * 100).toFixed(1) + '%');
       if (audio.duration > 0) { audio.currentTime = v * audio.duration; updateLyricHighlight(true); }
     });
     $('volume').addEventListener('input', (e) => setVolume(e.target.value));
-    $('plMute').addEventListener('click', () => { audio.muted = !audio.muted; syncMute(); });
+    $('plMute').addEventListener('click', toggleMute);
 
     document.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
@@ -2330,6 +2722,7 @@
         return;
       }
       if (e.key === 'Escape') {
+        if (state.castPopOpen) { closeCastPop(); return; }
         if (state.sheet) { closeSheet(); return; }
         if (state.playerOpen) { closePlayer(); return; }
         if (!$('userMenu').classList.contains('hidden')) { closeUserMenu(); return; }
@@ -2355,8 +2748,8 @@
     });
     window.addEventListener('pagehide', () => { if (state.queue.length) savePlaybackPos(); });
 
-    audio.addEventListener('play', () => { state.playing = true; setPlayIcon(true); syncDiscSpin(); });
-    audio.addEventListener('pause', () => { state.playing = false; setPlayIcon(false); syncDiscSpin(); savePlaybackPos(); });
+    audio.addEventListener('play', () => { if (state.castOn) return; state.playing = true; setPlayIcon(true); syncDiscSpin(); });
+    audio.addEventListener('pause', () => { if (state.castOn) return; state.playing = false; setPlayIcon(false); syncDiscSpin(); savePlaybackPos(); });
     audio.addEventListener('ended', () => nextTrack(true));
     audio.addEventListener('error', () => {
       const t = currentTrack();
@@ -2379,6 +2772,7 @@
       $('npcDur').textContent = fmtClock(audio.duration);
     });
     audio.addEventListener('timeupdate', () => {
+      if (state.castOn) return; // 流转模式下进度由 castPaintProgress 按音箱位置驱动
       $('plCur').textContent = fmtTime(audio.currentTime);
       $('npcCur').textContent = fmtClock(audio.currentTime);
       const ae = document.activeElement;
@@ -2402,11 +2796,12 @@
       try {
         navigator.mediaSession.setActionHandler('previoustrack', prevTrack);
         navigator.mediaSession.setActionHandler('nexttrack', () => nextTrack(false));
-        navigator.mediaSession.setActionHandler('play', () => audio.play());
-        navigator.mediaSession.setActionHandler('pause', () => audio.pause());
+        navigator.mediaSession.setActionHandler('play', () => { if (state.castOn) castTogglePlay(); else audio.play().catch(() => {}); });
+        navigator.mediaSession.setActionHandler('pause', () => { if (state.castOn) castTogglePlay(); else audio.pause(); });
         navigator.mediaSession.setActionHandler('seekbackward', () => seekBy(-10));
         navigator.mediaSession.setActionHandler('seekforward', () => seekBy(10));
         navigator.mediaSession.setActionHandler('seekto', (d) => {
+          if (state.castOn) return;
           if (d && typeof d.seekTime === 'number' && isFinite(audio.duration)) {
             audio.currentTime = Math.max(0, Math.min(audio.duration, d.seekTime));
             updateLyricHighlight(true);

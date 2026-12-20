@@ -127,6 +127,7 @@ async fn main() -> anyhow::Result<()> {
         cfg: Arc::new(cfg.clone()),
         db,
         scan: Arc::new(Mutex::new(ScanStatus::default())),
+        scan_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         data_dir: data_dir.clone(),
     };
 

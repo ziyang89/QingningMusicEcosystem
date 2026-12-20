@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use lofty::prelude::*;
 use lofty::probe::Probe;
@@ -28,6 +29,10 @@ const DIR_COVER_NAMES: &[&str] = &[
 const UNKNOWN_ARTIST: &str = "未知歌手";
 const UNKNOWN_ALBUM: &str = "未知专辑";
 const MAX_COVER_BYTES: usize = 16 * 1024 * 1024;
+/// 用户取消扫描时返回给状态机的固定文案
+const CANCELLED: &str = "已取消扫描";
+/// 单个文件调用 ffprobe 兜底解析的超时，避免坏文件把整次扫描卡死
+const FFPROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,7 +42,13 @@ pub struct ScanStatus {
     pub finished_at: i64,
     pub roots: Vec<String>,
     pub total_found: i64,
+    /// 待解析文件数（本轮需要解析标签的文件；未变化的会被跳过）
+    pub to_parse: i64,
     pub processed: i64,
+    /// 当前阶段：walk（遍历目录）/ parse（解析标签）/ write（写入曲库）/ 空（结束）
+    pub stage: String,
+    /// 当前正在处理的文件（仅文件名，供界面滚动显示）
+    pub current: String,
     pub added: i64,
     pub updated: i64,
     pub moved: i64,
@@ -55,7 +66,10 @@ impl Default for ScanStatus {
             finished_at: 0,
             roots: Vec::new(),
             total_found: 0,
+            to_parse: 0,
             processed: 0,
+            stage: String::new(),
+            current: String::new(),
             added: 0,
             updated: 0,
             moved: 0,
@@ -205,15 +219,45 @@ fn pid_of(p: &Parsed) -> String {
 }
 
 fn probe_fallback(p: &Path, ffprobe: &str) -> Option<Parsed> {
-    let out = std::process::Command::new(ffprobe)
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(ffprobe)
         .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
         .arg(p)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok()?;
-    if !out.status.success() {
+    // 带超时等待：坏文件或异常磁盘可能让 ffprobe 永远不返回
+    let deadline = Instant::now() + FFPROBE_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    tracing::warn!("ffprobe 超过 {} 秒未返回，已跳过：{}", FFPROBE_TIMEOUT.as_secs(), path_string(p));
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
         return None;
     }
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let mut stdout = Vec::new();
+    if let Some(mut so) = child.stdout.take() {
+        let _ = so.read_to_end(&mut stdout);
+    }
+    let v: serde_json::Value = serde_json::from_slice(&stdout).ok()?;
     let fmt = &v["format"];
     let ext = ext_lower(p);
     let mut r = Parsed {
@@ -472,6 +516,18 @@ pub fn get_status(state: &AppState) -> ScanStatus {
     state.scan.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
+/// 请求停止正在进行的扫描（扫描线程会在下一个检查点中止）
+pub fn cancel_scan(state: &AppState) -> bool {
+    let scanning = {
+        let st = state.scan.lock().unwrap_or_else(|e| e.into_inner());
+        st.state == "scanning"
+    };
+    if scanning {
+        state.scan_cancel.store(true, Ordering::SeqCst);
+    }
+    scanning
+}
+
 /// 启动一次后台扫描（已在扫描中则忽略），返回是否成功启动
 pub fn spawn_scan(state: AppState) -> bool {
     {
@@ -480,16 +536,40 @@ pub fn spawn_scan(state: AppState) -> bool {
             return false;
         }
         let roots: Vec<String> = state.cfg.music_dirs.iter().map(|p| path_string(p)).collect();
-        *st = ScanStatus { state: "scanning".into(), started_at: now_secs(), roots, message: "正在扫描曲库…".into(), ..Default::default() };
+        *st = ScanStatus {
+            state: "scanning".into(),
+            started_at: now_secs(),
+            roots,
+            stage: "walk".into(),
+            message: "正在扫描曲库…".into(),
+            ..Default::default()
+        };
     }
+    state.scan_cancel.store(false, Ordering::SeqCst);
     tokio::task::spawn_blocking(move || {
-        let res = run_scan_sync(&state);
+        // 扫描过程用 catch_unwind 包住：即使某个古怪文件让解析库 panic，也要把状态从 scanning 收尾掉，不能永远卡在「扫描中」
+        let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_scan_sync(&state))) {
+            Ok(r) => r,
+            Err(p) => {
+                let msg = if let Some(s) = p.downcast_ref::<&str>() {
+                    (*s).to_string()
+                } else if let Some(s) = p.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "未知异常".into()
+                };
+                Err(format!("扫描过程中出现异常：{msg}"))
+            }
+        };
         let mut st = state.scan.lock().unwrap_or_else(|e| e.into_inner());
         st.finished_at = now_secs();
+        st.stage.clear();
+        st.current.clear();
         match res {
             Ok(s) => {
                 st.state = "done".into();
                 st.total_found = s.total_found;
+                st.to_parse = s.processed;
                 st.processed = s.processed;
                 st.added = s.added;
                 st.updated = s.updated;
@@ -503,6 +583,11 @@ pub fn spawn_scan(state: AppState) -> bool {
                 );
                 tracing::info!("{}", st.message);
             }
+            Err(e) if e == CANCELLED => {
+                st.state = "cancelled".into();
+                st.message = CANCELLED.into();
+                tracing::warn!("{}", st.message);
+            }
             Err(e) => {
                 st.state = "failed".into();
                 st.message = format!("扫描失败：{e}");
@@ -511,6 +596,14 @@ pub fn spawn_scan(state: AppState) -> bool {
         }
     });
     true
+}
+
+/// 更新扫描进度（只在状态仍是 scanning 时写，避免覆盖收尾结果）
+fn report_progress(state: &AppState, f: impl FnOnce(&mut ScanStatus)) {
+    let mut st = state.scan.lock().unwrap_or_else(|e| e.into_inner());
+    if st.state == "scanning" {
+        f(&mut st);
+    }
 }
 
 fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
@@ -529,8 +622,12 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
     let root_strings: Vec<String> = roots.iter().map(|r| path_string(r)).collect();
     let root_lower: Vec<String> = root_strings.iter().map(|s| s.to_ascii_lowercase()).collect();
 
-    // 1) 收集音频文件
+    // 1) 收集音频文件（边遍历边回报进度：total_found / current）
     let mut entries: Vec<Entry> = Vec::new();
+    report_progress(state, |st| {
+        st.stage = "walk".into();
+        st.message = "正在遍历音乐目录…".into();
+    });
     for root in &roots {
         for e in WalkDir::new(root)
             .follow_links(false)
@@ -544,6 +641,9 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
             })
             .flatten()
         {
+            if state.scan_cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED.into());
+            }
             if !e.file_type().is_file() {
                 continue;
             }
@@ -557,10 +657,22 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
             };
             let mtime = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
             entries.push(Entry { path: p.to_path_buf(), size: md.len() as i64, mtime });
+            let n = entries.len() as i64;
+            if n % 16 == 0 {
+                let name = p.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                report_progress(state, |st| {
+                    st.total_found = n;
+                    st.current = name;
+                });
+            }
         }
     }
     let total_found = entries.len() as i64;
     tracing::info!("扫描：找到 {} 个音频文件（{} 个目录）", total_found, roots.len());
+    report_progress(state, |st| {
+        st.total_found = total_found;
+        st.current.clear();
+    });
 
     // 2) 读现有索引
     let existing: HashMap<String, Existing> = state
@@ -596,29 +708,68 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
         }
     }
 
-    // 3) 并行解析
+    // 3) 并行解析（逐文件回报进度，可被「停止扫描」取消）
     let ffprobe = cfg.ffprobe.clone();
+    let total_to_parse = to_parse.len() as i64;
+    report_progress(state, |st| {
+        st.stage = "parse".into();
+        st.to_parse = total_to_parse;
+        st.processed = 0;
+        st.current.clear();
+        st.message = "正在解析标签…".into();
+    });
+    tracing::info!("扫描：待解析 {} 首，未变化跳过 {} 首", total_to_parse, skipped);
+    if state.scan_cancel.load(Ordering::SeqCst) {
+        return Err(CANCELLED.into());
+    }
     let dir_cache: Mutex<HashMap<PathBuf, Option<(Vec<u8>, String)>>> = Mutex::new(HashMap::new());
+    let done = AtomicUsize::new(0);
     let parsed: Vec<Result<(PathBuf, i64, i64, Parsed), (PathBuf, String)>> = to_parse
         .par_iter()
-        .map(|e| match parse_file(&e.path, &ffprobe) {
-            Ok(mut p) => {
-                if p.cover.is_none() {
-                    if let Some((bytes, mime)) = dir_cover(&e.path, &dir_cache) {
-                        p.cover = Some(bytes);
-                        p.cover_mime = Some(mime);
-                    }
-                }
-                Ok((e.path.clone(), e.size, e.mtime, p))
+        .map(|e| {
+            if state.scan_cancel.load(Ordering::Relaxed) {
+                return Err((e.path.clone(), CANCELLED.to_string()));
             }
-            Err(msg) => Err((e.path.clone(), msg)),
+            let r = match parse_file(&e.path, &ffprobe) {
+                Ok(mut p) => {
+                    if p.cover.is_none() {
+                        if let Some((bytes, mime)) = dir_cover(&e.path, &dir_cache) {
+                            p.cover = Some(bytes);
+                            p.cover_mime = Some(mime);
+                        }
+                    }
+                    Ok((e.path.clone(), e.size, e.mtime, p))
+                }
+                Err(msg) => Err((e.path.clone(), msg)),
+            };
+            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+            if n % 4 == 0 || n as i64 == total_to_parse {
+                let name = e.path.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                report_progress(state, |st| {
+                    st.processed = n as i64;
+                    st.current = name;
+                });
+            }
+            r
         })
         .collect();
-
+    if state.scan_cancel.load(Ordering::SeqCst) {
+        return Err(CANCELLED.into());
+    }
     let processed = parsed.len() as i64;
+    let parse_failed = parsed.iter().filter(|x| x.is_err()).count();
+    tracing::info!("扫描：解析完成 {} 首（失败 {}），开始写入曲库", processed, parse_failed);
     let mut summary = Summary { total_found, processed, skipped, ..Default::default() };
 
     // 4) 写库（单事务）
+    report_progress(state, |st| {
+        st.stage = "write".into();
+        st.processed = processed;
+        st.to_parse = processed;
+        st.current.clear();
+        st.message = "正在写入曲库…".into();
+    });
+
     let covers_dir = state.covers_dir();
     let res: rusqlite::Result<()> = state.db.call(|conn| {
         let tx = conn.transaction()?;

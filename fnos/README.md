@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.1`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.2`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
@@ -63,6 +63,12 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.2 更新记录（2026-12-20）
+
+- 扫描引擎补齐进度与可观测性：`/api/v1/library/status` 增加 `stage`（walk/parse/write）、`toParse`、`current`，`totalFound` / `processed` 在扫描过程中实时增长；设置页「同步状态」显示分阶段进度文字 + 进度条 +「停止扫描」按钮（新增 `POST /api/v1/library/scan/cancel`，状态变 `cancelled`），左栏底部同步状态也显示实时进度。
+- 扫描线程用 `catch_unwind` 包住：解析库 panic 也会把状态收尾为失败而不是永远停在「扫描中」；ffprobe 兜底解析加 15 秒超时。
+- 排查提示：如果一直停在「正在遍历目录，已发现 0 个」，说明授权目录里没有音频文件或目录不可读，去「可访问文件」确认路径；解析很慢时可在设置页点「停止扫描」后缩小音乐目录重试。
 
 ### 0.1.1 修复记录（2026-12-20）
 

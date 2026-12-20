@@ -79,7 +79,8 @@
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | POST | `/api/v1/library/scan` | 管理员 | 启动后台扫描（已在扫描则 `started=false`）→ `{ started, status }` |
-| GET | `/api/v1/library/status` | 登录 | `ScanStatus`：`state`(idle/scanning/done/failed)、`startedAt`、`finishedAt`、`roots`、`totalFound`、`processed`、`added`、`updated`、`moved`、`skipped`、`missing`、`errors`、`message` |
+| POST | `/api/v1/library/scan/cancel` | 管理员 | 请求停止正在进行的扫描（扫描线程在下一个检查点中止，状态变 `cancelled`）→ `{ cancelled, status }` |
+| GET | `/api/v1/library/status` | 登录 | `ScanStatus`：`state`(idle/scanning/done/failed/cancelled)、`startedAt`、`finishedAt`、`roots`、`totalFound`（遍历阶段实时增长）、`toParse`（本轮待解析数）、`processed`（解析阶段实时增长）、`stage`（walk/parse/write，结束后为空）、`current`（当前处理文件名）、`added`、`updated`、`moved`、`skipped`、`missing`、`errors`、`message` |
 | GET | `/api/v1/library/stats` | 登录 | `{ tracks, albums, artists, durationMs, sizeBytes, formats: [{ format, count, sizeBytes }] }`（不含缺失；`formats` 按首数降序，前端用来画「音质分布」与「本地曲库占用」） |
 
 ## 6. 与青柠客户端现有 `FnMusicApi` 的对应（P4 适配参考）

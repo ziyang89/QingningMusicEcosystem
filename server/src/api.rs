@@ -48,6 +48,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/history", get(list_history))
         .route("/api/v1/history/{track_id}", post(add_history))
         .route("/api/v1/library/scan", post(start_scan))
+        .route("/api/v1/library/scan/cancel", post(cancel_scan))
         .route("/api/v1/library/status", get(scan_status))
         .route("/api/v1/library/stats", get(stats))
 }
@@ -762,6 +763,11 @@ async fn start_scan(State(st): State<AppState>, _admin: AdminUser) -> AppResult<
     let started = library::spawn_scan(st.clone());
     let status = library::get_status(&st);
     Ok(ok(json!({ "started": started, "status": status })))
+}
+
+async fn cancel_scan(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    let cancelled = library::cancel_scan(&st);
+    Ok(ok(json!({ "cancelled": cancelled, "status": library::get_status(&st) })))
 }
 
 async fn scan_status(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {

@@ -600,6 +600,12 @@
   function updateSyncText(s) {
     const el = $('syncText');
     if (!el) return;
+    if (s && s.state === 'scanning') {
+      if (s.stage === 'parse') el.textContent = '正在解析 ' + fmtNum(s.processed || 0) + ' / ' + fmtNum(s.toParse || 0);
+      else if (s.stage === 'write') el.textContent = '正在写入曲库…';
+      else el.textContent = '正在扫描 · 已发现 ' + fmtNum(s.totalFound || 0) + ' 首';
+      return;
+    }
     if (!s || !s.finishedAt) {
       el.textContent = state.stats ? '已收录 ' + fmtNum(state.stats.tracks) + ' 首歌曲' : '已连接音乐库';
       return;
@@ -1591,13 +1597,16 @@
         state.scanning = true;
         $('scanBtn').disabled = true;
         $('scanBtn').classList.add('is-spinning');
-        setTimeout(() => refreshScanStatus(), 1200);
+        setTimeout(() => refreshScanStatus(), 700);
       } else {
         $('scanBtn').disabled = false;
         $('scanBtn').classList.remove('is-spinning');
         if (s.state === 'failed') {
           state.scanning = false;
           toast(s.message || '扫描失败');
+        } else if (s.state === 'cancelled') {
+          state.scanning = false;
+          toast('已取消扫描');
         } else if (state.scanning && s.state === 'done') {
           state.scanning = false;
           toast('扫描完成：新增 ' + s.added + ' 首，缺失 ' + s.missing + ' 首');
@@ -1625,6 +1634,14 @@
     } catch (e) { toast(e.message); }
   }
 
+  async function cancelScan() {
+    try {
+      const d = await api('/api/v1/library/scan/cancel', { method: 'POST' });
+      toast(d.cancelled ? '正在停止扫描…' : '当前没有进行中的扫描');
+      refreshScanStatus();
+    } catch (e) { toast(e.message); }
+  }
+
   // ------------------------------------------------------------ 设置
   function agoText(epoch) {
     const ago = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
@@ -1635,19 +1652,42 @@
   }
   function scanStatusText(s) {
     if (!s) return '未知';
-    if (s.state === 'scanning') return '正在扫描 ' + fmtNum(s.processed || 0) + ' / ' + fmtNum(s.totalFound || 0);
+    if (s.state === 'scanning') {
+      if (s.stage === 'parse') {
+        const p = s.processed || 0, t = s.toParse || 0;
+        const pct = t ? Math.min(100, Math.round((p / t) * 100)) : 0;
+        return '正在解析 ' + fmtNum(p) + ' / ' + fmtNum(t) + '（' + pct + '%）' + (s.current ? ' · ' + s.current : '');
+      }
+      if (s.stage === 'write') return '正在写入曲库（共 ' + fmtNum(s.totalFound || 0) + ' 首）…';
+      return '正在遍历目录，已发现 ' + fmtNum(s.totalFound || 0) + ' 个音频文件' + (s.current ? ' · ' + s.current : '');
+    }
     if (s.state === 'failed') return '上次扫描失败：' + (s.message || '未知原因');
+    if (s.state === 'cancelled') return '上次扫描已手动停止';
     if (s.finishedAt) return '上次同步 ' + agoText(s.finishedAt) + ' · 发现 ' + fmtNum(s.totalFound || 0) + ' 首，新增 ' + fmtNum(s.added || 0) + '，缺失 ' + fmtNum(s.missing || 0);
     return '还没有扫描过';
   }
   function paintSetScan(s) {
+    const busy = !!(s && s.state === 'scanning');
     const el = $('setScanState');
     if (el) el.textContent = scanStatusText(s);
-    const busy = !!(s && s.state === 'scanning');
-    const lb = $('setScanLabel');
-    if (lb) lb.textContent = busy ? '扫描中…' : '扫描曲库';
-    const b = $('setScan');
-    if (b) b.disabled = busy;
+    const scanBtn = $('setScan');
+    if (scanBtn) { scanBtn.disabled = busy; scanBtn.hidden = busy; }
+    const stopBtn = $('setScanStop');
+    if (stopBtn) stopBtn.hidden = !busy;
+    const bar = $('setScanBar');
+    const fill = $('setScanFill');
+    if (bar && fill) {
+      bar.hidden = !busy;
+      const total = (s && s.toParse) || 0;
+      if (busy && s.stage === 'parse' && total > 0) {
+        bar.classList.remove('is-indeterminate');
+        const ratio = Math.max(0.02, Math.min(1, (s.processed || 0) / total));
+        fill.style.transform = 'scaleX(' + ratio.toFixed(3) + ')';
+      } else {
+        bar.classList.toggle('is-indeterminate', busy);
+        fill.style.transform = busy ? '' : 'scaleX(0)';
+      }
+    }
   }
 
   async function loadSettings() {
@@ -1710,8 +1750,9 @@
       + '<section class="set-card" aria-labelledby="setHLib"><div class="set-h"><h2 id="setHLib">曲库</h2><span class="s">只读扫描，不会改动或删除原文件</span></div><div class="set-list">'
       + '<div class="set-row set-row--col"><div class="k"><b>音乐目录</b><span>服务端从这里读取音频文件</span></div><div class="set-dirs">' + dirHtml + '</div></div>'
       + '<div class="set-row set-row--col"><div class="k"><b>曲库统计</b><span>当前已收录的内容</span></div><div class="set-stats">' + tiles + '</div></div>'
-      + '<div class="set-row"><div class="k"><b>同步状态</b><span id="setScanState">' + esc(scanStatusText(st)) + '</span></div>'
-      + '<div class="v"><button type="button" class="set-btn" id="setScan"' + (st && st.state === 'scanning' ? ' disabled' : '') + '><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span id="setScanLabel">' + (st && st.state === 'scanning' ? '扫描中…' : '扫描曲库') + '</span></button></div></div>'
+      + '<div class="set-row"><div class="k k--grow"><b>同步状态</b><span id="setScanState">' + esc(scanStatusText(st)) + '</span><div class="scan-bar" id="setScanBar" hidden><i id="setScanFill"></i></div></div>'
+      + '<div class="v"><button type="button" class="set-btn" id="setScanStop" hidden><span>停止扫描</span></button>'
+      + '<button type="button" class="set-btn" id="setScan"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span id="setScanLabel">扫描曲库</span></button></div></div>'
       + '</div></section>'
 
       + '<section class="set-card" aria-labelledby="setHAi"><div class="set-h"><h2 id="setHAi">小爱音箱</h2><span class="s">占位，即将上线</span></div><div class="set-list">'
@@ -1748,9 +1789,12 @@
     if (so) so.addEventListener('click', () => logout(false));
     const sc = $('setScan');
     if (sc) sc.addEventListener('click', startScan);
+    const ss = $('setScanStop');
+    if (ss) ss.addEventListener('click', cancelScan);
     const cast = $('setCast');
     if (cast) cast.addEventListener('click', () => toast('流转到小爱音箱：即将上线'));
     syncVolumeUi();
+    paintSetScan(st);
   }
 
   // ------------------------------------------------------------ 启动

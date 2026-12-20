@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   is_admin INTEGER NOT NULL DEFAULT 0,
+  is_owner INTEGER NOT NULL DEFAULT 0,
   display_name TEXT NOT NULL DEFAULT '',
   avatar TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
@@ -131,12 +132,21 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
 /// 老库增量迁移：CREATE TABLE IF NOT EXISTS 不会给已有表补列，这里逐列检查后 ALTER
 fn migrate(conn: &Connection) {
     for (table, col, ddl) in [
+        ("users", "is_owner", "ALTER TABLE users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0"),
         ("users", "display_name", "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"),
         ("users", "avatar", "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"),
     ] {
         if !has_column(conn, table, col) {
             let _ = conn.execute(ddl, []);
         }
+    }
+    // 最高权限管理员 = 最早创建的那个账号（老库升级后自动补标记；只在没有任何 owner 时执行一次）
+    let has_owner: i64 = conn.query_row("SELECT COUNT(*) FROM users WHERE is_owner = 1", [], |r| r.get(0)).unwrap_or(0);
+    if has_owner == 0 {
+        let _ = conn.execute(
+            "UPDATE users SET is_owner = 1 WHERE id = (SELECT id FROM users ORDER BY created_at ASC, rowid ASC LIMIT 1)",
+            [],
+        );
     }
 }
 

@@ -97,14 +97,14 @@ async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> AppResu
         .db
         .call(|c| {
             c.query_row(
-                "SELECT id, username, password_hash, is_admin, display_name, avatar FROM users WHERE username = ?1",
+                "SELECT id, username, password_hash, is_admin, is_owner, display_name, avatar FROM users WHERE username = ?1",
                 [&username],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, String>(5)?, r.get::<_, Option<String>>(6)?)),
             )
             .optional()
         })
         .map_err(AppError::from)?;
-    let Some((id, uname, hash, is_admin, display_name, avatar)) = row else {
+    let Some((id, uname, hash, is_admin, is_owner, display_name, avatar)) = row else {
         return Err(AppError::unauthorized("用户名或密码错误"));
     };
     let pw = req.password.clone();
@@ -125,7 +125,7 @@ async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> AppResu
     let display = effective_display_name(&display_name, &uname);
     let mut resp = ok(json!({
         "token": token,
-        "user": { "id": id, "username": uname, "displayName": display, "avatar": avatar.unwrap_or_default(), "isAdmin": is_admin != 0 }
+        "user": { "id": id, "username": uname, "displayName": display, "avatar": avatar.unwrap_or_default(), "isAdmin": is_admin != 0, "isOwner": is_owner != 0 }
     }))
     .into_response();
     if let Ok(v) = HeaderValue::from_str(&cookie) {
@@ -202,16 +202,31 @@ fn validate_avatar(raw: &str) -> Result<String, String> {
     Ok(v.to_string())
 }
 
+fn is_owner_user(st: &AppState, user_id: &str) -> AppResult<bool> {
+    let v: Option<i64> = st.db.call(|c| c.query_row("SELECT is_owner FROM users WHERE id = ?1", [user_id], |r| r.get(0)).optional())?;
+    Ok(v.unwrap_or(0) != 0)
+}
+
 fn user_public_at(st: &AppState, id: &str) -> AppResult<Option<JsonValue>> {
     let row = st.db.call(|c| {
         c.query_row(
-            "SELECT id, username, display_name, avatar, is_admin, created_at FROM users WHERE id = ?1",
+            "SELECT id, username, display_name, avatar, is_admin, is_owner, created_at FROM users WHERE id = ?1",
             [id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                ))
+            },
         )
         .optional()
     })?;
-    Ok(row.map(|(id, username, dn, avatar, is_admin, created_at)| {
+    Ok(row.map(|(id, username, dn, avatar, is_admin, is_owner, created_at)| {
         let display = effective_display_name(&dn, &username);
         json!({
             "id": id,
@@ -219,6 +234,7 @@ fn user_public_at(st: &AppState, id: &str) -> AppResult<Option<JsonValue>> {
             "displayName": display,
             "avatar": avatar.unwrap_or_default(),
             "isAdmin": is_admin != 0,
+            "isOwner": is_owner != 0,
             "createdAt": created_at,
         })
     }))
@@ -226,7 +242,7 @@ fn user_public_at(st: &AppState, id: &str) -> AppResult<Option<JsonValue>> {
 
 async fn me(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
     let count: i64 = st.db.call(|c| c.query_row("SELECT COUNT(*) FROM favorites WHERE user_id = ?1", [&user.user_id], |r| r.get(0)))?;
-    let u = user_public_at(&st, &user.user_id)?.unwrap_or_else(|| json!({ "id": user.user_id, "username": user.username, "displayName": user.username, "avatar": "", "isAdmin": user.is_admin }));
+    let u = user_public_at(&st, &user.user_id)?.unwrap_or_else(|| json!({ "id": user.user_id, "username": user.username, "displayName": user.username, "avatar": "", "isAdmin": user.is_admin, "isOwner": false }));
     Ok(ok(json!({ "user": u, "favoriteCount": count })))
 }
 
@@ -266,11 +282,11 @@ struct CreateUserReq {
 async fn list_users(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
     let users: Vec<JsonValue> = st.db.call(|c| {
         let mut stmt = c.prepare(
-            "SELECT u.id, u.username, u.display_name, u.avatar, u.is_admin, u.created_at, \
+            "SELECT u.id, u.username, u.display_name, u.avatar, u.is_admin, u.is_owner, u.created_at, \
              (SELECT COUNT(*) FROM favorites f WHERE f.user_id = u.id), \
              (SELECT COUNT(*) FROM play_history h WHERE h.user_id = u.id), \
              (SELECT COALESCE(MAX(s.last_seen_at), 0) FROM sessions s WHERE s.user_id = u.id) \
-             FROM users u ORDER BY u.created_at ASC, u.username ASC",
+             FROM users u ORDER BY u.is_owner DESC, u.created_at ASC, u.username ASC",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -283,11 +299,12 @@ async fn list_users(State(st): State<AppState>, _admin: AdminUser) -> AppResult<
                 r.get::<_, i64>(6)?,
                 r.get::<_, i64>(7)?,
                 r.get::<_, i64>(8)?,
+                r.get::<_, i64>(9)?,
             ))
         })?;
         let mut v = Vec::new();
         for x in rows {
-            let (id, username, dn, avatar, is_admin, created_at, favs, plays, seen) = x?;
+            let (id, username, dn, avatar, is_admin, is_owner, created_at, favs, plays, seen) = x?;
             let display = effective_display_name(&dn, &username);
             v.push(json!({
                 "id": id,
@@ -295,6 +312,7 @@ async fn list_users(State(st): State<AppState>, _admin: AdminUser) -> AppResult<
                 "displayName": display,
                 "avatar": avatar.unwrap_or_default(),
                 "isAdmin": is_admin != 0,
+                "isOwner": is_owner != 0,
                 "createdAt": created_at,
                 "favoriteCount": favs,
                 "playCount": plays,
@@ -307,7 +325,10 @@ async fn list_users(State(st): State<AppState>, _admin: AdminUser) -> AppResult<
 }
 
 /// 新增账号（仅管理员）
-async fn create_user(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<CreateUserReq>) -> AppResult<Json<JsonValue>> {
+async fn create_user(State(st): State<AppState>, admin: AdminUser, Json(req): Json<CreateUserReq>) -> AppResult<Json<JsonValue>> {
+    if req.is_admin && !is_owner_user(&st, &admin.0.user_id)? {
+        return Err(AppError::forbidden("只有最高权限管理员可以新增管理员账号"));
+    }
     let username = validate_username(&req.username).map_err(AppError::bad_request)?;
     validate_password(&req.password).map_err(AppError::bad_request)?;
     let display = validate_display_name(&req.display_name).map_err(AppError::bad_request)?;
@@ -324,7 +345,7 @@ async fn create_user(State(st): State<AppState>, _admin: AdminUser, Json(req): J
     let now = now_secs();
     let r = st.db.call(|c| {
         c.execute(
-            "INSERT INTO users(id, username, password_hash, is_admin, display_name, avatar, created_at) VALUES (?1, ?2, ?3, ?4, ?5, '', ?6)",
+            "INSERT INTO users(id, username, password_hash, is_admin, is_owner, display_name, avatar, created_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, '', ?6)",
             params![id, username, hash, if req.is_admin { 1 } else { 0 }, display, now],
         )
     });
@@ -333,6 +354,7 @@ async fn create_user(State(st): State<AppState>, _admin: AdminUser, Json(req): J
     }
     let u = user_public_at(&st, &id)?.ok_or_else(|| AppError::internal("创建账号失败"))?;
     tracing::info!("管理员新建账号「{}」（{}）", u["username"].as_str().unwrap_or(""), if req.is_admin { "管理员" } else { "普通用户" });
+    let _ = &admin;
     Ok(ok(json!({ "user": u })))
 }
 
@@ -344,10 +366,18 @@ struct PasswordReq {
 /// 重置指定账号密码（仅管理员）：重置后该账号已有登录全部失效
 async fn reset_user_password(State(st): State<AppState>, admin: AdminUser, Path(id): Path<String>, Json(req): Json<PasswordReq>) -> AppResult<Json<JsonValue>> {
     validate_password(&req.password).map_err(AppError::bad_request)?;
-    let target: Option<(String, String)> = st.db.call(|c| c.query_row("SELECT id, username FROM users WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).optional())?;
-    let Some((uid, uname)) = target else {
+    let target: Option<(String, String, i64, i64)> = st.db.call(|c| {
+        c.query_row("SELECT id, username, is_admin, is_owner FROM users WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()
+    })?;
+    let Some((uid, uname, was_admin, was_owner)) = target else {
         return Err(AppError::not_found("账号不存在"));
     };
+    if was_owner != 0 && uid != admin.0.user_id {
+        return Err(AppError::forbidden("最高权限管理员账号不能被其他管理员修改"));
+    }
+    if was_admin != 0 && uid != admin.0.user_id && !is_owner_user(&st, &admin.0.user_id)? {
+        return Err(AppError::forbidden("只有最高权限管理员可以管理管理员账号"));
+    }
     let pw = req.password.clone();
     let hash = tokio::task::spawn_blocking(move || hash_password(&pw))
         .await
@@ -367,12 +397,20 @@ struct RoleReq {
 
 /// 设置/取消管理员（仅管理员；不能改自己的角色，不能取消最后一个管理员）
 async fn set_user_role(State(st): State<AppState>, admin: AdminUser, Path(id): Path<String>, Json(req): Json<RoleReq>) -> AppResult<Json<JsonValue>> {
-    let target: Option<(String, i64)> = st.db.call(|c| c.query_row("SELECT id, is_admin FROM users WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).optional())?;
-    let Some((uid, was_admin)) = target else {
+    let target: Option<(String, i64, i64)> = st.db.call(|c| {
+        c.query_row("SELECT id, is_admin, is_owner FROM users WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()
+    })?;
+    let Some((uid, was_admin, was_owner)) = target else {
         return Err(AppError::not_found("账号不存在"));
     };
     if uid == admin.0.user_id {
         return Err(AppError::bad_request("不能修改当前登录账号自己的角色"));
+    }
+    if was_owner != 0 {
+        return Err(AppError::bad_request("最高权限管理员不能取消或更改角色"));
+    }
+    if !is_owner_user(&st, &admin.0.user_id)? {
+        return Err(AppError::forbidden("只有最高权限管理员可以调整管理员角色"));
     }
     if was_admin != 0 && !req.is_admin {
         let admins: i64 = st.db.call(|c| c.query_row("SELECT COUNT(*) FROM users WHERE is_admin = 1", [], |r| r.get(0)))?;
@@ -387,12 +425,20 @@ async fn set_user_role(State(st): State<AppState>, admin: AdminUser, Path(id): P
 
 /// 删除账号（仅管理员；不能删自己）：同时清掉它的登录会话、收藏、播放记录；曲库文件与其他账号数据不受影响
 async fn delete_user(State(st): State<AppState>, admin: AdminUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
-    let target: Option<(String, i64)> = st.db.call(|c| c.query_row("SELECT id, is_admin FROM users WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).optional())?;
-    let Some((uid, was_admin)) = target else {
+    let target: Option<(String, i64, i64)> = st.db.call(|c| {
+        c.query_row("SELECT id, is_admin, is_owner FROM users WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()
+    })?;
+    let Some((uid, was_admin, was_owner)) = target else {
         return Err(AppError::not_found("账号不存在"));
     };
     if uid == admin.0.user_id {
-        return Err(AppError::bad_request("不能删除当前登录的账号"));
+        return Err(AppError::bad_request("不能删除或注销当前登录的账号"));
+    }
+    if was_owner != 0 {
+        return Err(AppError::bad_request("最高权限管理员账号不能删除或注销"));
+    }
+    if was_admin != 0 && !is_owner_user(&st, &admin.0.user_id)? {
+        return Err(AppError::forbidden("只有最高权限管理员可以管理管理员账号"));
     }
     if was_admin != 0 {
         let admins: i64 = st.db.call(|c| c.query_row("SELECT COUNT(*) FROM users WHERE is_admin = 1", [], |r| r.get(0)))?;

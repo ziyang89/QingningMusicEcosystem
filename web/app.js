@@ -1453,7 +1453,7 @@
     const arm = $('plTonearm');
     if (arm) {
       const clamped = Math.max(0, Math.min(1, ratio));
-      arm.style.transform = 'rotate(' + (clamped * 17).toFixed(2) + 'deg)';
+      arm.style.transform = 'rotate(' + (clamped * 19).toFixed(2) + 'deg)';
     }
   }
 
@@ -1648,6 +1648,11 @@
     });
     $('npcFav').addEventListener('click', () => { const t = currentTrack(); if (t) toggleFav(t.id, null); });
     $('btnVol').addEventListener('click', () => { audio.muted = !audio.muted; syncMute(); });
+    $('npcQueue').addEventListener('click', () => {
+      if (!state.queue.length) { toast('播放列表还是空的'); return; }
+      openPlayer();
+      openSheet('queue');
+    });
     $('npVol').addEventListener('input', (e) => setVolume(e.target.value));
     $('npcCast').addEventListener('click', () => toast('流转到小爱音箱：即将上线'));
     $('recentList').addEventListener('click', (e) => {
@@ -1954,29 +1959,43 @@
     // 账号管理：只有管理员才渲染（服务端同样只允许管理员调用 /api/v1/users 相关接口）
     let adminHtml = '';
     if (isAdmin) {
+      // 权限层级：最高权限管理员（最初创建的账号）> 后设置的管理员 > 普通用户
+      // - 最高权限管理员不能被任何人更改/删除/注销，也不能被降级
+      // - 后设置的管理员只能由最高权限管理员调整角色、重置密码、删除；他们自己只能管理普通用户和新增普通账号
+      const ownerViewer = !!user.isOwner;
       const users = (usersD && usersD.users) || [];
       const rows = users.map((u) => {
         const self = u.id === user.id;
         const dn = userDisplayName(u);
-        return '<div class="acct-item" data-user-row="' + esc(u.id) + '">'
+        const roleTxt = u.isOwner ? '最高权限管理员' : (u.isAdmin ? '管理员' : '普通用户');
+        const roleCls = u.isOwner ? ' is-owner' : (u.isAdmin ? '' : ' is-user');
+        const canManage = !self && !u.isOwner && (ownerViewer || !u.isAdmin);
+        const ops = canManage
+          ? '<div class="acct-ops">'
+            + (ownerViewer ? '<button type="button" class="set-btn" data-user-role="' + esc(u.id) + '" data-to-admin="' + (u.isAdmin ? '0' : '1') + '"><span>' + (u.isAdmin ? '取消管理员' : '设为管理员') + '</span></button>' : '')
+            + '<button type="button" class="set-btn" data-user-pw="' + esc(u.id) + '" data-username="' + esc(u.username) + '"><span>重置密码</span></button>'
+            + '<button type="button" class="set-btn is-danger" data-user-del="' + esc(u.id) + '" data-username="' + esc(u.username) + '"><span>删除</span></button>'
+            + '</div>'
+          : '';
+        return '<div class="acct-item" data-user-row="' + esc(u.id) + '" data-owner="' + (u.isOwner ? '1' : '0') + '" data-admin="' + (u.isAdmin ? '1' : '0') + '">'
           + avatarHtml(u, 'acct-av')
           + '<div class="acct-main"><b>' + esc(dn) + (self ? '（我）' : '') + '</b><span>@' + esc(u.username) + ' · 收藏 ' + fmtNum(u.favoriteCount || 0) + ' 首 · 播放 ' + fmtNum(u.playCount || 0) + ' 次'
           + (u.lastSeenAt ? ' · 最近活跃 ' + esc(agoText(u.lastSeenAt)) : ' · 还没登录过') + '</span></div>'
-          + '<span class="acct-role' + (u.isAdmin ? '' : ' is-user') + '">' + (u.isAdmin ? '管理员' : '普通用户') + '</span>'
-          + (self ? '' : '<div class="acct-ops">'
-            + '<button type="button" class="set-btn" data-user-role="' + esc(u.id) + '" data-to-admin="' + (u.isAdmin ? '0' : '1') + '"><span>' + (u.isAdmin ? '取消管理员' : '设为管理员') + '</span></button>'
-            + '<button type="button" class="set-btn" data-user-pw="' + esc(u.id) + '" data-username="' + esc(u.username) + '"><span>重置密码</span></button>'
-            + '<button type="button" class="set-btn is-danger" data-user-del="' + esc(u.id) + '" data-username="' + esc(u.username) + '"><span>删除</span></button>'
-            + '</div>')
+          + '<span class="acct-role' + roleCls + '">' + roleTxt + '</span>'
+          + ops
           + '</div>';
       }).join('');
-      adminHtml = '<div class="set-row set-row--col"><div class="k"><b>账号管理</b><span>曲库对所有账号共享；收藏、播放记录和首页「为你推荐」按账号分别保存。只有管理员可以新增账号、重置密码、改角色和删除账号</span></div>'
+      const hint = ownerViewer
+        ? '曲库对所有账号共享；收藏、播放记录和首页「为你推荐」按账号分别保存。最高权限管理员不可被更改或注销；后设置的管理员只能由你来调整角色、重置密码或删除'
+        : '曲库对所有账号共享；收藏、播放记录和首页「为你推荐」按账号分别保存。最高权限管理员与其他管理员账号你不能更改或删除，只能管理普通用户和新增普通账号';
+      adminHtml = '<div class="set-row set-row--col"><div class="k"><b>账号管理</b><span>' + hint + '</span></div>'
         + '<div class="acct-list" id="acctList">' + (rows || '<div class="set-empty">还没有账号</div>') + '</div>'
         + '<div class="acct-add"><div class="acct-add-row">'
         + '<input id="newUserName" class="set-input" type="text" maxlength="24" placeholder="用户名（登录用，2–24 位）" autocomplete="off" spellcheck="false" aria-label="新账号用户名">'
         + '<input id="newDisplayName" class="set-input" type="text" maxlength="24" placeholder="昵称（可选）" autocomplete="off" aria-label="新账号昵称">'
         + '<input id="newUserPass" class="set-input" type="password" maxlength="64" placeholder="初始密码（至少 6 位）" autocomplete="new-password" aria-label="新账号初始密码">'
-        + '</div><div class="acct-add-row"><label class="acct-check"><input type="checkbox" id="newUserAdmin"><span>设为管理员</span></label>'
+        + '</div><div class="acct-add-row">'
+        + (ownerViewer ? '<label class="acct-check"><input type="checkbox" id="newUserAdmin"><span>设为管理员</span></label>' : '')
         + '<button type="button" class="set-btn" id="newUserAdd"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>新增账号</span></button></div></div></div>';
     }
 
@@ -1984,7 +2003,7 @@
       + '<div class="set-head"><h1>设置</h1><p>账号、播放偏好、曲库与本地服务信息</p></div>'
       + '<div class="set">'
 
-      + '<section class="set-card" aria-labelledby="setHAccount"><div class="set-h"><h2 id="setHAccount">账号</h2><span class="s">' + (isAdmin ? '管理员可在这里新增和管理账号' : '每个人都可以设置自己的头像和昵称') + '</span></div><div class="set-list">'
+      + '<section class="set-card" aria-labelledby="setHAccount"><div class="set-h"><h2 id="setHAccount">账号</h2><span class="s">' + (isAdmin ? (user.isOwner ? '最高权限管理员：可新增和管理账号' : '可新增账号、管理普通用户') : '每个人都可以设置自己的头像和昵称') + '</span></div><div class="set-list">'
       + '<div class="set-row"><div class="set-profile">' + avatarHtml(user, 'set-av')
       + '<div class="set-profile-info"><div class="set-profile-row">'
       + '<input id="setNickname" class="set-input" type="text" maxlength="24" value="' + esc(userDisplayName(user)) + '" placeholder="昵称" aria-label="昵称" autocomplete="off">'

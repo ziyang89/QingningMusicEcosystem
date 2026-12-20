@@ -119,7 +119,7 @@ async fn main() -> anyhow::Result<()> {
         let id = uuid::Uuid::new_v4().simple().to_string();
         db.call(|c| {
             c.execute(
-                "INSERT INTO users(id, username, password_hash, is_admin, created_at) VALUES (?1, ?2, ?3, 1, ?4)",
+                "INSERT INTO users(id, username, password_hash, is_admin, is_owner, created_at) VALUES (?1, ?2, ?3, 1, 1, ?4)",
                 rusqlite::params![id, cfg.admin_user, hash, models::now_secs()],
             )
         })?;

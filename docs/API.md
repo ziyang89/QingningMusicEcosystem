@@ -19,15 +19,15 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/v1/health` | 公开。`{ name, version, time, musicDirs, transcode, publicBase, onlineMeta }`（`onlineMeta` = 是否开启歌词/封面在线补全） |
-| POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, isAdmin } }` + `Set-Cookie: qn_token` |
+| POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, displayName, avatar, isAdmin, isOwner } }` + `Set-Cookie: qn_token` |
 | POST | `/api/v1/auth/logout` | 删除当前 token 会话并清 Cookie |
 | GET | `/api/v1/me` | `{ user: {...}, favoriteCount }` |
 | POST | `/api/v1/me/profile` | 登录 | 改自己的资料：body `{ displayName?, avatar? }`。`displayName` 最多 24 字符（空串=显示用户名）；`avatar` 为前端裁成 160×160 后的 `data:image/(png\|jpeg\|webp);base64,...`（≤ 约 300KB，空串=用昵称首字渐变头像）→ `{ user }` |
-| GET | `/api/v1/users` | 管理员 | 账号列表 → `{ users: [{ id, username, displayName, avatar, isAdmin, createdAt, favoriteCount, playCount, lastSeenAt }], total }`（非管理员 403） |
-| POST | `/api/v1/users` | 管理员 | 新增账号：body `{ username, password, displayName?, isAdmin? }`；用户名 2–24 位无空格/特殊符号、唯一；密码 6–64 位 → `{ user }` |
-| POST | `/api/v1/users/{id}/password` | 管理员 | 重置指定账号密码：body `{ password }`；重置后该账号已有登录会话全部失效（重置自己时保留当前会话）→ `{ ok, user }` |
-| POST | `/api/v1/users/{id}/role` | 管理员 | 设置/取消管理员：body `{ isAdmin }`；不能改自己的角色，不能取消最后一个管理员 → `{ user }` |
-| DELETE | `/api/v1/users/{id}` | 管理员 | 删除账号（不能删自己；至少保留一个管理员）：同时清除其登录会话、收藏与播放记录；曲库文件与其他账号数据不受影响 → `{ deleted }` |
+| GET | `/api/v1/users` | 管理员 | 账号列表（最高权限管理员排第一）→ `{ users: [{ id, username, displayName, avatar, isAdmin, isOwner, createdAt, favoriteCount, playCount, lastSeenAt }], total }`（非管理员 403）。`isOwner=true` 的账号是最早创建的最高权限管理员 |
+| POST | `/api/v1/users` | 管理员 | 新增账号：body `{ username, password, displayName?, isAdmin? }`；用户名 2–24 位无空格/特殊符号、唯一；密码 6–64 位 → `{ user }`。`isAdmin=true` 只有最高权限管理员可传（其他人 403） |
+| POST | `/api/v1/users/{id}/password` | 管理员 | 重置指定账号密码：body `{ password }`；重置后该账号已有登录会话全部失效（重置自己时保留当前会话）→ `{ ok, user }`。最高权限管理员不能被其他管理员重置（403）；后设置的管理员只能由最高权限管理员重置（403） |
+| POST | `/api/v1/users/{id}/role` | 管理员 | 设置/取消管理员：body `{ isAdmin }`；**仅最高权限管理员可调用**（其他人 403）；最高权限管理员的角色不可更改（400）；不能改自己，不能取消最后一个管理员 → `{ user }` |
+| DELETE | `/api/v1/users/{id}` | 管理员 | 删除（注销）账号：同时清除其登录会话、收藏与播放记录；曲库文件与其他账号数据不受影响 → `{ deleted }`。**最高权限管理员不能被任何人删除/注销（400）**；任何人都不能删除当前登录的自己（400）；后设置的管理员只能由最高权限管理员删除（其他人 403） |
 
 ## 2. 曲库浏览
 

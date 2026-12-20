@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.6`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.7`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
@@ -63,6 +63,12 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.7 更新记录（2026-12-20）
+
+- 播放页：唱臂枢轴再往外移，摆臂从歌曲开始（外圈）到结束（贴纸边缘）完整摆动，切歌回到原点；封面与歌词两栏之间间距加大（40→64px）；确认封面中心无打孔（0.1.6 已去掉右栏与播放页的孔）。
+- 右栏「正在播放」卡片控件新增「播放列表」按钮（静音与小爱流转之间），点击打开播放页并拉出队列抽屉。
+- 账号层级：最早创建的账号自动成为「最高权限管理员」（`is_owner`，老库启动时自动识别最早账号）；其他后设置的管理员不能更改/删除最高权限管理员，也不能互相更改/删除或新增管理员（只能管理普通用户）；最高权限管理员不可被任何人更改或注销，自己也不能注销/降级自己。
 
 ### 0.1.6 更新记录（2026-12-20）
 

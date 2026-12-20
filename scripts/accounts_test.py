@@ -67,6 +67,44 @@ try:
     st, j=call('POST','/api/v1/users', bob, {'username':'eve','password':'eve12345'}); chk('promoted bob can create user', st==200, f'{st} {j}')
     st, j=call('POST', f'/api/v1/users/{bob_id}/role', bob, {'isAdmin':False}); chk('cannot change own role', st==400, f'{st} {j}')
     st, j=call('POST', f'/api/v1/users/{bob_id}/role', adm, {'isAdmin':False}); chk('demote bob', st==200 and j['data']['user']['isAdmin']==False, f'{st}')
+    # ---- 最高权限管理员（is_owner = 最早创建的账号）与其他管理员的层级 ----
+    _, me=call('GET','/api/v1/me', adm); chk('initial admin is owner (最高权限管理员)', me['data']['user'].get('isOwner') == True, str(me['data']['user']))
+    admin_id = me['data']['user']['id']
+    _, ul=call('GET','/api/v1/users', adm); owner_rows=[u for u in ul['data']['users'] if u['isOwner']]
+    chk('exactly one owner, listed first', len(owner_rows)==1 and ul['data']['users'][0]['id']==admin_id and owner_rows[0]['username']=='admin', str([(u['username'],u['isOwner']) for u in ul['data']['users']]))
+    # 最高权限管理员新增一个后设置的管理员 carl
+    st, j=call('POST','/api/v1/users', adm, {'username':'carl','password':'carl12345','displayName':'卡尔','isAdmin':True})
+    chk('owner creates later admin', st==200 and j['data']['user']['isAdmin']==True and j['data']['user']['isOwner']==False, f'{st} {j}')
+    carl_id=j['data']['user']['id']
+    _, j=call('POST','/api/v1/auth/login', body={'username':'carl','password':'carl12345'}); carl=j['data']['token']; chk('carl login', bool(carl))
+    # 后设置的管理员：不能更改/删除最高权限管理员
+    st, j=call('POST', f'/api/v1/users/{admin_id}/password', carl, {'password':'hacked123'}); chk('later admin cannot reset owner password', st in (400,403), f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{admin_id}/role', carl, {'isAdmin':False}); chk('later admin cannot change owner role', st in (400,403), f'{st} {j}')
+    st, j=call('DELETE', f'/api/v1/users/{admin_id}', carl); chk('later admin cannot delete/注销 owner', st in (400,403), f'{st} {j}')
+    # 后设置的管理员：不能新增管理员、不能改/删其他管理员（bob）
+    st, j=call('POST', f'/api/v1/users/{bob_id}/role', adm, {'isAdmin':True}); chk('owner re-promotes bob (for admin-vs-admin checks)', st==200, f'{st} {j}')
+    st, j=call('POST','/api/v1/users', carl, {'username':'frank','password':'frank12345','isAdmin':True}); chk('later admin cannot create admin account (403)', st==403, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{bob_id}/role', carl, {'isAdmin':True}); chk('later admin cannot change another admin role (403)', st==403, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{bob_id}/password', carl, {'password':'whatever12'}); chk('later admin cannot reset another admin password (403)', st==403, f'{st} {j}')
+    st, j=call('DELETE', f'/api/v1/users/{bob_id}', carl); chk('later admin cannot delete another admin (403)', st==403, f'{st} {j}')
+    # 后设置的管理员：可以管理普通用户（新增 / 重置密码 / 删除）
+    st, j=call('POST','/api/v1/users', carl, {'username':'dave','password':'dave12345'}); chk('later admin creates normal user', st==200 and j['data']['user']['isAdmin']==False, f'{st} {j}')
+    dave_id=j['data']['user']['id']
+    st, j=call('POST', f'/api/v1/users/{dave_id}/role', carl, {'isAdmin':True}); chk('later admin cannot promote normal user (403)', st==403, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{dave_id}/password', carl, {'password':'dave99999'}); chk('later admin resets normal user password', st==200, f'{st} {j}')
+    st, j=call('DELETE', f'/api/v1/users/{dave_id}', carl); chk('later admin deletes normal user', st==200, f'{st} {j}')
+    # 最高权限管理员可以管理后设置的管理员（重置密码 / 取消管理员 / 删除）
+    st, j=call('POST', f'/api/v1/users/{carl_id}/password', adm, {'password':'carlnew99'}); chk('owner resets later admin password', st==200, f'{st} {j}')
+    st, j=call('GET','/api/v1/me', carl); chk('carl old session revoked', st==401, f'{st}')
+    _, j=call('POST','/api/v1/auth/login', body={'username':'carl','password':'carlnew99'}); carl=j['data']['token']
+    st, j=call('POST', f'/api/v1/users/{carl_id}/role', adm, {'isAdmin':False}); chk('owner demotes later admin', st==200 and j['data']['user']['isAdmin']==False, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{carl_id}/role', adm, {'isAdmin':True}); chk('owner re-promotes carl', st==200, f'{st}')
+    st, j=call('DELETE', f'/api/v1/users/{carl_id}', adm); chk('owner deletes later admin', st==200, f'{st} {j}')
+    # 最高权限管理员自己也不能注销/降级
+    st, j=call('DELETE', f'/api/v1/users/{admin_id}', adm); chk('owner cannot delete/注销 self', st==400, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{admin_id}/role', adm, {'isAdmin':False}); chk('owner cannot demote self', st==400, f'{st} {j}')
+    _, j=call('GET','/api/v1/me', adm); chk('owner still owner after attempts', j['data']['user'].get('isOwner') == True and j['data']['user'].get('isAdmin') == True)
+
     # reset password revokes sessions
     st, j=call('POST', f'/api/v1/users/{bob_id}/password', adm, {'password':'newpass99'}); chk('admin resets bob password', st==200, f'{st} {j}')
     st, j=call('GET','/api/v1/me', bob); chk('bob old session revoked after reset (401)', st==401, f'{st}')

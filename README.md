@@ -127,11 +127,16 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 - **转码**：`GET /api/v1/transcode/{id}?codec=mp3|flac|aac|opus&bitrate=320&start=0`，ffmpeg 管道输出、客户端断开即杀掉进程；当前为 progressive 流（`Accept-Ranges: none`），HLS 会话留待后续按客户端需要再加。
 - **鉴权**：Argon2 密码哈希；登录返回 token 并种 `qn_token` HttpOnly Cookie；`Authorization: Bearer` / Cookie / `?token=` 三选一（`<audio>` 用 query）。
 - **删除/修改音乐文件**：服务端只读音乐目录；v0 不提供删歌/写标签接口。
+- **播放页细节（0.1.7）**：唱臂枢轴外移到 91.5% / 11%（更靠唱片外侧），摆幅 0°→19° 从歌曲开始时的外圈一路缓慢摆到结束时的贴纸边缘（`setProgress` 按 `currentTime / duration` 线性映射），切歌 `resetTonearm()` 回到 0°；封面区与歌词区栅格间距 40px→64px（`--s-16`）；右栏「正在播放」卡片控件依次为 循环 → 收藏 → 静音 → **播放列表（`#npcQueue`，点开播放页并拉出队列抽屉）** → 流转小爱音箱；右栏唱片与播放页黑胶封面中心均无打孔。
 - **多账号系统（2026-12-20）**：`users` 表新增 `display_name` / `avatar`（老库自动 `ALTER TABLE` 迁移）。
-  - 只有管理员能新增账号：设置页「账号 → 账号管理」列出所有账号（头像、昵称、@用户名、角色、收藏数、播放次数、最近活跃），可新增账号（用户名 2–24 位、初始密码 ≥6 位、可选昵称与「设为管理员」）、设为/取消管理员、重置密码（重置后该账号旧登录失效）、删除账号（不能删/改自己，至少保留一个管理员；删除时一并清掉该账号的会话、收藏与播放记录）。服务端 `/api/v1/users*` 全部要求 `AdminUser`（非管理员 403），前端对非管理员根本不渲染账号管理区。
+  - **权限层级：最高权限管理员（`users.is_owner`，最早创建的那个账号，即首次启动创建的 admin）> 后设置的管理员（`is_admin`）> 普通用户**。老库升级时自动把最早创建的账号标为 owner。
+    - 只有管理员能新增账号：设置页「账号 → 账号管理」列出所有账号（最高权限管理员排第一，带「最高权限管理员 / 管理员 / 普通用户」标签；头像、昵称、@用户名、收藏数、播放次数、最近活跃），可新增账号（用户名 2–24 位、初始密码 ≥6 位、可选昵称）；**「设为管理员」勾选与角色切换只有最高权限管理员能看到**。
+    - 最高权限管理员：不能被任何人更改/删除/注销（其他管理员重置其密码、改其角色、删除都 403/400），自己也**不能注销或降级自己**（400）；只能改自己的昵称头像。可管理所有其他账号（新增/设取消管理员/重置密码/删除）。
+    - 后设置的管理员：**不能更改或删除其他管理员（含最高权限管理员）**，也不能新增管理员；只能新增普通账号、重置密码、删除普通用户。要调整后设置的管理员，只能由最高权限管理员操作。任何人都不能删除当前登录的自己。
+    - 删除账号时一并清掉该账号的登录会话、收藏与播放记录。服务端 `/api/v1/users*` 全部要求 `AdminUser`（非管理员 403），前端对非管理员根本不渲染账号管理区。
   - 所有登录用户都可以在设置页「账号」里修改自己的**昵称**与**头像**（选图片 → 浏览器居中裁成 160×160 JPEG data URL → `POST /api/v1/me/profile`；可移除头像）。右上角用户胶囊与设置页显示自定义头像/昵称，未设置时用昵称首字渐变圆。
   - 隔离规则：曲库（曲目/专辑/艺术家/歌词封面）全员共享；**收藏、播放记录、首页「为你推荐」按账号分开**（`favorites` / `play_history` 原本就带 `user_id`；`pickRecSlides` 改为按当前账号的收藏 → 最近常听歌手 → 其余无损 → 其余挑选，退出登录时清空上一个账号的前端缓存状态）。新账号登录默认无收藏、无最近播放。
-  - 回归测试：`python scripts/accounts_test.py`（29 项：创建校验、权限 403、资料校验、收藏/历史隔离、曲库共享、角色、重置密码吊销会话、删除账号）。
+  - 回归测试：`python scripts/accounts_test.py`（53 项：创建校验、权限 403、资料校验、收藏/历史隔离、曲库共享、最高权限管理员/后设置管理员层级、重置密码吊销会话、删除/注销保护等）。
 - **歌词与封面在线自动获取（2026-12-20）**：参考小爱点歌台（`ziyang89/xiaoai-jukebox`）的公开接口，无需登录/无 Key：
   - QQ 音乐：`c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg`（搜索建议）→ `v8/fcg-bin/fcg_play_single_song.fcg`（专辑 mid / 时长）→ `lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=..&nobase64=1`（LRC）；封面 `y.gtimg.cn/music/photo_new/T002R500x500M000<albummid>.jpg`。
   - 网易云音乐（回退）：`music.163.com/api/cloudsearch/pc`（含专辑封面 `al.picUrl`、时长 `dt`）→ `api/song/lyric?id=..`。
@@ -146,7 +151,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 ## 飞牛 fnOS 应用包（.fpk）
 
 - **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；包名 / appname / 数据目录仍为内部代号 `qingningmusic`。
-- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.6_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
+- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.7_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
 - 要点（含 0.1.0 真机修复：未授权音乐目录时 `QN_MUSIC_DIRS` 空值导致启动失败，已在脚本与服务端双端兜底；启动失败弹窗附带日志尾行）：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `type: url` + `protocol: http` + 端口 58300（官方文档语义：在浏览器标签页打开，不用 iframe；入口配置安装时固化，改后需卸载重装）；数据目录用 data-share `qingningmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `QN_MUSIC_DIRS`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/qingningmusic/info.log`。
 
 ## 下一步（P3）

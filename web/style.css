@@ -816,7 +816,7 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .player__space{ width:88px; }
 .player__body{
   flex:1; min-height:0; width:100%; max-width:1320px; margin:0 auto;
-  display:grid; grid-template-columns:minmax(0,1.04fr) minmax(320px,.96fr); align-items:center; gap:var(--s-10);
+  display:grid; grid-template-columns:minmax(0,1.04fr) minmax(300px,.96fr); align-items:center; gap:var(--s-16);
   padding:0 var(--s-10) var(--s-8);
   transform:translateY(16px) scale(.985); transition:transform var(--t-slow) var(--ease);
 }
@@ -852,7 +852,7 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .vinyl-label.cv--gen .cv-initial{ font-size:44cqi; }
 .tonearm{
   position:absolute; inset:0; pointer-events:none; z-index:2;
-  transform-origin:85% 12%; transform:rotate(0deg);
+  transform-origin:91.5% 11%; transform:rotate(0deg);
   transition:transform 420ms linear;
   filter:drop-shadow(0 4px 6px var(--black-c));
   will-change:transform;
@@ -1093,6 +1093,7 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .acct-main span{ font-size:11.5px; color:var(--fg-dim); overflow-wrap:anywhere; }
 .acct-role{ flex:none; font-size:11px; font-weight:600; padding:2px var(--s-2); border-radius:var(--r-pill); color:var(--accent-2); background:var(--accent-soft); }
 .acct-role.is-user{ color:var(--fg-dim); background:var(--white-06); }
+.acct-role.is-owner{ color:var(--on-accent); background:var(--accent); }
 .acct-ops{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; margin-left:auto; }
 .acct-ops .set-btn{ height:30px; padding:0 var(--s-3); font-size:11.5px; }
 .set-btn.is-danger{ color:var(--accent-2); border-color:var(--accent-ring); }
@@ -1171,7 +1172,7 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
   .np-ctrl{ grid-column:2; grid-row:1 / 3; margin:0; }
   .np-ctrl .btn-play{ width:44px; height:44px; }
   .np-ctrl .icon-btn{ width:34px; height:34px; }
-  .player__body{ gap:var(--s-6); padding:0 var(--s-7) var(--s-6); }
+  .player__body{ gap:var(--s-8); padding:0 var(--s-7) var(--s-6); }
   .vinyl-stage{ width:min(38vh, 340px, 100%); }
   .player__top{ padding:var(--s-4) var(--s-6) 0; }
   .toast{ bottom:88px; }

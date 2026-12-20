@@ -9,13 +9,13 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.3`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.4`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
 | 桌面入口 | `app/ui/config`：`type: "url"` + `protocol: "http"` + `port: "58300"` + `url: "/"` —— 按官方文档「`url`：在浏览器标签页或外部 Web 视图中打开」，点桌面图标会在**新标签页**直接打开 `http://<NAS IP>:58300/`（不用 `iframe`：fnOS 桌面多为 HTTPS，内嵌 http 端口会被浏览器拦或走网关前缀导致资源 404）；`allUsers: true`（应用自带登录） |
 | 数据目录 | `config/resource` 声明 data-share `qingningmusic`（`TRIM_DATA_SHARE_PATHS`，实测为 `/vol1/@appshare/qingningmusic`），存 `qingning.db` 与封面缓存；不可写时依次回退 `${TRIM_PKGVAR}/data` → `${TRIM_PKGTMP}/data` |
-| 音乐目录 | 应用中心「青柠音乐 → 应用设置 → 可访问文件」授权；`cmd/main` 把 `TRIM_DATA_ACCESSIBLE_PATHS`（冒号分隔）转成逗号传给 `QN_MUSIC_DIRS` |
+| 音乐目录 | ① 应用中心「青柠音乐 → 应用设置 → 可访问文件」授权，`cmd/main` 把 `TRIM_DATA_ACCESSIBLE_PATHS`（冒号分隔）转成逗号传给 `QN_MUSIC_DIRS`；② 网页「设置 → 曲库 → 添加文件夹」直接输入绝对路径（如 `/vol1/1000/音乐`）即可，**无需重启**，写入 `data_dir/settings.json` 后立即生效并自动重扫；也可逐项移除 |
 | 默认账号 | `admin` / `qingning1234`（首次启动创建，仅当库里没有用户时；日志 `${TRIM_PKGVAR}/info.log`（实际 `/vol1/@appdata/qingningmusic/info.log`）会打印一次；可用环境变量 `QN_ADMIN_USER` / `QN_ADMIN_PASSWORD` 覆盖——注意只在首次初始化生效） |
 | 启动行为 | 拉起时带 `QN_SCAN_ON_START=true`（增量扫描）；ffmpeg 自动探测（`command -v ffmpeg`，找不到也不影响无损直放） |
 
@@ -63,6 +63,11 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.4 更新记录（2026-12-20）
+
+- 「设置 → 曲库」新增：**添加文件夹**（输入服务端绝对路径 + 回车/点按钮，校验路径存在、可读、不重复）与**逐项移除**（×），保存到 data-share 下的 `settings.json`，即时生效并自动重新扫描，不用重启应用；添加时若提示「应用没有权限读取这个目录」，仍需先在「可访问文件」里授权该目录或它的上级。
+- 修复首页「继续聆听」卡片标题被裁切（flex 压缩 + 行高不足）。
 
 ### 0.1.2 更新记录（2026-12-20）
 

@@ -49,6 +49,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/history/{track_id}", post(add_history))
         .route("/api/v1/library/scan", post(start_scan))
         .route("/api/v1/library/scan/cancel", post(cancel_scan))
+        .route("/api/v1/library/dirs", get(list_dirs).post(add_dir))
+        .route("/api/v1/library/dirs/remove", post(remove_dir))
         .route("/api/v1/library/status", get(scan_status))
         .route("/api/v1/library/stats", get(stats))
 }
@@ -60,7 +62,7 @@ async fn health(State(st): State<AppState>) -> Json<JsonValue> {
         "name": "qingning-music",
         "version": env!("CARGO_PKG_VERSION"),
         "time": now_secs(),
-        "musicDirs": st.cfg.music_dirs.iter().map(|p| library::path_string(p)).collect::<Vec<_>>(),
+        "musicDirs": st.current_dirs().iter().map(|p| library::path_string(p)).collect::<Vec<_>>(),
         "transcode": st.cfg.transcode_enabled,
         "publicBase": st.cfg.public_base,
     }))
@@ -768,6 +770,51 @@ async fn start_scan(State(st): State<AppState>, _admin: AdminUser) -> AppResult<
 async fn cancel_scan(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
     let cancelled = library::cancel_scan(&st);
     Ok(ok(json!({ "cancelled": cancelled, "status": library::get_status(&st) })))
+}
+
+/// 目录变化后立刻重扫：若当前有扫描在进行，先请求停止并等它收尾，再启动新一轮
+async fn kick_scan(st: &AppState) -> bool {
+    for _ in 0..50 {
+        let scanning = {
+            let s = st.scan.lock().unwrap_or_else(|e| e.into_inner());
+            s.state == "scanning"
+        };
+        if !scanning {
+            break;
+        }
+        library::cancel_scan(st);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    if st.current_dirs().is_empty() {
+        return false;
+    }
+    library::spawn_scan(st.clone())
+}
+
+async fn list_dirs(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let dirs: Vec<JsonValue> = st
+        .current_dirs()
+        .iter()
+        .map(|p| json!({ "path": library::path_string(p), "exists": p.is_dir() }))
+        .collect();
+    Ok(ok(json!({ "dirs": dirs })))
+}
+
+#[derive(Deserialize)]
+struct DirReq {
+    path: String,
+}
+
+async fn add_dir(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<DirReq>) -> AppResult<Json<JsonValue>> {
+    let dirs = library::add_music_dir(&st, &req.path).map_err(AppError::bad_request)?;
+    let started = kick_scan(&st).await;
+    Ok(ok(json!({ "dirs": dirs, "scanStarted": started })))
+}
+
+async fn remove_dir(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<DirReq>) -> AppResult<Json<JsonValue>> {
+    let dirs = library::remove_music_dir(&st, &req.path).map_err(AppError::bad_request)?;
+    let started = kick_scan(&st).await;
+    Ok(ok(json!({ "dirs": dirs, "scanStarted": started })))
 }
 
 async fn scan_status(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {

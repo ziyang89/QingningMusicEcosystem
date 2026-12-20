@@ -535,7 +535,7 @@ pub fn spawn_scan(state: AppState) -> bool {
         if st.state == "scanning" {
             return false;
         }
-        let roots: Vec<String> = state.cfg.music_dirs.iter().map(|p| path_string(p)).collect();
+        let roots: Vec<String> = state.current_dirs().iter().map(|p| path_string(p)).collect();
         *st = ScanStatus {
             state: "scanning".into(),
             started_at: now_secs(),
@@ -609,7 +609,7 @@ fn report_progress(state: &AppState, f: impl FnOnce(&mut ScanStatus)) {
 fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
     let cfg = &state.cfg;
     let mut roots: Vec<PathBuf> = Vec::new();
-    for d in &cfg.music_dirs {
+    for d in &state.current_dirs() {
         if d.is_dir() {
             roots.push(fs::canonicalize(d).unwrap_or_else(|_| d.clone()));
         } else {
@@ -891,6 +891,113 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
     });
     res.map_err(|e| format!("写入数据库失败: {e}"))?;
     Ok(summary)
+}
+
+fn dir_key(p: &Path) -> String {
+    path_string(p).trim_end_matches(['/', '\\']).to_string()
+}
+
+/// 设置页「添加文件夹」：校验目录存在、可读、不重复后写入 settings.json 并立即生效（不重启）
+pub fn add_music_dir(state: &AppState, raw: &str) -> Result<Vec<String>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("请输入文件夹路径".into());
+    }
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        return Err("请填写完整的绝对路径，例如 /vol1/1000/音乐".into());
+    }
+    let canon = fs::canonicalize(&path).map_err(|_| format!("目录不存在或无法访问：{raw}"))?;
+    if !canon.is_dir() {
+        return Err(format!("这不是文件夹：{raw}"));
+    }
+    let key = dir_key(&canon);
+    if key.is_empty() || key == "/" {
+        return Err("不能把根目录当作音乐目录".into());
+    }
+    if let Err(e) = fs::read_dir(&canon) {
+        return Err(format!("应用没有权限读取这个目录：{raw}（{e}）"));
+    }
+    let cur = state.current_dirs();
+    if cur.iter().any(|p| dir_key(p) == key) {
+        return Err("这个文件夹已经在音乐目录里了".into());
+    }
+    {
+        let mut prefs = state.dir_prefs.lock().unwrap_or_else(|e| e.into_inner());
+        // 之前被移除过的同目录：恢复而不是重复添加
+        prefs.disabled.retain(|d| {
+            let c = fs::canonicalize(d).unwrap_or_else(|_| PathBuf::from(d));
+            dir_key(&c) != key
+        });
+        let is_base = state.cfg.music_dirs.iter().any(|b| {
+            let c = fs::canonicalize(b).unwrap_or_else(|_| b.clone());
+            dir_key(&c) == key
+        });
+        if !is_base {
+            let already = prefs.extra.iter().any(|e| {
+                let c = fs::canonicalize(e).unwrap_or_else(|_| PathBuf::from(e));
+                dir_key(&c) == key
+            });
+            if !already {
+                prefs.extra.push(path_string(&canon));
+            }
+        }
+    }
+    state.reload_dirs();
+    state.save_dir_prefs()?;
+    Ok(state.current_dirs().iter().map(|p| path_string(p)).collect())
+}
+
+/// 设置页「移除」：把目录从曲库移出（初始目录会被记入 disabled，重启后也不会回来），该目录下的曲目标记为缺失（不删收藏/历史）
+pub fn remove_music_dir(state: &AppState, raw: &str) -> Result<Vec<String>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("缺少文件夹路径".into());
+    }
+    let target = fs::canonicalize(PathBuf::from(raw)).unwrap_or_else(|_| PathBuf::from(raw));
+    let key = dir_key(&target);
+    let cur = state.current_dirs();
+    if !cur.iter().any(|p| dir_key(p) == key) {
+        return Err("这个文件夹不在当前音乐目录里".into());
+    }
+    {
+        let mut prefs = state.dir_prefs.lock().unwrap_or_else(|e| e.into_inner());
+        prefs.extra.retain(|e| {
+            let c = fs::canonicalize(e).unwrap_or_else(|_| PathBuf::from(e));
+            dir_key(&c) != key
+        });
+        let is_base = state.cfg.music_dirs.iter().any(|b| {
+            let c = fs::canonicalize(b).unwrap_or_else(|_| b.clone());
+            dir_key(&c) == key
+        });
+        let already_disabled = prefs.disabled.iter().any(|d| {
+            let c = fs::canonicalize(d).unwrap_or_else(|_| PathBuf::from(d));
+            dir_key(&c) == key
+        });
+        if is_base && !already_disabled {
+            prefs.disabled.push(key.clone());
+        }
+    }
+    state.reload_dirs();
+    state.save_dir_prefs()?;
+    // 目录下的曲目标记为缺失（与扫描的缺失对账一致：只是不显示，文件与收藏/历史都保留）
+    let lower = key.to_ascii_lowercase();
+    let _ = state.db.call(|c| {
+        let mut stmt = c.prepare("SELECT id, path FROM tracks WHERE missing = 0")?;
+        let rows: Vec<(String, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.flatten().collect();
+        drop(stmt);
+        let now = now_secs();
+        for (id, path) in rows {
+            let lp = path.to_ascii_lowercase();
+            let in_root = lp.starts_with(&lower)
+                && lp.as_bytes().get(lower.len()).map(|b| *b == b'\\' || *b == b'/').unwrap_or(false);
+            if in_root {
+                c.execute("UPDATE tracks SET missing = 1, updated_at = ?2 WHERE id = ?1", params![id, now])?;
+            }
+        }
+        Ok(())
+    });
+    Ok(state.current_dirs().iter().map(|p| path_string(p)).collect())
 }
 
 /// 供 API 使用的简单统计

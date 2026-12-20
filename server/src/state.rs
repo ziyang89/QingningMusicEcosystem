@@ -1,11 +1,25 @@
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, RwLock};
+
+use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 use crate::db::Db;
-use crate::library::ScanStatus;
+use crate::library::{self, ScanStatus};
 
-use std::sync::atomic::AtomicBool;
-use std::sync::Mutex;
+/// 设置页里对音乐目录做的手动调整（持久化到 data_dir/settings.json）
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirPrefs {
+    /// 设置页里手动添加的目录
+    #[serde(default)]
+    pub extra: Vec<String>,
+    /// 被手动移除的初始目录（来自 --music-dirs / QN_MUSIC_DIRS / 飞牛「可访问文件」）
+    #[serde(default)]
+    pub disabled: Vec<String>,
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -14,14 +28,76 @@ pub struct AppState {
     pub scan: Arc<Mutex<ScanStatus>>,
     /// 用户点击「停止扫描」时置位，扫描线程在各阶段检查后中止
     pub scan_cancel: Arc<AtomicBool>,
-    pub data_dir: std::path::PathBuf,
+    pub data_dir: PathBuf,
+    /// 当前生效的音乐目录（初始目录 + 手动添加 − 手动移除），运行中可增删，无需重启
+    pub music_dirs: Arc<RwLock<Vec<PathBuf>>>,
+    pub dir_prefs: Arc<Mutex<DirPrefs>>,
+}
+
+fn dir_key(p: &Path) -> String {
+    library::path_string(p).trim_end_matches(['/', '\\']).to_string()
+}
+
+fn resolve_one(raw: &str) -> PathBuf {
+    let p = PathBuf::from(raw);
+    std::fs::canonicalize(&p).unwrap_or(p)
+}
+
+/// 计算生效目录列表：初始目录 + 手动添加 − 手动移除，按规范路径去重
+pub fn resolve_dirs(base: &[PathBuf], prefs: &DirPrefs) -> Vec<PathBuf> {
+    let disabled: HashSet<String> = prefs.disabled.iter().map(|d| dir_key(&resolve_one(d))).collect();
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let extras: Vec<PathBuf> = prefs.extra.iter().map(|e| resolve_one(e)).collect();
+    for raw in base.iter().chain(extras.iter()) {
+        let p = resolve_one(&library::path_string(raw));
+        let k = dir_key(&p);
+        if k.is_empty() || disabled.contains(&k) {
+            continue;
+        }
+        if seen.insert(k) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// 读取 data_dir/settings.json 里的目录调整；文件不存在或损坏时返回默认值
+pub fn load_dir_prefs(data_dir: &Path) -> DirPrefs {
+    let p = data_dir.join("settings.json");
+    match std::fs::read_to_string(&p) {
+        Ok(s) => serde_json::from_str::<DirPrefs>(&s).unwrap_or_default(),
+        Err(_) => DirPrefs::default(),
+    }
 }
 
 impl AppState {
-    pub fn covers_dir(&self) -> std::path::PathBuf {
+    pub fn covers_dir(&self) -> PathBuf {
         self.data_dir.join("covers")
     }
-    pub fn thumbs_dir(&self) -> std::path::PathBuf {
+    pub fn thumbs_dir(&self) -> PathBuf {
         self.data_dir.join("covers").join("thumbs")
+    }
+    /// 当前生效的音乐目录
+    pub fn current_dirs(&self) -> Vec<PathBuf> {
+        self.music_dirs.read().map(|v| v.clone()).unwrap_or_default()
+    }
+    /// 根据初始目录 + 目录调整重新计算生效目录
+    pub fn reload_dirs(&self) {
+        let prefs = self.dir_prefs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let dirs = resolve_dirs(&self.cfg.music_dirs, &prefs);
+        if let Ok(mut w) = self.music_dirs.write() {
+            *w = dirs;
+        }
+    }
+    /// 原子写入 data_dir/settings.json
+    pub fn save_dir_prefs(&self) -> Result<(), String> {
+        let prefs = self.dir_prefs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let json = serde_json::to_string_pretty(&prefs).map_err(|e| e.to_string())?;
+        let tmp = self.data_dir.join("settings.json.tmp");
+        let dst = self.data_dir.join("settings.json");
+        std::fs::write(&tmp, json).map_err(|e| format!("写入设置失败：{e}"))?;
+        std::fs::rename(&tmp, &dst).map_err(|e| format!("保存设置失败：{e}"))?;
+        Ok(())
     }
 }

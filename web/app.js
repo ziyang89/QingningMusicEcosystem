@@ -1713,30 +1713,34 @@
     document.title = '设置 - 青柠音乐';
     $('content').innerHTML = '<p class="loading" role="status">正在读取设置…</p>';
     try {
-      const [health, me, stats, st] = await Promise.all([
+      const [health, me, stats, st, dirsD] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         api('/api/v1/library/stats').catch(() => state.stats),
         api('/api/v1/library/status').catch(() => null),
+        api('/api/v1/library/dirs').catch(() => null),
       ]);
       state.health = health;
-      renderSettings(health, me, stats, st);
+      renderSettings(health, me, stats, st, dirsD);
     } catch (e) {
       $('content').innerHTML = '<section class="view">' + emptyHtml('note', '设置读取失败', e.message) + '</section>';
     }
   }
 
-  function renderSettings(health, me, stats, st) {
+  function renderSettings(health, me, stats, st, dirsD) {
     const user = (me && me.user) || state.user || {};
-    const dirs = (health && health.musicDirs) || [];
+    const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
     const p = state.prefs;
     const sts = stats || state.stats || {};
     const initial = (user.username || '?').trim().charAt(0).toUpperCase() || '?';
     const role = user.isAdmin ? '管理员' : '普通用户';
     const favCount = (me && typeof me.favoriteCount === 'number') ? me.favoriteCount : state.favs.size;
-    const dirHtml = dirs.length
-      ? dirs.map((d) => '<div class="set-dir"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span>' + esc(d) + '</span></div>').join('')
-      : '<div class="set-empty">还没有配置音乐目录。飞牛版请在应用中心「青柠音乐 → 应用设置 → 可访问文件」里授权音乐文件夹并重启应用；命令行版用 <code>--music-dirs</code> 指定。</div>';
+    const dirHtml = dirList.length
+      ? dirList.map((d) => '<div class="set-dir"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg>'
+        + '<span class="set-dir-p">' + esc(d.path) + '</span>'
+        + (d.exists === false ? '<span class="set-tag">目录不存在</span>' : '')
+        + '<button type="button" class="set-dir-x" data-dir-remove="' + esc(d.path) + '" aria-label="把 ' + esc(d.path) + ' 移出曲库" title="移出曲库"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>').join('')
+      : '<div class="set-empty">还没有音乐目录。在下面添加一个文件夹；飞牛版也可以在应用中心「青柠音乐 → 应用设置 → 可访问文件」里授权。</div>';
     const tiles = [
       ['曲目', fmtNum(sts.tracks || 0) + ' 首'],
       ['专辑', fmtNum(sts.albums || 0) + ' 张'],
@@ -1767,7 +1771,11 @@
       + '</div></section>'
 
       + '<section class="set-card" aria-labelledby="setHLib"><div class="set-h"><h2 id="setHLib">曲库</h2><span class="s">只读扫描，不会改动或删除原文件</span></div><div class="set-list">'
-      + '<div class="set-row set-row--col"><div class="k"><b>音乐目录</b><span>服务端从这里读取音频文件</span></div><div class="set-dirs">' + dirHtml + '</div></div>'
+      + '<div class="set-row set-row--col"><div class="k"><b>音乐目录</b><span>只读扫描，不会改动原文件；添加或移除后立即自动重新扫描，无需重启</span></div>'
+      + '<div class="set-dirs" id="setDirs">' + dirHtml + '</div>'
+      + '<div class="set-dir-add"><input id="setDirInput" class="set-input" type="text" placeholder="例如 /vol1/1000/音乐" autocomplete="off" spellcheck="false" aria-label="要添加的文件夹路径">'
+      + '<button type="button" class="set-btn" id="setDirAdd"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span>添加文件夹</span></button></div>'
+      + '</div>'
       + '<div class="set-row set-row--col"><div class="k"><b>曲库统计</b><span>当前已收录的内容</span></div><div class="set-stats">' + tiles + '</div></div>'
       + '<div class="set-row"><div class="k k--grow"><b>同步状态</b><span id="setScanState">' + esc(scanStatusText(st)) + '</span><div class="scan-bar" id="setScanBar" hidden><i id="setScanFill"></i></div></div>'
       + '<div class="v"><button type="button" class="set-btn" id="setScanStop" hidden><span>停止扫描</span></button>'
@@ -1788,6 +1796,41 @@
       + '</div></section>'
 
       + '</div></section>';
+
+    // 音乐目录：添加 / 移除（服务端立即生效并自动重扫，无需重启）
+    const dirInput = $('setDirInput');
+    const dirAdd = $('setDirAdd');
+    const submitDir = async () => {
+      const path = ((dirInput && dirInput.value) || '').trim();
+      if (!path) { toast('请输入要添加的文件夹路径'); if (dirInput) dirInput.focus(); return; }
+      if (dirAdd) dirAdd.disabled = true;
+      try {
+        await api('/api/v1/library/dirs', { method: 'POST', body: { path } });
+        toast('已添加文件夹，正在扫描曲库…');
+        await loadSettings();
+        refreshScanStatus();
+      } catch (e) {
+        toast(e.message);
+        if (dirAdd) dirAdd.disabled = false;
+      }
+    };
+    if (dirAdd) dirAdd.addEventListener('click', submitDir);
+    if (dirInput) dirInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitDir(); } });
+    const dirsBox = $('setDirs');
+    if (dirsBox) dirsBox.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-dir-remove]');
+      if (!b) return;
+      b.disabled = true;
+      try {
+        await api('/api/v1/library/dirs/remove', { method: 'POST', body: { path: b.dataset.dirRemove } });
+        toast('已移出音乐目录');
+        await loadSettings();
+        refreshScanStatus();
+      } catch (err) {
+        toast(err.message);
+        b.disabled = false;
+      }
+    });
 
     const sv = $('setVol');
     if (sv) sv.addEventListener('input', (e) => setVolume(e.target.value));

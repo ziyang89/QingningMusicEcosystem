@@ -123,12 +123,17 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("首次启动：已创建管理员账号「{}」，密码：{}（请妥善保管）", cfg.admin_user, pw);
     }
 
+    // 音乐目录 = 启动参数/环境变量给的初始目录 + 设置页里添加的目录 − 设置页里移除的目录
+    let dir_prefs = crate::state::load_dir_prefs(&data_dir);
+    let dirs = crate::state::resolve_dirs(&cfg.music_dirs, &dir_prefs);
     let state = AppState {
         cfg: Arc::new(cfg.clone()),
         db,
         scan: Arc::new(Mutex::new(ScanStatus::default())),
         scan_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         data_dir: data_dir.clone(),
+        music_dirs: Arc::new(std::sync::RwLock::new(dirs.clone())),
+        dir_prefs: Arc::new(Mutex::new(dir_prefs)),
     };
 
     if cfg.scan_on_start {
@@ -153,8 +158,8 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("监听 {} 失败: {e}", cfg.bind))?;
 
     tracing::info!("青柠音乐 已启动：http://{}  （数据目录：{}）", cfg.bind, data_dir.display());
-    if cfg.music_dirs.is_empty() {
-        tracing::warn!("未配置音乐目录：请用 --music-dirs 或环境变量 QN_MUSIC_DIRS 指定（逗号分隔）");
+    if dirs.is_empty() {
+        tracing::warn!("未配置音乐目录：请用 --music-dirs 或环境变量 QN_MUSIC_DIRS 指定，或在网页「设置 → 曲库」里添加文件夹");
     }
 
     axum::serve(listener, app)

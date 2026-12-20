@@ -39,7 +39,7 @@
   --sand:#F0C6A8;
   --on-accent:#2A0810;
   --on-accent-2:#1A1114;
-  --qn-red:#E8122F; --qn-red-hi:#FF4458; --qn-red-deep:#D10F2B; --qn-red-line:rgba(255,255,255,.14); --qn-red-glow:rgba(232,18,47,.5);
+  --qn-red:#E2132F; --qn-red-hi:#F22C46; --qn-red-deep:#B60920; --qn-red-line:rgba(255,255,255,.14); --qn-red-glow:rgba(226,19,47,.5);
   --white:#FFF7F8;
   --white-72:rgba(255,255,255,.72);
   --white-55:rgba(255,255,255,.55);
@@ -214,7 +214,7 @@ ul{ margin:0; padding:0; list-style:none; }
 .logo-mark{
   width:34px; height:34px; flex:none; display:grid; place-items:center;
   border-radius:50%; border:1px solid var(--qn-red-line); color:var(--white);
-  background:radial-gradient(circle at 34% 82%, var(--qn-red-hi) 0%, var(--qn-red) 55%, var(--qn-red-deep) 100%);
+  background:radial-gradient(circle at 72% 10%, var(--qn-red-hi) 0%, var(--qn-red) 45%, var(--qn-red-deep) 100%);
   box-shadow:0 6px 18px -8px var(--qn-red-glow);
 }
 .logo-mark svg{ width:18px; height:18px; }

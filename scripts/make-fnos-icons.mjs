@@ -1,5 +1,5 @@
 // 生成飞牛 fnOS 应用图标（ICON.PNG 64×64、ICON_256.PNG 256×256 及桌面入口图标）
-// 图案 = 青柠音乐 logo：红色圆形徽章 + 白色音符（音符矢量直接读取青柠车机的 ic_launcher_foreground.xml）
+// 图案 = 青柠音乐 logo：红色圆形徽章 + 白色音符（音符矢量直接读取青柠车机的 ic_launcher_foreground.xml，按原始 512 画布整幅绘制，不套自适应图标的安全区缩放）
 // 用法：node orange-music/scripts/make-fnos-icons.mjs
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -23,14 +23,14 @@ const notePath = m[1];
 
 const iconSvg = (size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 512 512">
   <defs>
-    <radialGradient id="g" cx="0.34" cy="0.82" r="0.9">
-      <stop offset="0" stop-color="#FF4458"/>
-      <stop offset="0.55" stop-color="#E8122F"/>
-      <stop offset="1" stop-color="#D10F2B"/>
+    <radialGradient id="g" cx="0.72" cy="0.1" r="0.95">
+      <stop offset="0" stop-color="#F22C46"/>
+      <stop offset="0.45" stop-color="#E2132F"/>
+      <stop offset="1" stop-color="#B60920"/>
     </radialGradient>
   </defs>
   <circle cx="256" cy="256" r="256" fill="url(#g)"/>
-  <g transform="translate(85.33 85.33) scale(0.6667)"><path fill="#FFFFFF" d="${notePath}"/></g>
+  <path fill="#FFFFFF" d="${notePath}"/>
 </svg>`;
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--force-device-scale-factor=1', '--hide-scrollbars'] });

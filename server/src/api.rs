@@ -829,6 +829,10 @@ async fn search(State(st): State<AppState>, user: AuthUser, Query(q): Query<Sear
         Ok(v)
     })?;
 
+    // 搜索结果里出现艺术家时，顺手把还缺头像的艺术家丢到后台自动获取（幂等，无待补时零开销）
+    if !artists.is_empty() {
+        online::spawn_artist_enrich(st.clone());
+    }
     Ok(ok(json!({ "tracks": tracks, "albums": albums, "artists": artists })))
 }
 
@@ -1167,7 +1171,12 @@ async fn enrich_config(State(st): State<AppState>, _admin: AdminUser, Json(req):
 
 /// 单曲按需补全：播放一首缺封面 / 歌词的歌时调用，返回最新封面与歌词状态
 async fn enrich_track_now(State(st): State<AppState>, _user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
-    let out = online::enrich_track(&st, &id, false, false).await;
+    // 关闭「自动获取歌词、封面与头像」时不做任何在线请求，只返回当前状态
+    let out = if st.online_enabled() {
+        online::enrich_track(&st, &id, false, false).await
+    } else {
+        online::EnrichOutcome::default()
+    };
     let (cover_id, cover_uri) = online::cover_fields(&st, &id);
     let has_lyric = online::cached_lyric(&st, &id).is_some();
     Ok(ok(json!({

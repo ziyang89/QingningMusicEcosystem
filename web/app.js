@@ -56,6 +56,8 @@
     viewTracks: [],
     viewCache: {},
     tracks: [],
+    albums: [],
+    albumsPage: 1,
     page: 1,
     total: 0,
     loading: false,
@@ -401,7 +403,7 @@
       }
       const was = state.enrichWatching;
       state.enrichWatching = false;
-      if (was && e.state === 'done' && (e.covers || e.lyrics)) {
+      if (was && e.state === 'done' && (e.covers || e.lyrics || e.avatars)) {
         toast(e.message || ('在线补全完成：封面 ' + e.covers + ' 张，歌词 ' + e.lyrics + ' 首'));
         refreshStats();
         if (!state.playerOpen) {
@@ -677,6 +679,12 @@
       if (u.avatar) av.innerHTML = '<img src="' + esc(u.avatar) + '" alt="">';
       else av.textContent = (name || '?').trim().charAt(0).toUpperCase() || '?';
     }
+    // 扫描曲库是管理员功能：非管理员隐藏左上扫描小按钮与头像菜单里的「扫描曲库」（服务端同样会 403）
+    const admin = !!u.isAdmin;
+    const sb = $('scanBtn');
+    if (sb) sb.hidden = !admin;
+    const sm = document.querySelector('#userMenu [data-menu="scan"]');
+    if (sm) sm.hidden = !admin;
   }
   function showApp() {
     $('loginView').classList.add('hidden');
@@ -1013,24 +1021,63 @@
   }
 
   // ------------------------------------------------------------ 专辑 / 艺术家 / 详情
-  async function loadAlbums() {
+  // 专辑页：每页 300 张，底部「加载更多」继续翻页（曲库上千张时不再只显示前 300 张）；
+  // 切回已看过的专辑页时秒开缓存并按已加载页数静默刷新，不丢已翻的页
+  async function loadAlbums(more) {
     document.title = '专辑 - 青柠音乐';
-    const hadCache = paintCachedView('albums');
-    if (!hadCache) $('content').innerHTML = '<p class="loading" role="status">正在读取专辑…</p>';
+    const first = !more;
+    if (more) {
+      if (state.albumsLoading) return;
+      state.albumsLoading = true;
+      state.albumsPage = (state.albumsPage || 1) + 1;
+    }
+    const hadCache = first && paintCachedView('albums');
+    if (first && !hadCache) {
+      state.albumsPage = 1;
+      $('content').innerHTML = '<p class="loading" role="status">正在读取专辑…</p>';
+    }
     try {
-      const d = await api('/api/v1/albums?size=300');
+      let d;
+      if (first && hadCache && state.albumsPage > 1) {
+        // 静默刷新：把之前已经翻过的页一起重新拉一遍
+        const pages = [];
+        for (let pg = 1; pg <= state.albumsPage; pg++) pages.push(api('/api/v1/albums?page=' + pg + '&size=300'));
+        const res = await Promise.all(pages);
+        d = { total: res[0].total, list: res.reduce((acc, r) => acc.concat(r.list || []), []) };
+      } else {
+        d = await api('/api/v1/albums?page=' + state.albumsPage + '&size=300');
+        if (!first) d = { total: d.total, list: (state.albums || []).concat(d.list || []) };
+      }
+      const list = d.list || [];
+      state.albums = list;
       state.viewTracks = [];
-      if (!d.list.length) {
+      if (!list.length) {
         $('content').innerHTML = '<section class="view">' + emptyHtml('disc', '还没有专辑', '在左侧点扫描按钮把音乐目录收进来，专辑会按标签自动归并。') + '</section>';
         state.viewCache.albums = '';
         return;
       }
+      const total = d.total || list.length;
+      const moreLeft = list.length < total;
+      const top = $('content').scrollTop;
       $('content').innerHTML = '<section class="view" id="view-albums">'
-        + '<div class="sec-h"><h2>全部专辑</h2><span class="s">' + fmtNum(d.total) + ' 张 · 按最近入库排序</span></div>'
-        + '<div class="album-grid">' + d.list.map(albumCard).join('') + '</div></section>';
-      $('content').scrollTop = 0;
+        + '<div class="sec-h"><h2>全部专辑</h2><span class="s">' + fmtNum(total) + ' 张 · 按最近入库排序' + (list.length < total ? ' · 已显示 ' + fmtNum(list.length) + ' 张' : '') + '</span></div>'
+        + '<div class="album-grid">' + list.map(albumCard).join('') + '</div>'
+        + (moreLeft ? '<button type="button" class="btn-ghost loadmore" id="loadMoreAlbums">加载更多（还有 ' + fmtNum(total - list.length) + ' 张）</button>' : '')
+        + '</section>';
+      $('content').scrollTop = first ? 0 : top;
+      const mb = $('loadMoreAlbums');
+      if (mb) mb.onclick = () => { mb.disabled = true; mb.textContent = '正在读取…'; loadAlbums(true); };
       rememberView('albums');
-    } catch (e) { if (!hadCache) toast(e.message); }
+    } catch (e) {
+      if (more) {
+        state.albumsPage = Math.max(1, (state.albumsPage || 2) - 1);
+        const btn = $('loadMoreAlbums');
+        if (btn) { btn.disabled = false; btn.textContent = '加载更多'; }
+        toast(e.message);
+      } else if (!hadCache) toast(e.message);
+    } finally {
+      if (more) state.albumsLoading = false;
+    }
   }
 
   async function loadArtists(keepPoll) {
@@ -1517,7 +1564,7 @@
       b.title = label;
       b.disabled = initial;
     });
-    ['npcPrev', 'npcNext', 'npcShuffle', 'npcRepeat', 'plPrev', 'plNext', 'plMode', 'plQueue'].forEach((id) => {
+    ['npcPrev', 'npcNext', 'npcRepeat', 'plPrev', 'plNext', 'plMode', 'plQueue'].forEach((id) => {
       const b = $(id);
       if (b) b.disabled = initial;
     });

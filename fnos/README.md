@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.1.19`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.20`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,13 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.1.20 更新记录（2026-12-20）
+
+- 专辑页不再只显示前 300 张：`loadAlbums(more)` 每页 300 条分页，「加载更多」继续追加并显示剩余数量；切回已浏览的专辑页时按已加载页数后台静默刷新；翻页失败自动回退页码并恢复按钮。
+- 非管理员界面统一：`applyUserChip()` 隐藏 `#scanBtn` 与用户菜单的「扫描曲库」，不再出现点击 403 的入口。
+- 在线补全开关一致性：`enrich_track_now`、`run_enrich` 曲目/艺术家循环都检查 `online_enabled()`，关闭开关后不再发任何在线请求；`watchEnrich` 完成提示/刷新条件计入 `avatars`；搜索返回艺术家时也会调用 `spawn_artist_enrich` 后台补头像。
+- 清理 `resetPlayerUi` 中不存在的 `npcShuffle` 死引用。
 
 ### 0.1.19 更新记录（2026-12-20）
 

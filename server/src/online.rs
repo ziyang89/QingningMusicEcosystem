@@ -1058,6 +1058,10 @@ async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64, i64), Strin
         if state.enrich_cancel.load(Ordering::SeqCst) {
             return Err("已取消".into());
         }
+        // 中途关掉「自动获取」：不再发新请求，已完成的计数照常返回
+        if !state.online_enabled() {
+            break;
+        }
         let flags = meta_flags(state, &id);
         let t = load_track(state, &id);
         let has_local = t.as_ref().map(|x| local_lyric_text(&x.path).is_some()).unwrap_or(false);
@@ -1099,6 +1103,9 @@ async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64, i64), Strin
     for (aid, aname) in &artists_todo {
         if state.enrich_cancel.load(Ordering::SeqCst) {
             return Err("已取消".into());
+        }
+        if !state.online_enabled() {
+            break;
         }
         set_status(state, |s| {
             s.done = done;

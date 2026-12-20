@@ -356,9 +356,28 @@
       pv.style.removeProperty('--pl-cover');
     }
     syncPlayerFav(t);
+    // 右栏圆盘：有曲目时显示封面（无封面用程序化封面），未播放时显示占位图标
+    const npArt = $('npArt');
+    if (npArt) {
+      if (t) {
+        npArt.classList.remove('is-idle');
+        applyCover(npArt, t, 240);
+      } else {
+        npArt.classList.remove('cv--gen');
+        npArt.classList.add('is-idle');
+        npArt.style.background = '';
+        npArt.innerHTML = ICON('note');
+      }
+    }
+    syncDiscSpin();
     $('plInfoBtn').disabled = !t;
     layoutLyrics();
     updateLyricHighlight(true);
+  }
+
+  function syncDiscSpin() {
+    const w = $('npRingWrap');
+    if (w) w.classList.toggle('is-playing', !!state.playing && !!currentTrack());
   }
 
   function setPlayMode(id) {
@@ -1544,8 +1563,8 @@
       updateLyricHighlight(true);
     });
 
-    audio.addEventListener('play', () => { state.playing = true; setPlayIcon(true); });
-    audio.addEventListener('pause', () => { state.playing = false; setPlayIcon(false); });
+    audio.addEventListener('play', () => { state.playing = true; setPlayIcon(true); syncDiscSpin(); });
+    audio.addEventListener('pause', () => { state.playing = false; setPlayIcon(false); syncDiscSpin(); });
     audio.addEventListener('ended', () => nextTrack(true));
     audio.addEventListener('error', () => {
       const t = currentTrack();

@@ -699,8 +699,24 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .ring-trk{ fill:none; stroke:var(--rail); stroke-width:6; }
 .ring-bar{ fill:none; stroke:var(--accent); stroke-width:6; stroke-linecap:round; filter:drop-shadow(0 0 6px var(--c-r255-77-106-32)); transition:stroke-dashoffset var(--t-slow) var(--ease); }
 .ring-core{ position:absolute; inset:0; display:grid; place-items:center; }
-.ring-core i{ width:58px; height:58px; border-radius:15px; display:grid; place-items:center; background:var(--grad-ring-core); border:1px solid var(--line); color:var(--accent); }
-.ring-core i svg{ width:24px; height:24px; }
+/* 唱片封面：圆盘随播放旋转（暂停时停在当前角度），中心留一个唱片孔 */
+.disc{
+  position:relative; width:96px; height:96px; border-radius:50%;
+  border:1px solid var(--line);
+  box-shadow:0 0 0 3px var(--card-2), 0 10px 22px -10px var(--black-c);
+  animation:discSpin 18s linear infinite; animation-play-state:paused;
+}
+.ring.is-playing .disc{ animation-play-state:running; }
+.disc-art{ display:block; width:100%; height:100%; border-radius:50%; box-shadow:none; }
+.disc-art.is-idle{ display:grid; place-items:center; background:var(--grad-ring-core); border:1px solid var(--line); color:var(--accent); }
+.disc-art.is-idle svg{ width:24px; height:24px; }
+.disc-art .cv-initial{ font-size:42cqi; }
+.disc-hole{
+  position:absolute; left:50%; top:50%; width:16px; height:16px; margin:-8px 0 0 -8px; border-radius:50%;
+  background:var(--bg); border:1px solid var(--line); box-shadow:inset 0 0 0 3px var(--card-2);
+  pointer-events:none;
+}
+@keyframes discSpin{ from{ transform:rotate(0deg); } to{ transform:rotate(360deg); } }
 .np-time{ display:inline-flex; align-items:center; justify-content:center; gap:var(--s-2); font-size:11.5px; color:var(--fg-dim); margin-bottom:var(--s-2); }
 .np-dash{ color:var(--fg-mute); }
 .np-t{ font-size:17px; font-weight:600; letter-spacing:-.01em; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

@@ -97,6 +97,7 @@ await sleep(1900);
 await metrics('playing-1440');
 await shot('03-home-playing-1440');
 console.log('npc:', await page.evaluate(() => document.getElementById('npcTitle').textContent + ' | ' + document.getElementById('npcCur').textContent + ' / ' + document.getElementById('npcDur').textContent + ' | ring ' + document.getElementById('npcRing').style.strokeDashoffset));
+console.log('disc:', await page.evaluate(() => JSON.stringify({ cover: !!document.querySelector('#npArt img, #npArt.cv--gen'), idle: document.getElementById('npArt').classList.contains('is-idle'), playing: document.getElementById('npRingWrap').classList.contains('is-playing'), anim: getComputedStyle(document.querySelector('.disc')).animationPlayState, size: Math.round(document.querySelector('.disc').getBoundingClientRect().width) })));
 
 // 3b) 播放页
 await click('#npcOpen');

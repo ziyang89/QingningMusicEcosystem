@@ -64,7 +64,7 @@ orange-music/
 - 封面语言（规范 §06）：有封面用 `<img>`；缺图时「16 组暖调渐变 + 装饰（ring/bars/dot/wave/无）+ 首字」三层合成，不出现灰块。
 - 视图：全部歌曲（分页加载更多）、专辑网格（悬停播放角标）、艺术家圆形网格、专辑/艺术家详情（左封面右曲目表 + 播放全部）、收藏、最近播放、搜索（歌曲/专辑/艺术家分组）；播放页沿用全屏浮层（封面模糊底 + 歌词高亮/译文 + 队列/歌曲信息抽屉 + 播放模式 + 进度/音量），按新设计令牌重绘。
 - 交互与可访问性：`:focus-visible` 2px 玫红描边；全部按钮/面板有 `:active` 态；悬停效果只在 `(hover: hover) and (pointer: fine)` 生效；`prefers-reduced-motion` 降级；`Ctrl/⌘ + K` 聚焦搜索、`Esc` 逐层收起；图标为内联 SVG sprite（无 emoji）；`overflow-x: clip`，390/768/1280/1440/1920 无横向溢出。
-- 右栏「正在播放」卡：圆环进度 + 曲目信息 + 上一首/播放/下一首；辅助控件一排 **循环 → 收藏 → 静音 → 流转到小爱音箱（占位，右上角小红点，点击提示「即将上线」）**（随机播放仍可在播放页「播放模式」里切换）；下方 **音量滑杆 + 数值**，与播放页、设置页三处联动并持久化（`localStorage.qn_prefs`）。
+- 右栏「正在播放」卡：圆环进度 + 圆环中心为**封面唱片**（96px 圆盘显示当前曲目封面/程序化封面，播放时 18s 一圈缓慢旋转、暂停停在当前角度，未播放显示音符占位，中心留唱片孔）+ 曲目信息 + 上一首/播放/下一首；辅助控件一排 **循环 → 收藏 → 静音 → 流转到小爱音箱（占位，右上角小红点，点击提示「即将上线」）**（随机播放仍可在播放页「播放模式」里切换）；下方 **音量滑杆 + 数值**，与播放页、设置页三处联动并持久化（`localStorage.qn_prefs`）。
 - 设置页（左栏底部「设置」/ 用户菜单「设置」进入，`data-view="settings"`）：**账号**（头像、用户名、角色、收藏数、退出登录）· **播放**（音量滑杆；自动转码回退开关；转码码率 128/192/256/320 kbps 分段选择）· **曲库**（服务端音乐目录列表、统计磁贴：曲目/专辑/艺术家/总时长/占用、同步状态与「扫描曲库」按钮）· **小爱音箱**（占位：流转到小爱音箱，即将上线）· **关于**（服务端名称/版本、接口 `/api/v1`、转码是否可用、字体授权）。偏好项存 `qn_prefs`：`volume`、`autoTranscode`、`bitrate`；关闭自动转码回退后浏览器不支持的格式只提示不转码，转码请求按 `bitrate` 传参。
 - 断点：≥1240 右栏 278–320px、Bento 三列；≤1240 左栏 206 / 右栏 278、Bento 两列（推荐占满、收藏+漫游并列、继续聆听占满、专辑+全部并列）、隐藏专辑列与格式列；≤980 右栏收成底部播放条（歌名 + 上一首/播放/下一首）；≤720 左栏收成顶部横向导航；≤560 Bento 单列（轮播卡固定 224px 高）；手机端播放页单列（封面置顶）。
 - 规范检查：`sloplint`（Hallmark，`--genre atmospheric --scope app`）静态与 `--render` 渲染均为 **0 FAIL / 0 REFLEX / 0 WARN**（颜色/间距全部收进 `:root` 令牌，间距吸附 4px 网格，最小字号 11px，输入框边框对比度 ≥3:1）。截图在 `.hallmark/review/`（本地产物，不入库）。
@@ -132,7 +132,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 ## 飞牛 fnOS 应用包（.fpk）
 
 - **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；包名 / appname / 数据目录仍为内部代号 `qingningmusic`。
-- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.2_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
+- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.3_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
 - 要点（含 0.1.0 真机修复：未授权音乐目录时 `QN_MUSIC_DIRS` 空值导致启动失败，已在脚本与服务端双端兜底；启动失败弹窗附带日志尾行）：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `type: url` + `protocol: http` + 端口 58300（官方文档语义：在浏览器标签页打开，不用 iframe；入口配置安装时固化，改后需卸载重装）；数据目录用 data-share `qingningmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `QN_MUSIC_DIRS`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/qingningmusic/info.log`。
 
 ## 下一步（P3）

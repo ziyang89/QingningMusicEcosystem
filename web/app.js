@@ -636,7 +636,20 @@
   }
 
   // ------------------------------------------------------------ 登录 / 会话
+  // 登录页主标题按时段换词：清晨 / 午后 / 晚上 / 深夜（浏览器本地时间）
+  function loginTimeWord(d) {
+    const h = (d || new Date()).getHours();
+    if (h >= 5 && h < 11) return '清晨';
+    if (h >= 11 && h < 18) return '午后';
+    if (h >= 18 && h < 23) return '晚上';
+    return '深夜';
+  }
+  function syncLoginTitle() {
+    const el = $('loginTitle');
+    if (el) el.innerHTML = '自己的曲库，<br>' + loginTimeWord() + '慢慢听。';
+  }
   function showLogin() {
+    syncLoginTitle();
     $('loginView').classList.remove('hidden');
     $('appView').classList.add('hidden');
     closeUserMenu();

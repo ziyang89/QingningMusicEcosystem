@@ -721,12 +721,28 @@
     watchEnrich();
   }
 
+  // 左侧「我的专辑」= 当前账号最近听过的专辑：按播放历史（最近播放在前）去重专辑取前 5 张，每切一首歌自动更新；
+  // 新账号还没听过歌（历史为空）时回退到最近入库的 5 张专辑；点标题进入完整专辑页
   async function loadRailAlbums() {
     const box = $('railAlbums');
     if (!box) return;
     try {
-      const d = await api('/api/v1/albums?size=5');
-      const list = (d.list || []).slice(0, 5);
+      let list = [];
+      try {
+        const h = await api('/api/v1/history?limit=100');
+        const seen = new Set();
+        for (const t of (h.list || [])) {
+          if (!t.albumId || !t.album || seen.has(t.albumId)) continue;
+          seen.add(t.albumId);
+          list.push({ id: t.albumId, name: t.album, artist: t.artist || '', coverId: t.coverId || null, coverUri: t.coverUri || null });
+          if (list.length >= 5) break;
+        }
+      } catch (e) { /* 历史读取失败则回退 */ }
+      if (!list.length) {
+        const d = await api('/api/v1/albums?size=5');
+        list = (d.list || []).slice(0, 5);
+      }
+      box.dataset.first = list[0] ? list[0].id : '';
       if (!list.length) { box.innerHTML = '<p class="rail-empty">扫描曲库后，这里会列出专辑。</p>'; return; }
       box.innerHTML = list.map((a) => '<button type="button" class="pl-row" data-album="' + esc(a.id) + '" title="' + esc(a.name) + '">'
         + coverHtml(a, 'pl-av', 96, a.name || a.id) + '<span class="n">' + esc(a.name) + '</span></button>').join('');
@@ -1535,6 +1551,9 @@
       try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album }); } catch (e) { /* ignore */ }
     }
     api('/api/v1/history/' + encodeURIComponent(t.id), { method: 'POST' }).catch(() => {});
+    // 侧栏「我的专辑」跟着播放历史走：当前专辑不是第一张时才重新拉取，避免同专辑内切歌反复刷新
+    const railBox = $('railAlbums');
+    if (railBox && railBox.dataset.first !== t.albumId) loadRailAlbums();
     refreshPlayingHighlight();
   }
 
@@ -1796,6 +1815,7 @@
     });
 
     $('scanBtn').addEventListener('click', startScan);
+    $('railAlbumsMore').addEventListener('click', () => setView('albums'));
 
     if ('mediaSession' in navigator) {
       try {

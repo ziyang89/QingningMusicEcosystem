@@ -293,6 +293,8 @@ ul{ margin:0; padding:0; list-style:none; }
   border-radius:var(--r-xs); color:var(--fg-mute);
   transition:background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
+.rail-more{ font:inherit; letter-spacing:inherit; color:inherit; padding:0; cursor:pointer; transition:color var(--t-fast) var(--ease); }
+.rail-more:hover{ color:var(--accent); }
 .rail-mini svg{ width:14px; height:14px; }
 .rail-mini:hover{ background:var(--card-2); color:var(--accent); }
 .rail-mini:disabled{ cursor:default; }

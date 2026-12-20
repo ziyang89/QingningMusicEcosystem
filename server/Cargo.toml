@@ -1,6 +1,6 @@
 [package]
 name = "qingning-music"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 description = "青柠音乐 · 自建 NAS 音乐服务端（开发代号，与青柠音乐隔离）"
 license = "CC-BY-SA-4.0"

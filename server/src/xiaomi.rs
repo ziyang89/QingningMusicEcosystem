@@ -29,6 +29,15 @@ use crate::state::AppState;
 const DEFAULT_ACCOUNT_BASE: &str = "https://account.xiaomi.com";
 const DEFAULT_API_BASE: &str = "https://api2.mina.mi.com";
 const SID: &str = "micoapi";
+/// 扫码登录用的 sid：小米账号的登录二维码要用 mijia（米家）才会被米家 App 扫得动，
+/// 拿到的 passToken 再换 micoapi 的 serviceToken（见 trackferry internal/xiaomi/client.go）
+const QR_SID: &str = "mijia";
+/// 扫码登录轮询单次最长等待（秒）：到点没动静就当「还没扫」返回，前端会立刻再发一次
+const QR_POLL_WAIT_SECS: u64 = 15;
+/// 二维码有效期缺省/上下限（秒）
+const QR_TTL_DEFAULT: i64 = 120;
+const QR_TTL_MIN: i64 = 30;
+const QR_TTL_MAX: i64 = 900;
 const SDK_VERSION: &str = "3.8.6";
 /// 推流时占用的 audio_id（TrackFerry 同款哨兵值，用于识别「音箱在播我们的流」）
 const OUR_AUDIO_ID: &str = "1732418460076477549";
@@ -216,6 +225,9 @@ pub struct XiaomiConfig {
     /// 小米账号密码（仅保存在服务端 data 目录，不下发浏览器；和小爱点歌台 config.json 同样做法）
     #[serde(default)]
     pub password: String,
+    /// 绑定方式："password"（账号密码）或 "qr"（米家扫码，没有密码，只靠 passToken 续期）；旧配置缺省按 password 处理
+    #[serde(default)]
+    pub login_mode: String,
     /// 登录用的模拟设备 ID（32 位 hex；换一个等于换台设备，可能触发风控）
     #[serde(default)]
     pub device_seed: String,
@@ -261,6 +273,18 @@ pub struct PendingVerify {
     pub notification_url: String,
     pub expires_at_ms: i64,
     pub account: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingQr {
+    pub id: String,
+    /// 小米下发的长轮询地址（lp）
+    pub poll_url: String,
+    /// 官方二维码 PNG 的 base64（拿到就存下来，页面刷新/重渲染时可原样恢复同一张码）
+    pub image: String,
+    pub tips: String,
+    pub message: String,
+    pub expires_at_ms: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -334,6 +358,33 @@ pub enum LoginResult {
         #[serde(rename = "verifyUrl", skip_serializing_if = "Option::is_none")]
         verify_url: Option<String>,
     },
+    /// 已生成米家扫码登录二维码（前端展示 image，随后轮询 /api/v1/cast/qr/poll）
+    Qr {
+        id: String,
+        /// 官方二维码图片（PNG base64，无 data: 前缀）
+        image: String,
+        /// 过期时间（毫秒时间戳）
+        #[serde(rename = "expiresAt")]
+        expires_at: i64,
+        tips: String,
+        message: String,
+    },
+}
+
+/// 扫码登录长轮询的一次结果
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum QrPoll {
+    /// 还没扫，或手机上还没点确认
+    Pending {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    /// 扫码确认成功，passToken 已换成会话
+    Ok,
+    Expired {
+        message: String,
+    },
 }
 
 pub struct XiaomiState {
@@ -341,6 +392,9 @@ pub struct XiaomiState {
     pub session: Option<MinaSession>,
     pub pending_captcha: Option<PendingCaptcha>,
     pub pending_verify: Option<PendingVerify>,
+    pub pending_qr: Option<PendingQr>,
+    /// 扫码长轮询占用截止时间（毫秒时间戳）：避免两个页面同时打 lp；到点自动失效，即使请求中途被客户端断开也不会卡死
+    pub qr_polling_until: i64,
     pub media: HashMap<String, CastMedia>,
     pub last_cast: Option<LastCast>,
     pub last_status: Option<CastStatusInfo>,
@@ -361,6 +415,8 @@ impl XiaomiState {
             session,
             pending_captcha: None,
             pending_verify: None,
+            pending_qr: None,
+            qr_polling_until: 0,
             media: HashMap::new(),
             last_cast: None,
             last_status: None,
@@ -407,10 +463,18 @@ impl XiaomiState {
     }
 
     pub fn configured(&self) -> bool {
-        !self.cfg.username.trim().is_empty() && !self.cfg.password.is_empty()
+        (!self.cfg.username.trim().is_empty() && !self.cfg.password.is_empty()) || self.cfg.login_mode == "qr"
     }
     pub fn logged_in(&self) -> bool {
         self.session.as_ref().map(|s| !s.service_token.is_empty()).unwrap_or(false)
+    }
+    /// 设置页/弹层显示用的账号标识：密码登录显示打码账号，扫码登录显示「米家扫码 12****78」
+    fn account_label(&self) -> String {
+        if self.cfg.login_mode == "qr" {
+            self.session.as_ref().map(|s| s.account.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "米家扫码用户".into())
+        } else {
+            mask_account(&self.cfg.username)
+        }
     }
 }
 
@@ -621,8 +685,11 @@ async fn login_inner(g: &mut XiaomiState, username: &str, password: &str, capt_c
     };
     g.cfg.username = username.to_string();
     g.cfg.password = password.to_string();
+    g.cfg.login_mode = "password".into();
     g.session = Some(sess);
     g.pending_verify = None;
+    g.pending_qr = None;
+    g.qr_polling_until = 0;
     let _ = g.save_cfg();
     let _ = g.save_session();
     tracing::info!("小爱音箱：小米账号登录成功（{}）", mask_account(username));
@@ -781,18 +848,57 @@ pub async fn login_verify(st: &AppState, code: &str) -> Result<LoginResult, Stri
         return Err("二次验证重定向链未返回 passToken，请重试".into());
     }
     let user_id_jar = jar.get("userId").cloned().unwrap_or_default();
-    let mut jar2: HashMap<String, String> = HashMap::new();
-    jar2.insert("passToken".into(), pass_token.clone());
-    jar2.insert("userId".into(), user_id_jar.clone());
-    jar2.insert("deviceId".into(), seed.clone());
-    jar2.insert("sdkVersion".into(), SDK_VERSION.into());
-    if let Some(c) = jar.get("cUserId") {
-        jar2.insert("cUserId".into(), c.clone());
+    let c_user = jar.get("cUserId").cloned().unwrap_or_default();
+    let mut sess = exchange_pass_token(&ua, &seed, &pass_token, &user_id_jar, &c_user).await?;
+    // 二次验证响应的 serviceLogin 里也可能带 userId，jar 里没有就用它补
+    if sess.user_id.is_empty() {
+        sess.user_id = j2_uid(&raw);
     }
-    // 用 passToken 换 serviceToken
+    sess.account = pv.account.clone();
+    g.session = Some(sess);
+    g.cfg.login_mode = "password".into();
+    g.pending_verify = None;
+    g.pending_captcha = None;
+    g.pending_qr = None;
+    g.qr_polling_until = 0;
+    // 二次验证路径（密码 → 图形验证码 → 短信/邮箱）之前没落过盘，这里把账号密码一并持久化
+    let _ = g.save_cfg();
+    let _ = g.save_session();
+    tracing::info!("小爱音箱：二次验证通过，小米账号已绑定（{}）", mask_account(&pv.account));
+    auto_pick_after_login(&mut g).await;
+    Ok(LoginResult::Ok)
+}
+
+fn j2_uid(raw: &str) -> String {
+    let v: Value = serde_json::from_str(strip_xiaomi_prefix(raw)).unwrap_or_else(|_| json!({}));
+    v["userId"].as_i64().map(|x| x.to_string()).or_else(|| v["userId"].as_str().map(|s| s.to_string())).unwrap_or_default()
+}
+
+fn mask_user_id(id: &str) -> String {
+    let n = id.chars().count();
+    if n <= 4 {
+        return "****".into();
+    }
+    let head: String = id.chars().take(2).collect();
+    let tail: String = id.chars().skip(n - 2).collect();
+    format!("{head}****{tail}")
+}
+
+/// 用 passToken 换 Mina（micoapi）的 serviceToken：GET serviceLogin(sid=micoapi) → clientSign → 跟随重定向收 serviceToken。
+/// 扫码登录与二次验证登录共用这一条；失败信息里的 `fail_prefix` 由调用方决定措辞前缀没有意义，统一返回具体原因。
+async fn exchange_pass_token(ua: &str, seed: &str, pass_token: &str, user_id: &str, c_user: &str) -> Result<MinaSession, String> {
+    let account = account_base();
+    let mut jar2: HashMap<String, String> = HashMap::new();
+    jar2.insert("passToken".into(), pass_token.to_string());
+    jar2.insert("userId".into(), user_id.to_string());
+    jar2.insert("deviceId".into(), seed.to_string());
+    jar2.insert("sdkVersion".into(), SDK_VERSION.into());
+    if !c_user.is_empty() {
+        jar2.insert("cUserId".into(), c_user.to_string());
+    }
     let r1 = http()
         .get(format!("{account}/pass/serviceLogin?sid={SID}&_json=true"))
-        .header(reqwest::header::USER_AGENT, &ua)
+        .header(reqwest::header::USER_AGENT, ua)
         .header(reqwest::header::COOKIE, cookie_header(&jar2))
         .send()
         .await
@@ -801,8 +907,13 @@ pub async fn login_verify(st: &AppState, code: &str) -> Result<LoginResult, Stri
     let raw1 = fetch_json_text(r1, "换取登录凭据").await?;
     let j1: Value = serde_json::from_str(strip_xiaomi_prefix(&raw1)).unwrap_or_else(|_| json!({}));
     let loc1 = j1["location"].as_str().unwrap_or("").trim().to_string();
-    if j1["code"].as_i64().unwrap_or(0) != 0 || loc1.is_empty() {
-        return Err("二次验证通过，但换取登录凭据失败，请重新登录".into());
+    let code1 = j1["code"].as_i64().unwrap_or(0);
+    if code1 != 0 || loc1.is_empty() {
+        return if code1 == 70016 {
+            Err("小米拒绝了登录凭据（passToken 已失效），请重新登录".into())
+        } else {
+            Err(format!("换取登录凭据失败（code={code1}）"))
+        };
     }
     let nonce = extract_big_nonce(&raw1)
         .or_else(|| j1["nonce"].as_str().map(|s| s.to_string()))
@@ -815,33 +926,246 @@ pub async fn login_verify(st: &AppState, code: &str) -> Result<LoginResult, Stri
     let cs = client_sign(&nonce, &ssecurity);
     let sep = if loc1.contains('?') { '&' } else { '?' };
     let final_url = format!("{loc1}{sep}_userIdNeedEncrypt=true&clientSign={}", percent_encode(&cs));
-    let _ = follow_redirects(&ua, &mut jar2, &final_url, 10).await?;
+    follow_redirects(ua, &mut jar2, &final_url, 10).await?;
     let service_token = jar2.get("serviceToken").cloned().unwrap_or_default();
     if service_token.is_empty() {
-        return Err("二次验证后未拿到 serviceToken，请重试".into());
+        return Err("未拿到 serviceToken，请重试".into());
     }
-    let user_id = if user_id_jar.is_empty() { j2_uid(&raw1) } else { user_id_jar };
-    g.session = Some(MinaSession {
-        user_id,
-        pass_token,
-        service_token,
-        ssecurity,
-        obtained_at: now_ms(),
-        account: pv.account.clone(),
-    });
-    g.pending_verify = None;
-    g.pending_captcha = None;
-    // 二次验证路径（密码 → 图形验证码 → 短信/邮箱）之前没落过盘，这里把账号密码一并持久化
-    let _ = g.save_cfg();
-    let _ = g.save_session();
-    tracing::info!("小爱音箱：二次验证通过，小米账号已绑定（{}）", mask_account(&pv.account));
-    auto_pick_after_login(&mut g).await;
-    Ok(LoginResult::Ok)
+    let uid = if !user_id.is_empty() {
+        user_id.to_string()
+    } else {
+        j1["userId"].as_i64().map(|v| v.to_string()).or_else(|| j1["userId"].as_str().map(|s| s.to_string())).unwrap_or_else(|| jar2.get("userId").cloned().unwrap_or_default())
+    };
+    let pass_token = jar2.get("passToken").cloned().filter(|s| !s.is_empty()).unwrap_or_else(|| pass_token.to_string());
+    Ok(MinaSession { user_id: uid, pass_token, service_token, ssecurity, obtained_at: now_ms(), account: String::new() })
 }
 
-fn j2_uid(raw: &str) -> String {
-    let v: Value = serde_json::from_str(strip_xiaomi_prefix(raw)).unwrap_or_else(|_| json!({}));
-    v["userId"].as_i64().map(|x| x.to_string()).or_else(|| v["userId"].as_str().map(|s| s.to_string())).unwrap_or_default()
+// ---------------------------------------------------------------- 米家扫码登录
+
+fn qr_magic_ok(b: &[u8]) -> bool {
+    b.starts_with(b"\x89PNG\r\n\x1a\n") || b.starts_with(&[0xFF, 0xD8, 0xFF]) || b.starts_with(b"GIF8") || (b.len() > 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP")
+}
+
+/// 生成一张米家扫码登录二维码（并替换掉之前进行中的扫码会话）。
+pub async fn start_qr_login(st: &AppState) -> Result<LoginResult, String> {
+    let mut g = st.xiaomi.lock().await;
+    let seed = g.seed();
+    let ua = ua_for(&seed);
+    let account = account_base();
+    let cookies = base_cookie(&seed);
+
+    // ① 拿 mijia 的登录参数（小米会带 code=70016 一起返回，但 _sign/qs/callback 是有效的）
+    let r = http()
+        .get(format!("{account}/pass/serviceLogin?sid={QR_SID}&_json=true"))
+        .header(reqwest::header::USER_AGENT, &ua)
+        .header(reqwest::header::COOKIE, &cookies)
+        .send()
+        .await
+        .map_err(|e| format!("连接小米账号服务失败：{e}"))?;
+    let t1 = fetch_json_text(r, "小米扫码登录").await?;
+    let j1: Value = serde_json::from_str(strip_xiaomi_prefix(&t1)).unwrap_or_else(|_| json!({}));
+    let sign = j1["_sign"].as_str().unwrap_or("").trim().to_string();
+    let qs = j1["qs"].as_str().unwrap_or("").trim().to_string();
+    let callback = j1["callback"].as_str().unwrap_or("").trim().to_string();
+    if sign.is_empty() || qs.is_empty() || callback.is_empty() {
+        return Err(format!("小米扫码服务返回异常（code={}）", j1["code"].as_i64().unwrap_or(-1)));
+    }
+
+    // ② 申请登录二维码：返回 qr（官方二维码图）、loginUrl、lp（长轮询地址）、timeout（秒）
+    let q = format!(
+        "_qrsize=240&qs={}&sid={QR_SID}&_sign={}&callback={}&_json=true&_dc={}",
+        percent_encode(&qs),
+        percent_encode(&sign),
+        percent_encode(&callback),
+        now_ms()
+    );
+    let r = http()
+        .get(format!("{account}/longPolling/loginUrl?{q}"))
+        .header(reqwest::header::USER_AGENT, &ua)
+        .header(reqwest::header::COOKIE, &cookies)
+        .send()
+        .await
+        .map_err(|e| format!("获取登录二维码失败：{e}"))?;
+    let t2 = fetch_json_text(r, "获取登录二维码").await?;
+    let j2: Value = serde_json::from_str(strip_xiaomi_prefix(&t2)).unwrap_or_else(|_| json!({}));
+    let code = j2["code"].as_i64().unwrap_or(-1);
+    if code != 0 {
+        let desc = j2["desc"].as_str().or_else(|| j2["description"].as_str()).unwrap_or("").trim();
+        return Err(format!("小米拒绝生成登录二维码（code={code}{}）", if desc.is_empty() { String::new() } else { format!("，{desc}") }));
+    }
+    let qr_url = j2["qr"].as_str().unwrap_or("").trim().to_string();
+    let poll_url = j2["lp"].as_str().unwrap_or("").trim().to_string();
+    if poll_url.is_empty() || !poll_url.starts_with("http") || qr_url.is_empty() || !qr_url.starts_with("http") {
+        return Err("小米扫码响应缺少二维码地址或轮询地址".into());
+    }
+
+    // ③ 拉官方二维码图（PNG），存 base64 供前端直接显示
+    let ir = http()
+        .get(&qr_url)
+        .header(reqwest::header::USER_AGENT, &ua)
+        .header(reqwest::header::COOKIE, &cookies)
+        .send()
+        .await
+        .map_err(|e| format!("下载登录二维码失败：{e}"))?;
+    if !ir.status().is_success() {
+        return Err(format!("下载登录二维码失败：HTTP {}", ir.status().as_u16()));
+    }
+    let bytes = ir.bytes().await.map_err(|e| format!("下载登录二维码失败：{e}"))?;
+    if bytes.is_empty() || !qr_magic_ok(&bytes) {
+        return Err("小米返回的二维码图片格式异常，请重试".into());
+    }
+    let image = base64::engine::general_purpose::STANDARD.encode(&bytes);
+
+    let ttl = j2["timeout"].as_i64().filter(|n| (QR_TTL_MIN..=QR_TTL_MAX).contains(n)).unwrap_or(QR_TTL_DEFAULT);
+    let expires_at = now_ms() + ttl * 1000;
+    let tips = j2["qrTips"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "请用米家 App 扫码：小米手机可在「设置 → 小米账号 → 扫一扫」，或直接用米家 App 首页扫一扫；在手机上点确认后自动登录".into());
+    let message = "请用米家 App 扫描二维码，并在手机上确认登录".to_string();
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    g.pending_qr = Some(PendingQr { id: id.clone(), poll_url, image: image.clone(), tips: tips.clone(), message: message.clone(), expires_at_ms: expires_at });
+    g.qr_polling_until = 0;
+    g.pending_captcha = None;
+    g.pending_verify = None;
+    tracing::info!("小爱音箱：已生成米家扫码登录二维码（{ttl} 秒有效）");
+    Ok(LoginResult::Qr { id, image, expires_at, tips, message })
+}
+
+/// 当前扫码会话快照：给设置页恢复同一张二维码用（state = qr / none / expired）
+pub async fn qr_snapshot(st: &AppState) -> Value {
+    let mut g = st.xiaomi.lock().await;
+    let Some(p) = g.pending_qr.clone() else { return json!({ "state": "none" }) };
+    if now_ms() >= p.expires_at_ms {
+        g.pending_qr = None;
+        g.qr_polling_until = 0;
+        return json!({ "state": "expired" });
+    }
+    json!({ "state": "qr", "id": p.id, "image": p.image, "expiresAt": p.expires_at_ms, "tips": p.tips, "message": p.message })
+}
+
+/// 放弃当前扫码会话
+pub async fn cancel_qr_login(st: &AppState) {
+    let mut g = st.xiaomi.lock().await;
+    g.pending_qr = None;
+    g.qr_polling_until = 0;
+}
+
+/// 扫码长轮询：没动静时最多挂 QR_POLL_WAIT_SECS 秒再返回 Pending；扫码确认后换令牌、选音箱并返回 Ok。
+pub async fn poll_qr_login(st: &AppState) -> Result<QrPoll, String> {
+    let (id, poll_url, ua, seed, timeout_hit) = {
+        let mut g = st.xiaomi.lock().await;
+        let Some(p) = g.pending_qr.clone() else {
+            return Ok(QrPoll::Expired { message: "没有进行中的扫码登录，请刷新二维码".into() });
+        };
+        let now = now_ms();
+        if now >= p.expires_at_ms {
+            g.pending_qr = None;
+            g.qr_polling_until = 0;
+            return Ok(QrPoll::Expired { message: "二维码已过期，请点击刷新".into() });
+        }
+        if now < g.qr_polling_until {
+            // 另一个请求正在长轮询（例如同时开了两个页面），让它去等结果
+            return Ok(QrPoll::Pending { message: None });
+        }
+        g.qr_polling_until = now + (QR_POLL_WAIT_SECS as i64 + 3) * 1000;
+        let seed = g.seed();
+        (p.id, p.poll_url.clone(), ua_for(&seed), seed, p.expires_at_ms)
+    };
+    let wait = ((QR_POLL_WAIT_SECS as i64) * 1000).min((timeout_hit - now_ms()).max(1000)).max(500) as u64;
+    let res = qr_long_poll(&poll_url, &ua, wait).await;
+
+    let mut g = st.xiaomi.lock().await;
+    g.qr_polling_until = 0;
+    let same = g.pending_qr.as_ref().map(|p| p.id == id).unwrap_or(false);
+    if !same {
+        return Ok(QrPoll::Expired { message: "扫码会话已失效，请刷新二维码".into() });
+    }
+    let (user_id, c_user, pass_token) = match res {
+        Ok(LongPoll::Pending) => return Ok(QrPoll::Pending { message: None }),
+        Ok(LongPoll::Expired) => {
+            g.pending_qr = None;
+            return Ok(QrPoll::Expired { message: "二维码已过期或被取消，请点击刷新".into() });
+        }
+        Ok(LongPoll::Done(uid, cuser, pt)) => (uid, cuser, pt),
+        Err(e) => return Err(e),
+    };
+
+    // 扫码确认：passToken → micoapi serviceToken
+    let mut sess = match exchange_pass_token(&ua, &seed, &pass_token, &user_id, &c_user).await {
+        Ok(s) => s,
+        Err(e) => {
+            // 扫码成功了但没换到音箱服务令牌：保留二维码让用户重扫通常没用，直接结束会话并报错
+            g.pending_qr = None;
+            return Err(format!("扫码成功，但{e}"));
+        }
+    };
+    sess.account = format!("米家扫码 {}", mask_user_id(&sess.user_id));
+    let account_label = sess.account.clone();
+    g.session = Some(sess);
+    g.cfg.login_mode = "qr".into();
+    g.cfg.username.clear();
+    g.cfg.password.clear();
+    // 换了账号：之前选的音箱不再沿用，登录后按在线 L17A → 在线 → 第一台重新挑
+    g.cfg.device_id.clear();
+    g.cfg.device_name.clear();
+    g.cfg.device_model.clear();
+    g.pending_qr = None;
+    g.pending_captcha = None;
+    g.pending_verify = None;
+    let _ = g.save_cfg();
+    let _ = g.save_session();
+    tracing::info!("小爱音箱：米家扫码登录成功（{account_label}）");
+    auto_pick_after_login(&mut g).await;
+    Ok(QrPoll::Ok)
+}
+
+enum LongPoll {
+    Pending,
+    Expired,
+    /// userId, cUserId, passToken
+    Done(String, String, String),
+}
+
+/// 对小米 lp 地址做一次长轮询：等不到扫码就超时返回 Pending；HTTP 403 = 二维码已失效。
+async fn qr_long_poll(poll_url: &str, ua: &str, wait_ms: u64) -> Result<LongPoll, String> {
+    let r = match http()
+        .get(poll_url)
+        .header(reqwest::header::USER_AGENT, ua)
+        .timeout(Duration::from_millis(wait_ms))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            // 小米把请求挂着等扫码：超时就是「还没扫」，不是错误
+            if e.is_timeout() || e.is_connect() {
+                return Ok(LongPoll::Pending);
+            }
+            return Err(format!("查询扫码状态失败：{e}"));
+        }
+    };
+    if r.status().as_u16() == 403 {
+        return Ok(LongPoll::Expired);
+    }
+    if !r.status().is_success() {
+        return Err(format!("小米扫码服务返回 HTTP {}", r.status().as_u16()));
+    }
+    let text = r.text().await.map_err(|e| format!("读取扫码结果失败：{e}"))?;
+    let trimmed = strip_xiaomi_prefix(&text).trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(LongPoll::Pending);
+    }
+    let Ok(j) = serde_json::from_str::<Value>(&trimmed) else { return Ok(LongPoll::Pending) };
+    let code = j["code"].as_i64().unwrap_or(0);
+    if code != 0 {
+        let desc = j["desc"].as_str().or_else(|| j["description"].as_str()).unwrap_or("").trim();
+        return Err(format!("小米扫码服务返回异常（code={code}{}）", if desc.is_empty() { String::new() } else { format!("，{desc}") }));
+    }
+    let pt = j["passToken"].as_str().unwrap_or("").trim().to_string();
+    let uid = j["userId"].as_i64().map(|v| v.to_string()).or_else(|| j["userId"].as_str().map(|s| s.to_string())).unwrap_or_default();
+    if pt.is_empty() || uid.is_empty() {
+        return Ok(LongPoll::Pending);
+    }
+    let cuser = j["cUserId"].as_str().unwrap_or("").trim().to_string();
+    Ok(LongPoll::Done(uid, cuser, pt))
 }
 
 /// 用 passToken 静默续期 serviceToken
@@ -921,12 +1245,14 @@ async fn ensure_token_inner(g: &mut XiaomiState) -> Result<MinaSession, String> 
     let user = g.cfg.username.clone();
     let pass = g.cfg.password.clone();
     if user.is_empty() || pass.is_empty() {
-        return Err("小米账号登录已失效，请到「设置 → 小爱音箱」重新登录".into());
+        let hint = if g.cfg.login_mode == "qr" { "请到「设置 → 小爱音箱」重新扫码登录" } else { "请到「设置 → 小爱音箱」重新登录" };
+        return Err(format!("小米账号登录已失效，{hint}"));
     }
     match login_inner(g, &user, &pass, None).await? {
         LoginResult::Ok => g.session.clone().ok_or_else(|| "小米账号登录失败".to_string()),
         LoginResult::Captcha { .. } => Err("小米账号登录需要图形验证码，请到「设置 → 小爱音箱」重新登录".into()),
         LoginResult::Verify { .. } => Err("小米账号登录需要短信/邮箱二次验证，请到「设置 → 小爱音箱」重新登录".into()),
+        LoginResult::Qr { .. } => Err("小米账号登录响应异常，请到「设置 → 小爱音箱」重新登录".into()),
     }
 }
 
@@ -936,8 +1262,11 @@ pub async fn unbind(st: &AppState) -> Result<(), String> {
     g.session = None;
     g.pending_captcha = None;
     g.pending_verify = None;
+    g.pending_qr = None;
+    g.qr_polling_until = 0;
     g.cfg.username.clear();
     g.cfg.password.clear();
+    g.cfg.login_mode.clear();
     g.cfg.device_id.clear();
     g.cfg.device_name.clear();
     g.cfg.device_model.clear();
@@ -1560,7 +1889,8 @@ pub async fn snapshot(st: &AppState) -> Value {
     json!({
         "configured": g.configured(),
         "loggedIn": g.logged_in(),
-        "account": mask_account(&g.cfg.username),
+        "loginMode": if g.cfg.login_mode == "qr" { "qr" } else { "password" },
+        "account": g.account_label(),
         "deviceId": g.cfg.device_id,
         "deviceName": g.cfg.device_name,
         "deviceModel": g.cfg.device_model,
@@ -1573,6 +1903,17 @@ pub async fn snapshot(st: &AppState) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qr_helpers() {
+        assert!(qr_magic_ok(b"\x89PNG\r\n\x1a\n\0\0"));
+        assert!(qr_magic_ok(&[0xFF, 0xD8, 0xFF, 0xE0, 0]));
+        assert!(qr_magic_ok(b"RIFF\0\0\0\0WEBPVP8 "));
+        assert!(!qr_magic_ok(b"<html>not an image</html>"));
+        assert!(!qr_magic_ok(b""));
+        assert_eq!(mask_user_id("33445566"), "33****66");
+        assert_eq!(mask_user_id("123"), "****");
+    }
 
     #[test]
     fn crypto_vectors() {

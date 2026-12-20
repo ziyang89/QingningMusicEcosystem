@@ -68,6 +68,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/cast/status", get(cast_status))
         .route("/api/v1/cast/live", get(cast_live))
         .route("/api/v1/cast/account", post(cast_login).delete(cast_logout))
+        .route("/api/v1/cast/qr", post(cast_qr_start).get(cast_qr_status).delete(cast_qr_cancel))
+        .route("/api/v1/cast/qr/poll", post(cast_qr_poll))
         .route("/api/v1/cast/captcha", post(cast_captcha))
         .route("/api/v1/cast/captcha/refresh", post(cast_captcha_refresh))
         .route("/api/v1/cast/verify", post(cast_verify))
@@ -1398,6 +1400,29 @@ struct CastLoginReq {
 
 async fn cast_login(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<CastLoginReq>) -> AppResult<Json<JsonValue>> {
     let r = xiaomi::login_password(&st, &req.username, &req.password).await.map_err(AppError::bad_request)?;
+    Ok(ok(json!(r)))
+}
+
+/// 生成米家扫码登录二维码 → `{ state:"qr", id, image, expiresAt, tips, message }`
+async fn cast_qr_start(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    let r = xiaomi::start_qr_login(&st).await.map_err(AppError::bad_request)?;
+    Ok(ok(json!(r)))
+}
+
+/// 当前扫码会话快照（页面重渲染时恢复同一张码）→ `{ state:"qr", ... } | { state:"none" } | { state:"expired" }`
+async fn cast_qr_status(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    Ok(ok(xiaomi::qr_snapshot(&st).await))
+}
+
+/// 放弃当前扫码会话
+async fn cast_qr_cancel(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    xiaomi::cancel_qr_login(&st).await;
+    Ok(ok(json!({ "ok": true })))
+}
+
+/// 扫码状态长轮询（挂起最多约 15 秒）→ `{ state:"pending" } | { state:"ok" } | { state:"expired", message }`
+async fn cast_qr_poll(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    let r = xiaomi::poll_qr_login(&st).await.map_err(xiaomi_err)?;
     Ok(ok(json!(r)))
 }
 

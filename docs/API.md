@@ -104,13 +104,17 @@
 
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
-| GET | `/api/v1/cast/status` | 登录 | 本地快照（不访问小米云端）→ `{ configured, loggedIn, account, deviceId, deviceName, deviceModel, castBaseOverride, castBase, ffmpeg, lastCast, status }`；`lastCast: { trackId, title, artist, format, token, url, startedAt, durationMs } \| null`；`status: { status(0停/1播/2暂停/3空闲), playing, volume, audioId, isOurs, positionMs, durationMs } \| null` |
+| GET | `/api/v1/cast/status` | 登录 | 本地快照（不访问小米云端）→ `{ configured, loggedIn, loginMode("password"\|"qr"), account, deviceId, deviceName, deviceModel, castBaseOverride, castBase, ffmpeg, lastCast, status }`；`lastCast: { trackId, title, artist, format, token, url, startedAt, durationMs } \| null`；`status: { status(0停/1播/2暂停/3空闲), playing, volume, audioId, isOurs, positionMs, durationMs } \| null` |
 | GET | `/api/v1/cast/live` | 登录 | 实时探测音箱 `player_get_play_status` → `{ status, lastCast }`（云端/音箱失败 → 502） |
 | POST | `/api/v1/cast/account` | 管理员 | body `{ username, password }` → `{ state: "ok" }` 或 `{ state: "captcha", image?(base64 PNG), message }` 或 `{ state: "verify", message, verifyUrl? }`（`verifyUrl` 为小米二次验证页面，浏览器打开后点「获取验证码」）。失败 400（账号或密码错误等） |
 | POST | `/api/v1/cast/captcha` | 管理员 | body `{ code }` 提交图形验证码 → 同上三种 state（错误时再返回一张新图） |
 | POST | `/api/v1/cast/captcha/refresh` | 管理员 | 重新拉一张图形验证码图 → `{ state: "captcha", image, message }` |
 | POST | `/api/v1/cast/verify` | 管理员 | body `{ code }` 提交短信/邮箱二次验证码 → `{ state: "ok" }`（失败 400） |
 | DELETE | `/api/v1/cast/account` | 管理员 | 解除小米账号绑定（清除凭据、会话、设备与最近流转）→ `{ ok: true }` |
+| POST | `/api/v1/cast/qr` | 管理员 | 生成米家扫码登录二维码（sid=mijia → 官方二维码图）→ `{ state: "qr", id, image(base64 PNG), expiresAt(ms), tips, message }`；失败 400 |
+| GET | `/api/v1/cast/qr` | 管理员 | 当前扫码会话快照（设置页重渲染时恢复同一张码）→ `{ state: "qr", id, image, expiresAt, tips, message }` 或 `{ state: "none" }` / `{ state: "expired" }` |
+| DELETE | `/api/v1/cast/qr` | 管理员 | 放弃当前扫码会话 → `{ ok: true }` |
+| POST | `/api/v1/cast/qr/poll` | 管理员 | 扫码状态长轮询（对小米 `lp` 挂起最多约 15 秒）→ `{ state: "pending" }` 或 `{ state: "ok" }`（手机上确认后自动换 passToken→micoapi serviceToken、保存会话、自动挑选音箱、`loginMode="qr"`）或 `{ state: "expired", message }`；云端异常 502 |
 | GET | `/api/v1/cast/devices` | 管理员 | 米家账号下的小爱音箱 → `{ devices: [{ deviceId, name, alias, model, hardware, miotDid, presence, ip }] }`（云端失败 502） |
 | POST | `/api/v1/cast/device` | 管理员 | body `{ deviceId }` 选择目标音箱（必须在设备列表里）→ `{ device }` |
 | POST | `/api/v1/cast/config` | 管理员 | body `{ castBase }` 音箱访问本服务的地址覆盖（如 `http://192.168.5.6:58300`，空串=自动）→ `{ castBaseOverride, castBase }` |

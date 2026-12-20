@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.2.1`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.2.2`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,13 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.2.2 更新记录（2026-12-20）
+
+- **小爱音箱支持米家 App 扫码登录**（参考 trackferry 的二维码登录协议）：设置页「小爱音箱」未绑定时默认展示登录二维码——后端 `POST /api/v1/cast/qr` 用 `sid=mijia` 取 `_sign/qs/callback` → `/longPolling/loginUrl` 拿官方二维码图（PNG base64）、`loginUrl`、`lp`（长轮询地址）与有效期（通常 300 秒）；前端显示二维码与倒计时、过期遮罩与「刷新二维码」；`POST /api/v1/cast/qr/poll` 对 `lp` 长轮询（最长约 15 秒），手机米家确认后拿到 `passToken/userId` → 换 `micoapi` 的 `serviceToken` → 自动选在线 L17A → `loginMode="qr"`。扫码绑定不保存账号密码，过期后靠 `passToken` 静默续期。
+- 账号密码登录保留为备选：设置页「改用密码登录」展开原表单（图形验证码 / 二次验证流程不变）。
+- 新增 `GET /api/v1/cast/qr`（恢复同一张未过期二维码，页面重渲染不换码）与 `DELETE /api/v1/cast/qr`（放弃扫码会话）；`GET /api/v1/cast/status` 增加 `loginMode`，扫码账号显示为「米家扫码 12****78」。
+- 二次验证与扫码登录共用同一个 `exchange_pass_token` 换令牌实现。
 
 ### 0.2.1 更新记录（2026-12-20）
 

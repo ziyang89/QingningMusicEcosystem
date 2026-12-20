@@ -706,7 +706,7 @@
     if (!c.loggedIn) {
       body.innerHTML = '<div class="cast-panel"><div class="cast-hint">'
         + ICON('speaker')
-        + '<p>' + (c.configured || c.account ? '小米账号登录已失效，请到「设置 → 小爱音箱」重新登录。' : '还没有绑定小米账号。绑定后就能把歌流转到同一局域网的小爱音箱播放。') + '</p>'
+        + '<p>' + (c.configured || c.account ? '小米账号登录已失效，请到「设置 → 小爱音箱」重新登录或扫码。' : '还没有绑定小米账号。绑定后就能把歌流转到同一局域网的小爱音箱播放。') + '</p>'
         + (state.user && state.user.isAdmin
           ? '<button type="button" class="btn-primary cast-btn" data-cast-act="settings"><span>去设置里绑定</span></button>'
           : '<p class="cast-sub">请联系管理员在「设置 → 小爱音箱」里完成绑定。</p>')
@@ -2531,7 +2531,16 @@
       ? '<div class="set-row"><span class="set-ico" aria-hidden="true">' + ICON('speaker') + '</span>'
         + '<div class="k"><b>小米账号</b><span>' + esc(c.account || '') + ' · 已登录（会话保存在服务端）</span></div>'
         + '<div class="v"><button type="button" class="set-btn is-danger" id="setCastLogout"><span>解除绑定</span></button></div></div>'
-      : '<div class="set-row set-row--col"><div class="k"><b>登录小米账号</b><span>用米家账号登录后，即可控制同一账号下的小爱音箱；账号密码只保存在服务端 data 目录，不会下发给浏览器</span></div>'
+      : '<div class="set-row set-row--col"><div class="k"><b>米家扫码登录</b><span>用手机上的米家 App 扫一扫（小米手机也可在「设置 → 小米账号 → 扫一扫」），在手机上点确认后自动登录；不需要把账号密码交给本服务</span></div>'
+        + '<div class="cast-qr" id="castQrBox">'
+        + '<div class="cast-qr-imgwrap"><img id="castQrImg" class="cast-qr-img" alt="小米账号登录二维码" hidden>'
+        + '<div class="cast-qr-mask" id="castQrMask" hidden><span id="castQrMaskText">二维码已过期</span><button type="button" class="set-btn" id="castQrRefresh"><span>刷新二维码</span></button></div></div>'
+        + '<div class="cast-qr-side"><div class="cast-qr-status" id="castQrStatus" role="status" aria-live="polite">正在生成二维码…</div>'
+        + '<p class="cast-qr-tips" id="castQrTips">正在向小米申请登录二维码…</p>'
+        + '<div class="cast-qr-acts"><button type="button" class="set-btn" id="castQrReload"><span>换一张二维码</span></button></div></div></div></div>'
+        + '<div class="set-row"><div class="k"><b>账号密码登录</b><span>不方便扫码时可用：账号密码只保存在服务端 data 目录，不会下发给浏览器</span></div>'
+        + '<div class="v"><button type="button" class="set-btn" id="castPwToggle" aria-expanded="false" aria-controls="castPwWrap"><span>改用密码登录</span></button></div></div>'
+        + '<div class="cast-pw" id="castPwWrap" hidden>'
         + '<div class="cast-form" id="castLoginBox">'
         + '<input id="setCastUser" class="set-input" type="text" placeholder="小米账号（手机号 / 邮箱）" autocomplete="off" spellcheck="false" aria-label="小米账号">'
         + '<input id="setCastPass" class="set-input" type="password" placeholder="密码" autocomplete="off" aria-label="小米账号密码">'
@@ -2553,6 +2562,15 @@
       + '<div class="cast-form"><input id="setCastBase" class="set-input" type="text" placeholder="' + esc(c.castBase || '自动') + '" value="' + esc(c.castBaseOverride || '') + '" autocomplete="off" spellcheck="false" aria-label="音箱访问地址"><button type="button" class="set-btn" id="setCastBaseSave"><span>保存</span></button></div></div>'
       + '</div></section>';
   }
+  function castShowPw(show) {
+    const wrap = $('castPwWrap');
+    const btn = $('castPwToggle');
+    if (wrap) wrap.hidden = !show;
+    if (btn) {
+      btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+      btn.innerHTML = '<span>' + (show ? '收起密码登录' : '改用密码登录') + '</span>';
+    }
+  }
   async function castLoginFlow(d) {
     if (d && d.state === 'ok') {
       toast('已绑定小米账号');
@@ -2562,6 +2580,7 @@
     const capBox = $('castCaptchaBox');
     const verBox = $('castVerifyBox');
     if (d && d.state === 'captcha') {
+      castShowPw(true);
       if (capBox) capBox.hidden = false;
       if (verBox) verBox.hidden = true;
       const img = $('castCaptchaImg');
@@ -2570,6 +2589,7 @@
       if (code) { code.value = ''; code.focus(); }
       toast(d.message || '请输入图形验证码');
     } else if (d && d.state === 'verify') {
+      castShowPw(true);
       if (verBox) verBox.hidden = false;
       if (capBox) capBox.hidden = true;
       const link = $('castVerifyLink');
@@ -2628,9 +2648,94 @@
     };
     on('castVerifySubmit', 'click', submitVerify);
     on('castVerifyCode', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitVerify(); } });
+    // ---- 米家扫码登录（默认方式；密码表单收在「改用密码登录」里）----
+    castShowPw(false);
+    const qr = { gen: 0, id: '', timer: null, tick: null, expiresAt: 0, fails: 0 };
+    const qrAlive = (gen) => gen === qr.gen && !!($('castQrImg') && $('castQrImg').isConnected);
+    const qrStop = () => { qr.gen++; clearTimeout(qr.timer); clearInterval(qr.tick); qr.timer = null; qr.tick = null; };
+    const qrStatus = (text, cls) => { const el = $('castQrStatus'); if (el) { el.textContent = text; el.className = 'cast-qr-status' + (cls ? ' ' + cls : ''); } };
+    const qrMask = (show, text) => { const m = $('castQrMask'); if (m) m.hidden = !show; const t = $('castQrMaskText'); if (t && text) t.textContent = text; };
+    const qrCountdown = () => {
+      const left = Math.max(0, Math.round((qr.expiresAt - Date.now()) / 1000));
+      if (!left) { qrStop(); qrMask(true, '二维码已过期'); qrStatus('二维码已过期，请点「刷新二维码」', 'is-err'); return; }
+      qrStatus('等待扫码… 二维码 ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + ' 后过期');
+    };
+    const qrPollLoop = async (gen) => {
+      if (!qrAlive(gen)) return;
+      try {
+        const r = await api('/api/v1/cast/qr/poll', { method: 'POST' });
+        if (!qrAlive(gen)) return;
+        if (r && r.state === 'ok') {
+          qrStop();
+          qrMask(true, '登录成功');
+          toast('已通过米家扫码登录小米账号');
+          await loadSettings();
+          return;
+        }
+        if (r && r.state === 'expired') {
+          qrStop();
+          qrMask(true, '二维码已过期');
+          qrStatus(r.message || '二维码已过期，请刷新', 'is-err');
+          return;
+        }
+        qr.fails = 0;
+        qr.timer = setTimeout(() => qrPollLoop(gen), 350);
+      } catch (e) {
+        if (!qrAlive(gen)) return;
+        qr.fails++;
+        if (qr.fails >= 3) { qrStop(); qrMask(true, '状态查询失败'); qrStatus('查询扫码状态失败：' + e.message + '，请点「刷新二维码」重试', 'is-err'); return; }
+        qr.timer = setTimeout(() => qrPollLoop(gen), 1500);
+      }
+    };
+    const qrPaint = (d) => {
+      qrStop();
+      const gen = qr.gen;
+      qr.id = d.id || '';
+      qr.expiresAt = Number(d.expiresAt) || (Date.now() + 120000);
+      qr.fails = 0;
+      const img = $('castQrImg');
+      if (img && d.image) { img.src = 'data:image/png;base64,' + d.image; img.hidden = false; }
+      qrMask(false);
+      const tips = $('castQrTips');
+      if (tips) tips.textContent = d.tips || '请用米家 App 扫一扫，并在手机上点确认';
+      qrCountdown();
+      qr.tick = setInterval(() => { if (!qrAlive(gen)) { clearInterval(qr.tick); return; } qrCountdown(); }, 1000);
+      qr.timer = setTimeout(() => qrPollLoop(gen), 600);
+    };
+    const qrFail = (msg) => { qrStop(); qrMask(true, '生成失败'); qrStatus(msg || '生成二维码失败', 'is-err'); };
+    const qrStart = async () => {
+      qrStop();
+      qrMask(false, '正在生成…');
+      qrStatus('正在生成二维码…');
+      const img = $('castQrImg');
+      if (img) { img.hidden = true; img.removeAttribute('src'); }
+      const tips = $('castQrTips');
+      if (tips) tips.textContent = '正在向小米申请登录二维码…';
+      try {
+        const d = await api('/api/v1/cast/qr', { method: 'POST' });
+        if (!($('castQrBox') && $('castQrBox').isConnected)) return;
+        if (d && d.image) qrPaint(d); else qrFail('小米没有返回二维码图片');
+      } catch (e) {
+        if ($('castQrBox') && $('castQrBox').isConnected) qrFail(e.message);
+      }
+    };
+    const qrResume = async () => {
+      try {
+        const d = await api('/api/v1/cast/qr');
+        if (!($('castQrBox') && $('castQrBox').isConnected)) return;
+        if (d && d.state === 'qr' && d.image && Number(d.expiresAt) - Date.now() > 5000) qrPaint(d);
+        else qrStart();
+      } catch (e) {
+        if ($('castQrBox') && $('castQrBox').isConnected) qrStart();
+      }
+    };
+    on('castQrRefresh', 'click', qrStart);
+    on('castQrReload', 'click', qrStart);
+    if ($('castQrBox')) qrResume();
+    on('castPwToggle', 'click', () => { const w = $('castPwWrap'); castShowPw(w ? w.hidden : true); });
     // 解除绑定
     on('setCastLogout', 'click', async () => {
-      if (!window.confirm('解除小米账号绑定？服务端保存的小米账号密码与会话会被清除。')) return;
+      if (!window.confirm('解除小米账号绑定？服务端保存的小米登录凭据、会话与音箱选择会被清除。')) return;
       try {
         await api('/api/v1/cast/account', { method: 'DELETE' });
         toast('已解除小米账号绑定');

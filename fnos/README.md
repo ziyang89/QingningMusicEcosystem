@@ -9,11 +9,11 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.0`（与 `fnos/qingningmusic/manifest` 同步） |
+| 版本 | `0.1.1`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
-| 桌面入口 | `app/ui/config`：`type: iframe` + 固定端口 `58300` + `url: "/"`（参照 Gopeed fnOS 包写法）；`allUsers: true`（应用自带登录） |
+| 桌面入口 | `app/ui/config`：`type: "url"` + `protocol: "http"` + `port: "58300"` + `url: "/"` —— 按官方文档「`url`：在浏览器标签页或外部 Web 视图中打开」，点桌面图标会在**新标签页**直接打开 `http://<NAS IP>:58300/`（不用 `iframe`：fnOS 桌面多为 HTTPS，内嵌 http 端口会被浏览器拦或走网关前缀导致资源 404）；`allUsers: true`（应用自带登录） |
 | 数据目录 | `config/resource` 声明 data-share `qingningmusic`（`TRIM_DATA_SHARE_PATHS`，实测为 `/vol1/@appshare/qingningmusic`），存 `qingning.db` 与封面缓存；不可写时依次回退 `${TRIM_PKGVAR}/data` → `${TRIM_PKGTMP}/data` |
 | 音乐目录 | 应用中心「青柠音乐 → 应用设置 → 可访问文件」授权；`cmd/main` 把 `TRIM_DATA_ACCESSIBLE_PATHS`（冒号分隔）转成逗号传给 `QN_MUSIC_DIRS` |
 | 默认账号 | `admin` / `qingning1234`（首次启动创建，仅当库里没有用户时；日志 `${TRIM_PKGVAR}/info.log`（实际 `/vol1/@appdata/qingningmusic/info.log`）会打印一次；可用环境变量 `QN_ADMIN_USER` / `QN_ADMIN_PASSWORD` 覆盖——注意只在首次初始化生效） |
@@ -57,11 +57,17 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 2. 打开「应用中心」→ 手动安装，选这个 fpk。
    - 手动安装入口默认关闭；如界面没有入口，SSH 登录 NAS 执行一次：`appcenter-cli manual-install enable`
    - 或者命令行直接装：`appcenter-cli install-fpk /vol1/.../qingningmusic_0.1.0_x86.fpk`
-   - **装过旧的 `xiaochengmusic` 包要先卸载**（appname 变了，不能覆盖升级），再装这个新包。
+   - **装过旧包要先卸载**（旧 `xiaochengmusic` 包 appname 不同不能覆盖；即使同为 `qingningmusic`，入口配置是安装时写进应用中心数据库的，改了 `ui/config` 也必须卸载重装才会生效），再装这个新包。
+   - 打开方式：桌面图标现在是**新标签页打开** `http://<NAS IP>:58300/`（`type: url`），不再用桌面内嵌 iframe。若浏览器没弹新标签页，直接访问该地址即可。
 3. 安装完成后进入「应用中心 → 青柠音乐 → 应用设置 → 可访问文件」，把你存放音乐的文件夹加进去（例如飞牛音乐原来扫描的目录）。
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.1 修复记录（2026-12-20）
+
+- **修复打开出问题**：入口从 `type: iframe`（嵌入飞牛桌面窗口）改为 `type: url`、`protocol: http`、`port: 58300`、`url: "/"`，按官方文档在**新浏览器标签页**打开应用端口，不再经过飞牛网关/iframe，避免 HTTPS 桌面内嵌 http 端口被拦或前缀路径导致静态资源 404。
+- 入口配置是安装时固化到应用中心数据库的：**必须卸载旧包再装 0.1.1**。
 
 ### 0.1.0 修复记录（2026-12-20 首次真机测试后）
 

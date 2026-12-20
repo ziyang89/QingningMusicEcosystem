@@ -127,6 +127,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 - **转码**：`GET /api/v1/transcode/{id}?codec=mp3|flac|aac|opus&bitrate=320&start=0`，ffmpeg 管道输出、客户端断开即杀掉进程；当前为 progressive 流（`Accept-Ranges: none`），HLS 会话留待后续按客户端需要再加。
 - **鉴权**：Argon2 密码哈希；登录返回 token 并种 `qn_token` HttpOnly Cookie；`Authorization: Bearer` / Cookie / `?token=` 三选一（`<audio>` 用 query）。
 - **删除/修改音乐文件**：服务端只读音乐目录；v0 不提供删歌/写标签接口。
+- **小交互修整（0.1.14）**：右栏「正在播放」的圆形封面/进度环可点击（含键盘 Enter/空格）进入播放页，悬停轻微放大；修复播放队列抽屉里正在播放那首歌左侧跳动条不显示（`.q-item .bars` 缺 `display:flex` 导致内部的条不可见）。
 - **菜单切换提速（0.1.13）**：① 前端给首页 / 全部歌曲 / 专辑 / 艺术家 / 收藏 / 最近播放加「视图快照缓存」——切回看过的菜单立即显示上次画面（不再出现「正在读取…」干等），随后后台静默拉新数据无感替换，失败时保留缓存画面；② 后端重写慢查询：`library/stats` 改为单次扫描 `tracks` 同时算曲目/时长/占用/专辑数/艺术家数；`/albums`、`/artists` 改为先在 `tracks` 上按 album_id / artist_id 聚合一次再连接，去掉逐个相关子查询与 EXISTS 探测（3594 首 / 2033 专辑 / 1261 艺术家实测显著提速）；③ 艺术家头像下载校验改用 `ImageReader::into_dimensions` 只读图片头，不再整图解码，避免后台补全上千头像时占满 NAS CPU。
 - **艺术家头像自动获取（0.1.12）**：艺术家页/搜索里的歌手头像不再只有首字占位——后端从公开接口（QQ 音乐 `smartbox_new.fcg` 歌手 `pic`、网易云 `cloudsearch/pc?type=100` 的 `picUrl`）按歌手名精确匹配获取头像，下载后存进本地 covers 表并缓存（`artists.avatar_id`，`avatar_done` 记已尝试）；打开「艺术家」页或点「立即补全」时后台自动补全，页面几秒后自动刷新出头像；艺术家详情页显示圆形头像。
 - **首页「全部歌曲」按播放次数（0.1.11）**：首页曲库列表默认视图由「最近添加」改为「全部歌曲」，按全库播放次数倒序排列（`/api/v1/tracks?sort=plays,desc`，同次数按入库时间倒序）；「全部歌曲」页同步改为按播放次数排序；「最近添加 / 无损音质 / 收藏 / 流派」等筛选保持原逻辑。
@@ -157,7 +158,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 ## 飞牛 fnOS 应用包（.fpk）
 
 - **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；包名 / appname / 数据目录仍为内部代号 `qingningmusic`。
-- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.13_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
+- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.14_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
 - 要点（含 0.1.0 真机修复：未授权音乐目录时 `QN_MUSIC_DIRS` 空值导致启动失败，已在脚本与服务端双端兜底；启动失败弹窗附带日志尾行）：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `type: url` + `protocol: http` + 端口 58300（官方文档语义：在浏览器标签页打开，不用 iframe；入口配置安装时固化，改后需卸载重装）；数据目录用 data-share `qingningmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `QN_MUSIC_DIRS`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/qingningmusic/info.log`。
 
 ## 下一步（P3）

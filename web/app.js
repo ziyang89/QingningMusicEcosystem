@@ -1715,6 +1715,11 @@
 
     // 右栏
     $('npcOpen').addEventListener('click', openPlayer);
+    // 右栏正在播放的封面（唱片+进度环）同样作为进入播放页的入口
+    $('npRingWrap').addEventListener('click', openPlayer);
+    $('npRingWrap').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPlayer(); }
+    });
     $('npcPlay').addEventListener('click', togglePlay);
     $('npcPrev').addEventListener('click', prevTrack);
     $('npcNext').addEventListener('click', () => nextTrack(false));

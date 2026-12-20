@@ -1,6 +1,8 @@
-# 小橙音乐 · 飞牛 fnOS 应用包（.fpk）
+# 青柠音乐 · 飞牛 fnOS 应用包（.fpk）
 
 把 `xiaocheng-music` 打包成飞牛 fnOS 原生应用：桌面有图标、应用中心可启停、数据落在应用共享目录、只通过「可访问文件」授权读取音乐目录。
+
+> 对外显示名与图标均为**青柠音乐**（`display_name` / 桌面入口 `title` / `ICON*.PNG` / Web 端品牌与 logo / favicon）；包内 `appname` 仍是内部代号 `xiaochengmusic`（安装目录、`/var/apps/xiaochengmusic/` 日志路径都以它为准）。
 
 ## 包信息
 
@@ -13,7 +15,7 @@
 | 运行身份 | `run-as: package`，专用用户/组 `xiaochengmusic` |
 | 桌面入口 | `app/ui/config`：`type: iframe` + 固定端口 `58300` + `url: "/"`（参照 Gopeed fnOS 包写法）；`allUsers: true`（应用自带登录） |
 | 数据目录 | `config/resource` 声明 data-share `xiaochengmusic`（`TRIM_DATA_SHARE_PATHS`），存 `xiaocheng.db` 与封面缓存；不可用时退回 `${TRIM_PKGVAR}/data` |
-| 音乐目录 | 应用中心「小橙音乐 → 应用设置 → 可访问文件」授权；`cmd/main` 把 `TRIM_DATA_ACCESSIBLE_PATHS`（冒号分隔）转成逗号传给 `XC_MUSIC_DIRS` |
+| 音乐目录 | 应用中心「青柠音乐 → 应用设置 → 可访问文件」授权；`cmd/main` 把 `TRIM_DATA_ACCESSIBLE_PATHS`（冒号分隔）转成逗号传给 `XC_MUSIC_DIRS` |
 | 默认账号 | `admin` / `xiaocheng1234`（首次启动创建，仅当库里没有用户时；日志 `/var/apps/xiaochengmusic/var/info.log` 会打印一次；可用环境变量 `XC_ADMIN_USER` / `XC_ADMIN_PASSWORD` 覆盖——注意只在首次初始化生效） |
 | 启动行为 | 拉起时带 `XC_SCAN_ON_START=true`（增量扫描）；ffmpeg 自动探测（`command -v ffmpeg`，找不到也不影响无损直放） |
 
@@ -55,8 +57,8 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 2. 打开「应用中心」→ 手动安装，选这个 fpk。
    - 手动安装入口默认关闭；如界面没有入口，SSH 登录 NAS 执行一次：`appcenter-cli manual-install enable`
    - 或者命令行直接装：`appcenter-cli install-fpk /vol1/.../xiaochengmusic_0.1.0_x86.fpk`
-3. 安装完成后进入「应用中心 → 小橙音乐 → 应用设置 → 可访问文件」，把你存放音乐的文件夹加进去（例如飞牛音乐原来扫描的目录）。
-4. 启动应用（或在应用设置里保存后重启），打开桌面「小橙音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
+3. 安装完成后进入「应用中心 → 青柠音乐 → 应用设置 → 可访问文件」，把你存放音乐的文件夹加进去（例如飞牛音乐原来扫描的目录）。
+4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / xiaocheng1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/var/apps/xiaochengmusic/var/info.log`（含实际 data 目录、music 目录、ffmpeg 路径、首次创建的管理员账号）；也可 `appcenter-cli list` / `appcenter-cli status xiaochengmusic`。
 

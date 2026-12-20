@@ -130,6 +130,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 
 ## 飞牛 fnOS 应用包（.fpk）
 
+- **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；包名 / appname / 数据目录仍为内部代号 `xiaochengmusic`。
 - 打包工程在 `fnos/xiaochengmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/xiaochengmusic_0.1.0_x86.fpk`（已同步到 NAS `软件/小橙音乐/`）。
 - 要点：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `iframe` + 固定端口；数据目录用 data-share `xiaochengmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `XC_MUSIC_DIRS`；默认账号 `admin / xiaocheng1234`；启动日志 `/var/apps/xiaochengmusic/var/info.log`。
 

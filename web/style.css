@@ -1,4 +1,4 @@
-/* Hallmark · shape: app screen · genre: atmospheric · theme: 黑胶库 / 小橙音乐 (暖黑 + 珊瑚玫红，对齐界面规范 v1.0)
+/* Hallmark · shape: app screen · genre: atmospheric · theme: 黑胶库 / 青柠音乐 (暖黑 + 珊瑚玫红，对齐界面规范 v1.0)
  * nav: 左侧导航（首页/全部歌曲/专辑/艺术家/收藏/最近播放 + 我的专辑） · signature: 三栏 Bento 首页（推荐轮播 / 收藏 / 漫游 / 继续 / 专辑 / 全部）+ 右栏圆环正在播放 · states: login, loading, empty, scanning, playing, paused, error
  * axes: dark/warm-grotesk/crimson · posture: committed · contrast: pass · v3.0.0 */
 /* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V5 · weakest: R (reference layout copied closely; card gradients follow the design's crimson/brown/rose/amber/purple/navy assignments) */
@@ -11,7 +11,7 @@
 @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("/fonts/jetbrains-mono-500.woff2") format("woff2"); }
 
 /* ============================================================
-   小橙音乐 · 设计令牌（暖黑 + 珊瑚玫红，对齐「黑胶库」界面规范 v1.0）
+   青柠音乐 · 设计令牌（暖黑 + 珊瑚玫红，对齐「黑胶库」界面规范 v1.0）
    ============================================================ */
 :root{
   --bg:#0A090B;
@@ -39,6 +39,7 @@
   --sand:#F0C6A8;
   --on-accent:#2A0810;
   --on-accent-2:#1A1114;
+  --qn-red:#E8122F; --qn-red-hi:#FF4458; --qn-red-deep:#D10F2B; --qn-red-line:rgba(255,255,255,.14); --qn-red-glow:rgba(232,18,47,.5);
   --white:#FFF7F8;
   --white-72:rgba(255,255,255,.72);
   --white-55:rgba(255,255,255,.55);
@@ -208,12 +209,13 @@ ul{ margin:0; padding:0; list-style:none; }
 }
 .login__panel{ display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr); gap:var(--s-12); align-items:center; width:100%; max-width:1040px; }
 .login__brand{ display:flex; align-items:center; gap:var(--s-3); }
-.login__brand .logo-mark{ width:40px; height:40px; border-radius:12px; }
+.login__brand .logo-mark{ width:40px; height:40px; border-radius:50%; }
 .login__brand .logo-mark svg{ width:21px; height:21px; }
 .logo-mark{
   width:34px; height:34px; flex:none; display:grid; place-items:center;
-  border-radius:10px; background:var(--grad-logo); border:1px solid var(--line); color:var(--accent);
-  box-shadow:0 6px 18px -8px var(--accent-ring);
+  border-radius:50%; border:1px solid var(--qn-red-line); color:var(--white);
+  background:radial-gradient(circle at 34% 82%, var(--qn-red-hi) 0%, var(--qn-red) 55%, var(--qn-red-deep) 100%);
+  box-shadow:0 6px 18px -8px var(--qn-red-glow);
 }
 .logo-mark svg{ width:18px; height:18px; }
 .logo-txt b{ display:block; font-size:15px; font-weight:600; letter-spacing:-.01em; line-height:1.2; }

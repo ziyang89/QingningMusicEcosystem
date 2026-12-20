@@ -1,4 +1,4 @@
-/* 小橙音乐 Web 端：原生 JS 单页，零依赖（设计系统：暖黑 + 珊瑚玫红，对齐「黑胶库」界面规范 v1.0） */
+/* 青柠音乐 Web 端：原生 JS 单页，零依赖（设计系统：暖黑 + 珊瑚玫红，对齐「黑胶库」界面规范 v1.0） */
 (function () {
   'use strict';
 
@@ -482,7 +482,7 @@
     $('loginView').classList.remove('hidden');
     $('appView').classList.add('hidden');
     closeUserMenu();
-    document.title = '登录 - 小橙音乐';
+    document.title = '登录 - 青柠音乐';
     $('loginUser').focus();
   }
   function showApp() {
@@ -725,7 +725,7 @@
           ? tblHtml(state.tracks) + (more ? '<button type="button" class="btn-ghost loadmore" id="loadMoreBtn">加载更多</button>' : '')
           : emptyHtml('note', '曲库还是空的', '在左侧点扫描按钮，把音乐目录收进来。'))
         + '</section>';
-      document.title = '全部歌曲 - 小橙音乐';
+      document.title = '全部歌曲 - 青柠音乐';
       $('content').scrollTop = reset ? 0 : top;
       const mb = $('loadMoreBtn');
       if (mb) mb.onclick = async () => { state.page += 1; await loadTracks(false); };
@@ -734,7 +734,7 @@
   }
 
   async function loadFavorites() {
-    document.title = '收藏 - 小橙音乐';
+    document.title = '收藏 - 青柠音乐';
     try {
       const d = await api('/api/v1/favorites?size=500');
       state.favs = new Set(d.list.map((t) => t.id));
@@ -750,7 +750,7 @@
   }
 
   async function loadHistory() {
-    document.title = '最近播放 - 小橙音乐';
+    document.title = '最近播放 - 青柠音乐';
     try {
       const d = await api('/api/v1/history?limit=100');
       state.viewTracks = d.list || [];
@@ -764,7 +764,7 @@
 
   // ------------------------------------------------------------ 专辑 / 艺术家 / 详情
   async function loadAlbums() {
-    document.title = '专辑 - 小橙音乐';
+    document.title = '专辑 - 青柠音乐';
     $('content').innerHTML = '<p class="loading" role="status">正在读取专辑…</p>';
     try {
       const d = await api('/api/v1/albums?size=300');
@@ -781,7 +781,7 @@
   }
 
   async function loadArtists() {
-    document.title = '艺术家 - 小橙音乐';
+    document.title = '艺术家 - 青柠音乐';
     $('content').innerHTML = '<p class="loading" role="status">正在读取艺术家…</p>';
     try {
       const d = await api('/api/v1/artists');
@@ -805,7 +805,7 @@
       state.view = 'album';
       state.viewTracks = tracks;
       setActiveNav('albums');
-      document.title = a.name + ' - 小橙音乐';
+      document.title = a.name + ' - 青柠音乐';
       const totalMs = tracks.reduce((n, t) => n + (t.durationMs || 0), 0);
       const meta = [a.year ? a.year + ' 年' : '', tracks.length + ' 首', totalMs > 0 ? fmtLong(totalMs) : ''].filter(Boolean)
         .map((s) => '<span>' + esc(s) + '</span>').join('');
@@ -835,7 +835,7 @@
       state.view = 'artist';
       state.viewTracks = tracks;
       setActiveNav('artists');
-      document.title = (name || '艺术家') + ' - 小橙音乐';
+      document.title = (name || '艺术家') + ' - 青柠音乐';
       const albums = {};
       tracks.forEach((t) => { if (t.album) albums[t.album] = 1; });
       const albumCount = Object.keys(albums).length;
@@ -1110,7 +1110,7 @@
 
   async function loadHome() {
     stopRecTimer();
-    document.title = '首页 - 小橙音乐';
+    document.title = '首页 - 青柠音乐';
     $('content').innerHTML = '<p class="loading" role="status">正在读取曲库…</p>';
     try {
       const [albumsD, tracksD, stats, historyD] = await Promise.all([
@@ -1171,7 +1171,7 @@
       $('chips').hidden = true;
       state.searchTracks = d.tracks;
       state.viewTracks = d.tracks;
-      document.title = '搜索「' + q + '」 - 小橙音乐';
+      document.title = '搜索「' + q + '」 - 青柠音乐';
       let html = '';
       if (!d.tracks.length && !d.albums.length && !d.artists.length) {
         html = emptyHtml('search', '没有找到「' + q + '」', '换一个歌名、艺术家或专辑关键词试试。');
@@ -1310,7 +1310,7 @@
     loadLyricsFor(t);
     if (state.sheet === 'queue') renderQueueSheet();
     else if (state.sheet === 'info') renderInfoSheet();
-    document.title = t.title + '，' + t.artist + ' - 小橙音乐';
+    document.title = t.title + '，' + t.artist + ' - 青柠音乐';
     if ('mediaSession' in navigator) {
       try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album }); } catch (e) { /* ignore */ }
     }
@@ -1651,7 +1651,7 @@
   }
 
   async function loadSettings() {
-    document.title = '设置 - 小橙音乐';
+    document.title = '设置 - 青柠音乐';
     $('content').innerHTML = '<p class="loading" role="status">正在读取设置…</p>';
     try {
       const [health, me, stats, st] = await Promise.all([
@@ -1677,7 +1677,7 @@
     const favCount = (me && typeof me.favoriteCount === 'number') ? me.favoriteCount : state.favs.size;
     const dirHtml = dirs.length
       ? dirs.map((d) => '<div class="set-dir"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span>' + esc(d) + '</span></div>').join('')
-      : '<div class="set-empty">还没有配置音乐目录。飞牛版请在应用中心「小橙音乐 → 应用设置 → 可访问文件」里授权音乐文件夹并重启应用；命令行版用 <code>--music-dirs</code> 指定。</div>';
+      : '<div class="set-empty">还没有配置音乐目录。飞牛版请在应用中心「青柠音乐 → 应用设置 → 可访问文件」里授权音乐文件夹并重启应用；命令行版用 <code>--music-dirs</code> 指定。</div>';
     const tiles = [
       ['曲目', fmtNum(sts.tracks || 0) + ' 首'],
       ['专辑', fmtNum(sts.albums || 0) + ' 张'],
@@ -1721,7 +1721,7 @@
       + '</div></section>'
 
       + '<section class="set-card" aria-labelledby="setHAbout"><div class="set-h"><h2 id="setHAbout">关于</h2></div><div class="set-list">'
-      + kv('服务端', health ? (health.name + ' ' + health.version) : '未连接')
+      + kv('服务端', health ? ('青柠音乐服务端 ' + health.version) : '未连接')
       + kv('接口', '/api/v1')
       + kv('转码', health && health.transcode ? '已启用（服务端 ffmpeg）' : '未启用')
       + kv('字体', 'Poppins · JetBrains Mono（SIL OFL 1.1）')

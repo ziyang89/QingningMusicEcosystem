@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
-/// 小橙音乐 · 自建 NAS 音乐服务端（开发代号，与青柠音乐隔离）
+/// 青柠音乐 · 自建 NAS 音乐服务端（开发代号，与青柠音乐隔离）
 #[derive(Parser, Debug, Clone)]
-#[command(name = "xiaocheng-music", version, about = "小橙音乐 · 自建 NAS 音乐服务端")]
+#[command(name = "xiaocheng-music", version, about = "青柠音乐 · 自建 NAS 音乐服务端")]
 pub struct Config {
     /// 监听地址，例如 0.0.0.0:58300
     #[arg(long, env = "XC_BIND", default_value = "0.0.0.0:58300")]

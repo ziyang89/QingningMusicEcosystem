@@ -36,13 +36,10 @@ ls -la "$PKG/app/bin/"
 
 echo "==> fnpack build --nosign"
 mkdir -p "$ROOT/dist"
-OUT="$("$TOOL/fnpack.exe" build --nosign -d "$PKG" 2>&1)" || { echo "$OUT"; exit 1; }
-echo "$OUT"
-FPK="$(find "$PKG" "$ROOT/fnos" "$PWD" -maxdepth 2 -name "*.fpk" -newer "$PKG/manifest" 2>/dev/null | head -n 1 || true)"
-if [ -n "$FPK" ]; then
-  DEST="$ROOT/dist/xiaochengmusic_${VERSION}_x86.fpk"
-  mv -f "$FPK" "$DEST"
-  echo "==> 产物：$DEST ($(du -h "$DEST" | cut -f1))"
-else
-  echo "未找到生成的 .fpk，请检查 fnpack 输出"; exit 1
-fi
+rm -f "$ROOT/fnos/xiaochengmusic.fpk"
+( cd "$ROOT/fnos" && "$TOOL/fnpack.exe" build --nosign -d "$PKG" )
+FPK="$ROOT/fnos/xiaochengmusic.fpk"
+[ -f "$FPK" ] || { echo "未找到生成的 $FPK，请检查 fnpack 输出"; exit 1; }
+DEST="$ROOT/dist/xiaochengmusic_${VERSION}_x86.fpk"
+mv -f "$FPK" "$DEST"
+echo "==> 产物：$DEST ($(du -h "$DEST" | cut -f1))"

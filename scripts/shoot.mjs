@@ -1,4 +1,4 @@
-// 小橙音乐 Web 端截图/自检脚本（puppeteer-core，位于工作区根 node_modules）
+// 青柠音乐 Web 端截图/自检脚本（puppeteer-core，位于工作区根 node_modules）
 // 用法：node orange-music/scripts/shoot.mjs [baseUrl]
 import { createRequire } from 'node:module';
 import { mkdirSync, existsSync } from 'node:fs';
@@ -143,7 +143,7 @@ console.log('volume:', await page.evaluate(() => JSON.stringify({
   audio: Math.round(document.getElementById('audio').volume * 100),
   np: document.getElementById('npVolVal').textContent,
   pl: document.getElementById('volume').value,
-  prefs: localStorage.getItem('xc_prefs'),
+  prefs: localStorage.getItem('qn_prefs'),
 })));
 await page.evaluate(() => { document.getElementById('npcCast').click(); });
 await sleep(300);
@@ -210,7 +210,7 @@ await page.evaluate(() => {
 });
 await sleep(300);
 console.log('settings changed:', await page.evaluate(() => JSON.stringify({
-  prefs: localStorage.getItem('xc_prefs'),
+  prefs: localStorage.getItem('qn_prefs'),
   npVal: document.getElementById('npVolVal').textContent,
   npRange: document.getElementById('npVol').value,
   audio: document.getElementById('audio').muted ? -1 : Math.round(document.getElementById('audio').volume * 100),
@@ -224,7 +224,7 @@ await page.evaluate(() => {
   document.getElementById('setCast').click();
 });
 await sleep(300);
-console.log('settings reset + cast:', await page.evaluate(() => JSON.stringify({ toast: document.getElementById('toast').textContent, prefs: localStorage.getItem('xc_prefs') })));
+console.log('settings reset + cast:', await page.evaluate(() => JSON.stringify({ toast: document.getElementById('toast').textContent, prefs: localStorage.getItem('qn_prefs') })));
 await page.evaluate(() => { document.querySelector('#content').scrollTop = 430; });
 await sleep(250);
 await shot('21b-settings-scroll-1440');

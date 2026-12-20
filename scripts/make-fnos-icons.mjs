@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const pkgDir = resolve(here, '..', 'fnos', 'xiaochengmusic');
+const pkgDir = resolve(here, '..', 'fnos', 'qingningmusic');
 const root = resolve(here, '..', '..');
 const require = createRequire(join(root, 'noop.js'));
 const puppeteer = require('puppeteer-core');

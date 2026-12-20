@@ -5,7 +5,7 @@
   document.documentElement.classList.add('js');
 
   const $ = (id) => document.getElementById(id);
-  const TOKEN_KEY = 'xc_token';
+  const TOKEN_KEY = 'qn_token';
   const ICON = (name, cls) => '<svg class="icon' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
 
   /* 16 组暖调封面渐变（与界面规范 §06 封面语言一致） */
@@ -30,7 +30,7 @@
   const DECOS = ['ring', 'bars', 'dot', 'wave', ''];
   const LOSSLESS_FORMATS = ['flac', 'alac', 'wav', 'aiff', 'aif', 'ape', 'wv', 'wavpack', 'dsf', 'dff', 'tta'];
 
-  const PREFS_KEY = 'xc_prefs';
+  const PREFS_KEY = 'qn_prefs';
   const DEFAULT_PREFS = { volume: 100, autoTranscode: true, bitrate: 320 };
   const BITRATES = [128, 192, 256, 320];
   function loadPrefs() {

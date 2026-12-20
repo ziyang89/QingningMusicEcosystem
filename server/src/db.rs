@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 
-/// 极简 SQLite 封装：单连接 + 互斥锁（WAL 模式下读写并发足够小橙这种个人 NAS 场景）
+/// 极简 SQLite 封装：单连接 + 互斥锁（WAL 模式下读写并发足够青柠这种个人 NAS 场景）
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 生成一批极小的测试音频（不同格式/标签/封面/无标签），用于验证小橙音乐扫描与播放
+# 生成一批极小的测试音频（不同格式/标签/封面/无标签），用于验证青柠音乐扫描与播放
 # 封面优先用 scripts/make-covers.mjs 渲染的渐变图（与网页/客户端占位封面同款）；缺失时用 ffmpeg 渐变兜底
 set -e
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,7 +53,7 @@ ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=660:duration=4" -c:a libvo
 D="$M/ALAC测试"; mkdir -p "$D"
 ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=392:duration=5" -i "$C/violet.png" \
   -map 0:a -map 1:v -c:a alac -c:v png -disposition:v attached_pic \
-  -metadata title="ALAC Sample" -metadata artist="小橙测试" -metadata album="Codec Tests" -metadata track="1" "$D/alac sample.m4a"
+  -metadata title="ALAC Sample" -metadata artist="青柠测试" -metadata album="Codec Tests" -metadata track="1" "$D/alac sample.m4a"
 
 # F: AAC M4A
 D="$M/田馥甄 - 要去什么地方"; mkdir -p "$D"

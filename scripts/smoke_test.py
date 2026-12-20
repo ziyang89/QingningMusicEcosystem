@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""小橙音乐 · 端到端冒烟测试（仅标准库）
+"""青柠音乐 · 端到端冒烟测试（仅标准库）
 
 用法：
   python scripts/smoke_test.py --base http://127.0.0.1:58300 --music testdata/music \
@@ -105,7 +105,7 @@ def main():
     st, hdrs, j = http(base, "POST", "/api/v1/auth/login", body={"username": args.user, "password": args.password, "deviceId": "smoke"})
     token = (j.get("data") or {}).get("token", "")
     check("登录成功并返回 token", st == 200 and len(token) >= 32, str(j)[:120])
-    check("登录响应带 Set-Cookie", "xc_token=" in (hdrs.get("set-cookie") or ""), str(hdrs)[:200])
+    check("登录响应带 Set-Cookie", "qn_token=" in (hdrs.get("set-cookie") or ""), str(hdrs)[:200])
     st, _, j = http(base, "GET", "/api/v1/me", token)
     check("/me 显示管理员", st == 200 and j["data"]["user"]["isAdmin"] is True, str(j)[:120])
 

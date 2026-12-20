@@ -1,4 +1,4 @@
-appname               = xiaochengmusic
+appname               = qingningmusic
 version               = 0.1.0
 display_name          = 青柠音乐
 desc                  = 青柠音乐 —— 自建 NAS 音乐库的 Web 播放器：只读扫描本机音乐目录，无损直放、弱网自动 MP3 转码，歌词、收藏、播放历史、全屏播放页都在浏览器里。<br>装好后在应用中心「青柠音乐 → 应用设置 → 可访问文件」授权音乐文件夹，回到应用里点「扫描曲库」即可。
@@ -14,7 +14,7 @@ distributor_url       = https://github.com/ziyang89/QingningMusicCar
 
 os_min_version        = 1.1.3100
 desktop_uidir         = ui
-desktop_applaunchname = xiaochengmusic.Application
+desktop_applaunchname = qingningmusic.Application
 
 service_port          = 58300
 checkport             = true

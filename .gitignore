@@ -14,5 +14,5 @@ Thumbs.db
 
 # 飞牛打包产物
 /dist/
-/fnos/xiaochengmusic/app/bin/*
-!/fnos/xiaochengmusic/app/bin/.gitkeep
+/fnos/qingningmusic/app/bin/*
+!/fnos/qingningmusic/app/bin/.gitkeep

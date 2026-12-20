@@ -1,0 +1,190 @@
+#!/bin/bash
+# 青柠音乐 · 飞牛 fnOS 生命周期脚本（start / stop / status）
+# 日志：${TRIM_PKGVAR}/info.log
+
+# 应用中心调用时的 PATH 可能很精简，补齐常见目录
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
+LOG_FILE="${TRIM_PKGVAR}/info.log"
+PID_FILE="${TRIM_PKGVAR}/app.pid"
+BIN_SRC="${TRIM_APPDEST}/bin/qingning-music"
+BIN="${BIN_SRC}"
+PORT="58300"
+
+say() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}" 2>/dev/null; }
+
+# 失败时把原因连同日志最后几行写进 TRIM_TEMP_LOGFILE，应用中心的弹窗会直接显示出来
+fail() {
+    local msg="$1" tail_txt=""
+    if [ -r "${LOG_FILE}" ]; then
+        tail_txt="$(tail -n 8 "${LOG_FILE}" 2>/dev/null | sed 's/[[:cntrl:]]//g')"
+    fi
+    say "ERROR: ${msg}"
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        {
+            printf '%s\n' "${msg}"
+            if [ -n "${tail_txt}" ]; then
+                printf '\n—— 日志 %s 最近内容 ——\n' "${LOG_FILE}"
+                printf '%s\n' "${tail_txt}"
+            fi
+        } > "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+    fi
+    return 1
+}
+
+running() {
+    [ -f "${PID_FILE}" ] || return 1
+    local pid
+    pid=$(head -n 1 "${PID_FILE}" 2>/dev/null | tr -d '[:space:]')
+    [ -n "${pid}" ] || return 1
+    kill -0 "${pid}" 2>/dev/null || return 1
+    if [ -r "/proc/${pid}/cmdline" ]; then
+        tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "qingning-music" || return 1
+    fi
+    return 0
+}
+
+writable_dir() {
+    [ -n "$1" ] || return 1
+    mkdir -p "$1" 2>/dev/null || return 1
+    : > "$1/.write_test" 2>/dev/null || return 1
+    rm -f "$1/.write_test" 2>/dev/null
+    return 0
+}
+
+# 数据目录：优先 data-share 共享目录（升级保留），其次包变量目录、包临时目录
+pick_data_dir() {
+    local cand=""
+    if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
+        cand="${TRIM_DATA_SHARE_PATHS%%:*}"
+        if writable_dir "${cand}"; then printf '%s' "${cand}"; return 0; fi
+        say "WARN: data-share 目录不可写：${cand}，改用 ${TRIM_PKGVAR}/data"
+    fi
+    for cand in "${TRIM_PKGVAR}/data" "${TRIM_PKGTMP}/data"; do
+        if writable_dir "${cand}"; then printf '%s' "${cand}"; return 0; fi
+    done
+    return 1
+}
+
+# 程序文件：如果程序目录不可写或不允许执行，就复制到数据目录再赋权
+prepare_bin() {
+    [ -f "${BIN_SRC}" ] || { fail "找不到服务端程序：${BIN_SRC}，请重新安装应用"; return 1; }
+    [ -x "${BIN_SRC}" ] || chmod +x "${BIN_SRC}" 2>/dev/null
+    if [ ! -x "${BIN_SRC}" ]; then
+        local alt="${TRIM_PKGVAR}/bin/qingning-music"
+        mkdir -p "${TRIM_PKGVAR}/bin" 2>/dev/null
+        cp -f "${BIN_SRC}" "${alt}" 2>/dev/null && chmod +x "${alt}" 2>/dev/null
+        if [ -x "${alt}" ]; then BIN="${alt}"; say "程序目录不可执行，已复制到 ${alt} 运行"; fi
+    fi
+    [ -x "${BIN}" ] || { fail "服务端程序不可执行：${BIN}（权限不足或存储卷禁止执行）"; return 1; }
+    return 0
+}
+
+start_app() {
+    if running; then return 0; fi
+    mkdir -p "${TRIM_PKGVAR}" 2>/dev/null
+    rm -f "${PID_FILE}"
+    prepare_bin || return 1
+
+    local DATA_DIR
+    DATA_DIR="$(pick_data_dir)" || { fail "找不到可写的数据目录（已尝试 data-share、${TRIM_PKGVAR}/data、${TRIM_PKGTMP}/data）"; return 1; }
+
+    # 音乐目录：来自应用中心「可访问文件」授权（冒号分隔），转成逗号分隔；没授权就不传这个环境变量
+    local MUSIC_DIRS=""
+    if [ -n "${TRIM_DATA_ACCESSIBLE_PATHS:-}" ]; then
+        MUSIC_DIRS="$(printf '%s' "${TRIM_DATA_ACCESSIBLE_PATHS}" | tr ':' ',')"
+    fi
+
+    # ffmpeg：有就用（转码），没有也不影响无损直放
+    local FF_BIN="${QN_FFMPEG:-}"
+    if [ -z "${FF_BIN}" ]; then
+        FF_BIN="$(command -v ffmpeg 2>/dev/null || true)"
+        [ -n "${FF_BIN}" ] || FF_BIN="/usr/bin/ffmpeg"
+    fi
+
+    # 启动前自检：能打印版本号说明程序可正常执行（权限 / 架构 / 文件完整性没问题）
+    local ver_out=""
+    if ! ver_out="$("${BIN}" --version 2>&1)"; then
+        fail "服务端程序无法执行：${ver_out}"
+        return 1
+    fi
+
+    say "===== start | id=$(id -un 2>/dev/null) | arch=$(uname -m 2>/dev/null) ====="
+    say "binary: ${BIN} (${ver_out})"
+    say "data=${DATA_DIR} | music=${MUSIC_DIRS:-<未授权>} | ffmpeg=${FF_BIN}"
+    say "TRIM: appdest=${TRIM_APPDEST} pkgvar=${TRIM_PKGVAR} share=${TRIM_DATA_SHARE_PATHS:-} accessible=${TRIM_DATA_ACCESSIBLE_PATHS:-}"
+
+    (
+        trap '' HUP
+        cd "${TRIM_APPDEST}" 2>/dev/null || true
+        export HOME="${TRIM_PKGHOME:-${TRIM_PKGVAR}}"
+        export QN_BIND="0.0.0.0:${PORT}"
+        export QN_DATA_DIR="${DATA_DIR}"
+        export QN_ADMIN_USER="${QN_ADMIN_USER:-admin}"
+        export QN_ADMIN_PASSWORD="${QN_ADMIN_PASSWORD:-qingning1234}"
+        export QN_SCAN_ON_START="${QN_SCAN_ON_START:-true}"
+        export QN_FFMPEG="${FF_BIN}"
+        export QN_FFPROBE="${QN_FFPROBE:-ffprobe}"
+        if [ -n "${MUSIC_DIRS}" ]; then export QN_MUSIC_DIRS="${MUSIC_DIRS}"; else unset QN_MUSIC_DIRS; fi
+        exec "${BIN}"
+    ) >> "${LOG_FILE}" 2>&1 < /dev/null &
+    local pid=$!
+    echo "${pid}" > "${PID_FILE}"
+
+    # 最多等 8 秒让端口起来，应用中心据此判定启动结果
+    local i=0
+    while [ "${i}" -lt 20 ]; do
+        if ! kill -0 "${pid}" 2>/dev/null; then
+            rm -f "${PID_FILE}"
+            fail "服务端启动后立即退出，原因见下方日志"
+            return 1
+        fi
+        if (echo > "/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
+            say "Started (pid ${pid})"
+            return 0
+        fi
+        sleep 0.4
+        i=$((i + 1))
+    done
+    say "Started (pid ${pid})，端口 ${PORT} 仍在等待就绪"
+    return 0
+}
+
+stop_app() {
+    say "Stopping qingning-music"
+    if [ -f "${PID_FILE}" ]; then
+        local pid
+        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+        if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+            kill -TERM "${pid}" 2>/dev/null
+            local i=0
+            while kill -0 "${pid}" 2>/dev/null && [ "${i}" -lt 10 ]; do
+                sleep 1
+                i=$((i + 1))
+            done
+            if kill -0 "${pid}" 2>/dev/null; then
+                kill -KILL "${pid}" 2>/dev/null
+                sleep 1
+            fi
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    # 兜底清理可能残留的同名进程
+    pkill -TERM -f "bin/qingning-music" 2>/dev/null || true
+    return 0
+}
+
+case "$1" in
+start)
+    start_app || exit 1
+    ;;
+stop)
+    stop_app
+    ;;
+status)
+    if running; then exit 0; else exit 3; fi
+    ;;
+*)
+    exit 1
+    ;;
+esac

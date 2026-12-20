@@ -1,12 +1,12 @@
 [package]
-name = "xiaocheng-music"
+name = "qingning-music"
 version = "0.1.0"
 edition = "2021"
-description = "小橙音乐 · 自建 NAS 音乐服务端（开发代号，与青柠音乐隔离）"
+description = "青柠音乐 · 自建 NAS 音乐服务端（开发代号，与青柠音乐隔离）"
 license = "CC-BY-SA-4.0"
 
 [[bin]]
-name = "xiaocheng-music"
+name = "qingning-music"
 path = "src/main.rs"
 
 [dependencies]

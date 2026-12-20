@@ -42,7 +42,7 @@ pub fn token_from_headers(headers: &HeaderMap, query_token: Option<&str>) -> Opt
     if let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
         for part in cookie.split(';') {
             let part = part.trim();
-            if let Some(v) = part.strip_prefix("xc_token=") {
+            if let Some(v) = part.strip_prefix("qn_token=") {
                 let t = v.trim();
                 if !t.is_empty() {
                     return Some(t.to_string());
@@ -65,7 +65,7 @@ fn query_token(parts: &Parts) -> Option<String> {
     None
 }
 
-/// 已登录用户（支持 Authorization: Bearer、Cookie xc_token、?token= 三种方式）
+/// 已登录用户（支持 Authorization: Bearer、Cookie qn_token、?token= 三种方式）
 pub struct AuthUser {
     pub user_id: String,
     pub username: String,

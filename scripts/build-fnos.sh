@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建小橙音乐飞牛 fnOS 安装包（x86_64 .fpk）
+# 构建青柠音乐飞牛 fnOS 安装包（x86_64 .fpk）
 # 依赖：orange-music/.toolchain 下的 zig（交叉编译用）、fnpack.exe（官方打包工具）；Windows Git Bash 下运行。
 # 用法：bash orange-music/scripts/build-fnos.sh [--skip-build]
 set -euo pipefail
@@ -10,7 +10,7 @@ ZIG_DIR="$(ls -d "$TOOL"/zig-x86_64-windows-* 2>/dev/null | head -n 1 || true)"
 [ -n "$ZIG_DIR" ] || { echo "缺少 zig：请解压到 $TOOL/zig-x86_64-windows-*"; exit 1; }
 [ -f "$TOOL/fnpack.exe" ] || { echo "缺少 fnpack：请下载 fnpack-1.3.4-windows-amd64 到 $TOOL/fnpack.exe"; exit 1; }
 
-PKG="$ROOT/fnos/xiaochengmusic"
+PKG="$ROOT/fnos/qingningmusic"
 VERSION="$(grep -E '^version' "$PKG/manifest" | head -n 1 | awk '{print $3}')"
 
 if [ "${1:-}" != "--skip-build" ]; then
@@ -22,7 +22,7 @@ if [ "${1:-}" != "--skip-build" ]; then
     cd "$ROOT/server"
     cargo +1.89.0 zigbuild --release --target x86_64-unknown-linux-musl
   )
-  cp "$ROOT/server/target/x86_64-unknown-linux-musl/release/xiaocheng-music" "$PKG/app/bin/xiaocheng-music"
+  cp "$ROOT/server/target/x86_64-unknown-linux-musl/release/qingning-music" "$PKG/app/bin/qingning-music"
 fi
 
 if command -v node >/dev/null 2>&1; then
@@ -31,15 +31,15 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 echo "==> 设置可执行权限 / 统一 LF 换行"
-chmod +x "$PKG/cmd"/* "$PKG/app/bin/xiaocheng-music" 2>/dev/null || true
+chmod +x "$PKG/cmd"/* "$PKG/app/bin/qingning-music" 2>/dev/null || true
 ls -la "$PKG/app/bin/"
 
 echo "==> fnpack build --nosign"
 mkdir -p "$ROOT/dist"
-rm -f "$ROOT/fnos/xiaochengmusic.fpk"
+rm -f "$ROOT/fnos/qingningmusic.fpk"
 ( cd "$ROOT/fnos" && "$TOOL/fnpack.exe" build --nosign -d "$PKG" )
-FPK="$ROOT/fnos/xiaochengmusic.fpk"
+FPK="$ROOT/fnos/qingningmusic.fpk"
 [ -f "$FPK" ] || { echo "未找到生成的 $FPK，请检查 fnpack 输出"; exit 1; }
-DEST="$ROOT/dist/xiaochengmusic_${VERSION}_x86.fpk"
+DEST="$ROOT/dist/qingningmusic_${VERSION}_x86.fpk"
 mv -f "$FPK" "$DEST"
 echo "==> 产物：$DEST ($(du -h "$DEST" | cut -f1))"

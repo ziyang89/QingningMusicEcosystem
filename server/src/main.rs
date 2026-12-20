@@ -93,12 +93,21 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // 空的 QN_MUSIC_DIRS（启动脚本在尚未授权任何音乐目录时可能传空值）会被 clap 当成「有参数但缺值」报错，
+    // 这里先把它当成未设置处理
+    let empty_music_env = std::env::var_os("QN_MUSIC_DIRS")
+        .map(|v| v.to_string_lossy().trim().trim_matches(',').trim().is_empty())
+        .unwrap_or(false);
+    if empty_music_env {
+        std::env::remove_var("QN_MUSIC_DIRS");
+    }
+
     let cfg = Config::parse();
     let data_dir = cfg.data_dir.clone();
     std::fs::create_dir_all(&data_dir)?;
     std::fs::create_dir_all(data_dir.join("covers").join("thumbs"))?;
 
-    let db = Db::open(&data_dir.join("xiaocheng.db"))?;
+    let db = Db::open(&data_dir.join("qingning.db"))?;
 
     let user_count: i64 = db.call(|c| c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)))?;
     if user_count == 0 {
@@ -144,7 +153,7 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!("青柠音乐 已启动：http://{}  （数据目录：{}）", cfg.bind, data_dir.display());
     if cfg.music_dirs.is_empty() {
-        tracing::warn!("未配置音乐目录：请用 --music-dirs 或环境变量 XC_MUSIC_DIRS 指定（逗号分隔）");
+        tracing::warn!("未配置音乐目录：请用 --music-dirs 或环境变量 QN_MUSIC_DIRS 指定（逗号分隔）");
     }
 
     axum::serve(listener, app)

@@ -1,17 +1,17 @@
-# 小橙音乐（代号）
+# 青柠音乐（代号）
 
 > 独立音乐服务端：自建曲库 + Web 端 + 小爱音箱点播（下一阶段）+ 青柠音乐客户端迁移（下一阶段）。
 > **在正式切换前与「青柠音乐」完全隔离**：不改动 `car-app / tv-app / tv-app-legacy / pad-app / github-publish` 任何文件，不共用版本号、数据库、端口与发布包。
 
 - 立项日期：2026-12-20
-- 当前状态：**P1 核心后端 + P2 Web 端 + 飞牛 .fpk 应用包 已完成**（见下「进度」）
+- 当前状态：**P1 核心后端 + P2 Web 端 + 飞牛 .fpk 应用包 已完成**（见下「进度」）；工程目录仍叫 `orange-music/`，产品名、包名、二进制、环境变量已统一为**青柠音乐 / `qingning-music` / `qingningmusic` / `QN_*`**（2026-12-20 起不再使用旧代号）
 - 技术栈：**Rust**（Axum + Tokio + rusqlite/SQLite WAL + Lofty + ffmpeg 子进程）+ 原生 JS Web 端（嵌入二进制，视觉语言沿用青柠音乐客户端：深梅夜色 + 品牌猩红 + 柔光玻璃）
 
 ## 目录
 
 ```
 orange-music/
-├─ server/                 Rust 服务端（单二进制 xiaocheng-music）
+├─ server/                 Rust 服务端（单二进制 qingning-music）
 │  ├─ Cargo.toml
 │  ├─ src/                 main / config / db / models / auth / library / cover / api / error / state
 │  └─ tests/lofty_probe.rs
@@ -25,10 +25,10 @@ orange-music/
 │  ├─ dev-run.sh           一键启动开发实例（测试数据目录 devdata）
 │  ├─ build-fnos.sh        交叉编译 Linux 静态服务端 + 生成图标 + fnpack 打包 .fpk
 │  └─ make-fnos-icons.mjs  渲染飞牛应用图标（64 / 256 PNG）
-├─ fnos/                   飞牛 fnOS 应用包工程（xiaochengmusic/ + README.md 部署说明）
+├─ fnos/                   飞牛 fnOS 应用包工程（qingningmusic/ + README.md 部署说明）
 ├─ docs/API.md             API v1 契约（给客户端适配用）
 ├─ reports/                可行性调研报告（feasibility-2026-12-20.md）
-├─ dist/                   打包产物（xiaochengmusic_<ver>_x86.fpk，已 gitignore）
+├─ dist/                   打包产物（qingningmusic_<ver>_x86.fpk，已 gitignore）
 ├─ testdata/               测试曲库（由 make-fixtures.sh 生成，已 gitignore）
 ├─ devdata/                开发运行数据（SQLite、封面缓存、日志，已 gitignore）
 └─ .toolchain/             便携 mingw-w64 gcc + zig 0.14.1 + fnpack（仅 Windows 编译/打包用，已 gitignore）
@@ -43,7 +43,7 @@ orange-music/
 | P2 | Web 端：登录、**三栏工作区（左导航 + 主舞台 + 右栏正在播放/最近播放/音质分布/占用）**、Bento 首页（推荐歌曲轮播 / 我的收藏 / 漫游播放 / 继续聆听 / 专辑全览 / 全部歌曲）+ 筛选胶囊 + 曲目表、全部歌曲、专辑、艺术家、收藏、最近播放、搜索、播放页（滚动歌词 / 队列 / 歌曲信息 / 播放模式 / 音量）、`Ctrl K` 搜索、扫描曲库、登录态持久化、**设置页（账号 / 播放偏好 / 曲库 / 小爱占位 / 关于）**、右栏音量滑杆与流转小爱音箱占位入口 | ✅ 完成（浏览器实测） |
 | P2.5 | 飞牛 fnOS 应用包 `.fpk`（x86_64 musl 静态二进制交叉编译 + fnpack 打包，桌面 iframe 入口 / data-share / 可访问文件授权音乐目录 / 启停脚本） | ✅ 已出包 0.1.0（待 NAS 实测） |
 | P3 | 小爱点歌台接入（独立适配服务 + L17A 真机联调） | ⏳ 下一步 |
-| P4 | 青柠 4 端客户端加 `MusicBackend` + 小橙 provider（保留飞牛可切回） | ⏳ |
+| P4 | 青柠 4 端客户端加 `MusicBackend` + 青柠 provider（保留飞牛可切回） | ⏳ |
 | P5 | 飞牛收藏/历史/歌单迁移与回滚预案 | ⏳ |
 | P6 | 切换、观察期、恢复「青柠音乐」名称 | ⏳ |
 
@@ -64,8 +64,8 @@ orange-music/
 - 封面语言（规范 §06）：有封面用 `<img>`；缺图时「16 组暖调渐变 + 装饰（ring/bars/dot/wave/无）+ 首字」三层合成，不出现灰块。
 - 视图：全部歌曲（分页加载更多）、专辑网格（悬停播放角标）、艺术家圆形网格、专辑/艺术家详情（左封面右曲目表 + 播放全部）、收藏、最近播放、搜索（歌曲/专辑/艺术家分组）；播放页沿用全屏浮层（封面模糊底 + 歌词高亮/译文 + 队列/歌曲信息抽屉 + 播放模式 + 进度/音量），按新设计令牌重绘。
 - 交互与可访问性：`:focus-visible` 2px 玫红描边；全部按钮/面板有 `:active` 态；悬停效果只在 `(hover: hover) and (pointer: fine)` 生效；`prefers-reduced-motion` 降级；`Ctrl/⌘ + K` 聚焦搜索、`Esc` 逐层收起；图标为内联 SVG sprite（无 emoji）；`overflow-x: clip`，390/768/1280/1440/1920 无横向溢出。
-- 右栏「正在播放」卡：圆环进度 + 曲目信息 + 上一首/播放/下一首；辅助控件一排 **循环 → 收藏 → 静音 → 流转到小爱音箱（占位，右上角小红点，点击提示「即将上线」）**（随机播放仍可在播放页「播放模式」里切换）；下方 **音量滑杆 + 数值**，与播放页、设置页三处联动并持久化（`localStorage.xc_prefs`）。
-- 设置页（左栏底部「设置」/ 用户菜单「设置」进入，`data-view="settings"`）：**账号**（头像、用户名、角色、收藏数、退出登录）· **播放**（音量滑杆；自动转码回退开关；转码码率 128/192/256/320 kbps 分段选择）· **曲库**（服务端音乐目录列表、统计磁贴：曲目/专辑/艺术家/总时长/占用、同步状态与「扫描曲库」按钮）· **小爱音箱**（占位：流转到小爱音箱，即将上线）· **关于**（服务端名称/版本、接口 `/api/v1`、转码是否可用、字体授权）。偏好项存 `xc_prefs`：`volume`、`autoTranscode`、`bitrate`；关闭自动转码回退后浏览器不支持的格式只提示不转码，转码请求按 `bitrate` 传参。
+- 右栏「正在播放」卡：圆环进度 + 曲目信息 + 上一首/播放/下一首；辅助控件一排 **循环 → 收藏 → 静音 → 流转到小爱音箱（占位，右上角小红点，点击提示「即将上线」）**（随机播放仍可在播放页「播放模式」里切换）；下方 **音量滑杆 + 数值**，与播放页、设置页三处联动并持久化（`localStorage.qn_prefs`）。
+- 设置页（左栏底部「设置」/ 用户菜单「设置」进入，`data-view="settings"`）：**账号**（头像、用户名、角色、收藏数、退出登录）· **播放**（音量滑杆；自动转码回退开关；转码码率 128/192/256/320 kbps 分段选择）· **曲库**（服务端音乐目录列表、统计磁贴：曲目/专辑/艺术家/总时长/占用、同步状态与「扫描曲库」按钮）· **小爱音箱**（占位：流转到小爱音箱，即将上线）· **关于**（服务端名称/版本、接口 `/api/v1`、转码是否可用、字体授权）。偏好项存 `qn_prefs`：`volume`、`autoTranscode`、`bitrate`；关闭自动转码回退后浏览器不支持的格式只提示不转码，转码请求按 `bitrate` 传参。
 - 断点：≥1240 右栏 278–320px、Bento 三列；≤1240 左栏 206 / 右栏 278、Bento 两列（推荐占满、收藏+漫游并列、继续聆听占满、专辑+全部并列）、隐藏专辑列与格式列；≤980 右栏收成底部播放条（歌名 + 上一首/播放/下一首）；≤720 左栏收成顶部横向导航；≤560 Bento 单列（轮播卡固定 224px 高）；手机端播放页单列（封面置顶）。
 - 规范检查：`sloplint`（Hallmark，`--genre atmospheric --scope app`）静态与 `--render` 渲染均为 **0 FAIL / 0 REFLEX / 0 WARN**（颜色/间距全部收进 `:root` 令牌，间距吸附 4px 网格，最小字号 11px，输入框边框对比度 ≥3:1）。截图在 `.hallmark/review/`（本地产物，不入库）。
 - 重新截图：`node scripts/shoot.mjs http://127.0.0.1:58300`；重做测试封面：`node scripts/make-covers.mjs`（均依赖工作区根 `node_modules` 的 puppeteer-core 与本机 Chrome）。
@@ -84,7 +84,7 @@ cd orange-music/server && cargo build --release
 
 ```bash
 # 最小启动（首次启动会创建管理员并打印随机密码；也可 --admin-password 指定）
-./target/release/xiaocheng-music.exe \
+./target/release/qingning-music.exe \
   --bind 0.0.0.0:58300 \
   --data-dir ../devdata \
   --music-dirs ../testdata/music \
@@ -98,15 +98,15 @@ cd orange-music/server && cargo build --release
 
 | 参数 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `--bind` | `XC_BIND` | `0.0.0.0:58300` | 监听地址 |
-| `--data-dir` | `XC_DATA_DIR` | `./data` | 数据目录：`xiaocheng.db`、`covers/`（原图+缩略图） |
-| `--music-dirs` | `XC_MUSIC_DIRS` | 空 | 音乐目录，逗号分隔；**只读访问，不会改动文件** |
-| `--admin-user` | `XC_ADMIN_USER` | `admin` | 首次启动创建的管理员用户名 |
-| `--admin-password` | `XC_ADMIN_PASSWORD` | 随机生成 | 首次启动管理员密码（已存在用户时不覆盖；飞牛包默认 `xiaocheng1234`） |
-| `--public-base` | `XC_PUBLIC_BASE` | 空 | 对外基础地址（给外部/音箱访问留的，当前 API 返回相对路径） |
-| `--scan-on-start` | `XC_SCAN_ON_START` | `false` | 启动后立即扫描一次 |
-| `--ffmpeg` / `--ffprobe` | `XC_FFMPEG` / `XC_FFPROBE` | `ffmpeg` / `ffprobe` | 外部工具路径 |
-| `--transcode` | `XC_TRANSCODE` | `true` | 是否启用 `/api/v1/transcode` |
+| `--bind` | `QN_BIND` | `0.0.0.0:58300` | 监听地址 |
+| `--data-dir` | `QN_DATA_DIR` | `./data` | 数据目录：`qingning.db`、`covers/`（原图+缩略图） |
+| `--music-dirs` | `QN_MUSIC_DIRS` | 空 | 音乐目录，逗号分隔；**只读访问，不会改动文件** |
+| `--admin-user` | `QN_ADMIN_USER` | `admin` | 首次启动创建的管理员用户名 |
+| `--admin-password` | `QN_ADMIN_PASSWORD` | 随机生成 | 首次启动管理员密码（已存在用户时不覆盖；飞牛包默认 `qingning1234`） |
+| `--public-base` | `QN_PUBLIC_BASE` | 空 | 对外基础地址（给外部/音箱访问留的，当前 API 返回相对路径） |
+| `--scan-on-start` | `QN_SCAN_ON_START` | `false` | 启动后立即扫描一次 |
+| `--ffmpeg` / `--ffprobe` | `QN_FFMPEG` / `QN_FFPROBE` | `ffmpeg` / `ffprobe` | 外部工具路径 |
+| `--transcode` | `QN_TRANSCODE` | `true` | 是否启用 `/api/v1/transcode` |
 
 ## 测试
 
@@ -125,22 +125,22 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 - **封面**：按内容 sha256 去重存原图；请求带 `size` 时懒生成 JPEG 缩略图缓存（Lanczos3）。
 - **流媒体**：`GET /api/v1/stream/{id}` 支持 `Range`（206 / 416 / 后缀区间 / `Accept-Ranges: bytes`）。
 - **转码**：`GET /api/v1/transcode/{id}?codec=mp3|flac|aac|opus&bitrate=320&start=0`，ffmpeg 管道输出、客户端断开即杀掉进程；当前为 progressive 流（`Accept-Ranges: none`），HLS 会话留待后续按客户端需要再加。
-- **鉴权**：Argon2 密码哈希；登录返回 token 并种 `xc_token` HttpOnly Cookie；`Authorization: Bearer` / Cookie / `?token=` 三选一（`<audio>` 用 query）。
+- **鉴权**：Argon2 密码哈希；登录返回 token 并种 `qn_token` HttpOnly Cookie；`Authorization: Bearer` / Cookie / `?token=` 三选一（`<audio>` 用 query）。
 - **删除/修改音乐文件**：服务端只读音乐目录；v0 不提供删歌/写标签接口。
 
 ## 飞牛 fnOS 应用包（.fpk）
 
-- **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；包名 / appname / 数据目录仍为内部代号 `xiaochengmusic`。
-- 打包工程在 `fnos/xiaochengmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/xiaochengmusic_0.1.0_x86.fpk`（已同步到 NAS `软件/小橙音乐/`）。
-- 要点：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `iframe` + 固定端口；数据目录用 data-share `xiaochengmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `XC_MUSIC_DIRS`；默认账号 `admin / xiaocheng1234`；启动日志 `/var/apps/xiaochengmusic/var/info.log`。
+- **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；包名 / appname / 数据目录仍为内部代号 `qingningmusic`。
+- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.0_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`）。
+- 要点（含 0.1.0 真机修复：未授权音乐目录时 `QN_MUSIC_DIRS` 空值导致启动失败，已在脚本与服务端双端兜底；启动失败弹窗附带日志尾行）：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `iframe` + 固定端口；数据目录用 data-share `qingningmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `QN_MUSIC_DIRS`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/qingningmusic/info.log`。
 
 ## 下一步（P3）
 
-1. 小爱点歌台（`ziyang89/xiaoai-jukebox`，Node 22，端口 58092）作为独立「音箱适配服务」接入：小橙核心提供内部 API（取曲库/签发短效媒体 URL/目标格式），点歌台负责 MIoT/UBus 下发、拉流判定、队列与页面；
-2. 真机（Sound Pro / L17A）联调：小橙 Web 点歌 → 小爱出声；ALAC 自动转码；
+1. 小爱点歌台（`ziyang89/xiaoai-jukebox`，Node 22，端口 58092）作为独立「音箱适配服务」接入：青柠核心提供内部 API（取曲库/签发短效媒体 URL/目标格式），点歌台负责 MIoT/UBus 下发、拉流判定、队列与页面；
+2. 真机（Sound Pro / L17A）联调：青柠 Web 点歌 → 小爱出声；ALAC 自动转码；
 3. 之后再做 P4 客户端适配与 P5 迁移。
 
 ## 许可 / 隔离
 
-- 本目录为独立项目（代号小橙音乐），尚未决定开源方式；如需复用 `xiaoai-jukebox`（CC BY-SA 4.0）代码需保留署名并以同协议共享。
+- 本目录为独立项目（代号青柠音乐），尚未决定开源方式；如需复用 `xiaoai-jukebox`（CC BY-SA 4.0）代码需保留署名并以同协议共享。
 - 严禁在本项目完成前修改青柠音乐的任何工程/发布物。

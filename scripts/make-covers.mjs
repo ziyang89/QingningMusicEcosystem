@@ -1,4 +1,4 @@
-// 用小橙音乐 / 青柠客户端的封面占位样式（斜向渐变 + 两枚半透明圆 + 细环）渲染测试封面 PNG
+// 用青柠音乐 / 青柠客户端的封面占位样式（斜向渐变 + 两枚半透明圆 + 细环）渲染测试封面 PNG
 // 用法：node orange-music/scripts/make-covers.mjs（依赖工作区根 node_modules 里的 puppeteer-core 与本机 Chrome）
 import { createRequire } from 'node:module';
 import { mkdirSync, existsSync } from 'node:fs';

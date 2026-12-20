@@ -2,9 +2,9 @@
     "data-share": {
         "shares": [
             {
-                "name": "xiaochengmusic",
+                "name": "qingningmusic",
                 "permission": {
-                    "rw": ["xiaochengmusic"]
+                    "rw": ["qingningmusic"]
                 }
             }
         ]

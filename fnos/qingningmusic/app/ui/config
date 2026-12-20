@@ -1,6 +1,6 @@
 {
     ".url": {
-        "xiaochengmusic.Application": {
+        "qingningmusic.Application": {
             "title": "青柠音乐",
             "desc": "自建 NAS 音乐库 · Web 播放器",
             "icon": "images/icon_{0}.png",

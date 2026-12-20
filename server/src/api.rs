@@ -56,7 +56,7 @@ pub fn router() -> Router<AppState> {
 
 async fn health(State(st): State<AppState>) -> Json<JsonValue> {
     ok(json!({
-        "name": "xiaocheng-music",
+        "name": "qingning-music",
         "version": env!("CARGO_PKG_VERSION"),
         "time": now_secs(),
         "musicDirs": st.cfg.music_dirs.iter().map(|p| library::path_string(p)).collect::<Vec<_>>(),
@@ -107,7 +107,7 @@ async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> AppResu
             params![token, id, device, now],
         )
     })?;
-    let cookie = format!("xc_token={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000");
+    let cookie = format!("qn_token={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000");
     let mut resp = ok(json!({
         "token": token,
         "user": { "id": id, "username": uname, "isAdmin": is_admin != 0 }
@@ -124,7 +124,7 @@ async fn logout(State(st): State<AppState>, headers: HeaderMap) -> AppResult<Res
         let _ = st.db.call(|c| c.execute("DELETE FROM sessions WHERE token = ?1", [&t]));
     }
     let mut resp = ok(json!({ "ok": true })).into_response();
-    resp.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("xc_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"));
+    resp.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("qn_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"));
     Ok(resp)
 }
 

@@ -524,7 +524,7 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
         }
     }
     if roots.is_empty() {
-        return Err("没有可用的音乐目录：请用 --music-dirs 或 XC_MUSIC_DIRS 指定，且目录需存在".into());
+        return Err("没有可用的音乐目录：请用 --music-dirs 或 QN_MUSIC_DIRS 指定，且目录需存在".into());
     }
     let root_strings: Vec<String> = roots.iter().map(|r| path_string(r)).collect();
     let root_lower: Vec<String> = root_strings.iter().map(|s| s.to_ascii_lowercase()).collect();

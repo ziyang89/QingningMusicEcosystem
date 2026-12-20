@@ -1,4 +1,4 @@
-# 小橙音乐 API v1 契约
+# 青柠音乐 API v1 契约
 
 > 面向：青柠音乐 4 端客户端适配（P4）、小爱点歌台适配（P3）、第三方脚本。
 > 基地址：`http(s)://<host>:58300`；除 `/api/v1/health` 与 `/api/v1/auth/login` 外均需登录。
@@ -9,7 +9,7 @@
 - 错误码：`40000` 参数错误 · `40100` 未登录/登录失效 · `40300` 无权限 · `40400` 不存在 · `50000` 内部错误。
 - 鉴权三选一（`AuthUser` 提取器）：
   1. `Authorization: Bearer <token>`
-  2. `Cookie: xc_token=<token>`（登录响应自动 `Set-Cookie`，`HttpOnly; SameSite=Lax; Max-Age=1年`）
+  2. `Cookie: qn_token=<token>`（登录响应自动 `Set-Cookie`，`HttpOnly; SameSite=Lax; Max-Age=1年`）
   3. 查询参数 `?token=<token>`（给 `<audio>`/`<img>` 等不能带头部的场景）
 - 二进制接口（`stream` / `transcode` / `cover`）成功时直接返回字节流，不套信封；失败仍是 JSON 信封。
 - 媒体路径返回**相对路径**（如 `/api/v1/stream/<id>`）；客户端自行拼上服务端 base。若启动配置了 `--public-base`，`/api/v1/health` 里可读到。
@@ -19,7 +19,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/v1/health` | 公开。`{ name, version, time, musicDirs, transcode, publicBase }` |
-| POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, isAdmin } }` + `Set-Cookie: xc_token` |
+| POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, isAdmin } }` + `Set-Cookie: qn_token` |
 | POST | `/api/v1/auth/logout` | 删除当前 token 会话并清 Cookie |
 | GET | `/api/v1/me` | `{ user: {...}, favoriteCount }` |
 
@@ -84,16 +84,16 @@
 
 ## 6. 与青柠客户端现有 `FnMusicApi` 的对应（P4 适配参考）
 
-| 青柠现有调用 | 小橙对应 | 备注 |
+| 青柠现有调用 | 青柠对应 | 备注 |
 | --- | --- | --- |
 | `POST /user/password-login` → `userToken` | `POST /api/v1/auth/login` → `data.token` | 返回结构不同，需在 provider 里映射 |
-| `Cookie: music-token` | `Authorization: Bearer` 或 Cookie `xc_token` | 新 token 机制 |
+| `Cookie: music-token` | `Authorization: Bearer` 或 Cookie `qn_token` | 新 token 机制 |
 | `GET /track/list` | `GET /api/v1/tracks?page=&size=&sort=createdAt,desc` | 字段基本对齐（`Track` DTO 见上） |
 | `GET /lyric/list?trackGUID=` | `GET /api/v1/lyrics/{id}` → `content` | 仅同名 `.lrc`；在线歌词补全仍由客户端现有逻辑处理 |
 | `GET /favorite-track/list`、`create`/`delete` | `GET/POST/DELETE /api/v1/favorites…` | — |
-| `GET /play-history/list` | `GET /api/v1/history`、`POST /api/v1/history/{id}` | 小橙带真实播放时间 |
+| `GET /play-history/list` | `GET /api/v1/history`、`POST /api/v1/history/{id}` | 青柠带真实播放时间 |
 | `GET /track/stream?guid=` | `GET /api/v1/stream/{id}` | 同样支持 Range |
-| `POST /track/transcode` + HLS + heartbeat/quit | `GET /api/v1/transcode/{id}?codec=&bitrate=` | **语义不同**：小橙当前是 progressive（无 HLS/心跳）。客户端要么改走该直链（ExoPlayer 直接播、`start` 参数 seek），要么后续服务端补 HLS 会话实现 |
+| `POST /track/transcode` + HLS + heartbeat/quit | `GET /api/v1/transcode/{id}?codec=&bitrate=` | **语义不同**：青柠当前是 progressive（无 HLS/心跳）。客户端要么改走该直链（ExoPlayer 直接播、`start` 参数 seek），要么后续服务端补 HLS 会话实现 |
 | `GET /static/cover?coverId=&size=` | `GET /api/v1/cover/{coverId}?size=` | 封面 id 体系不同，需走 `Track.coverUri` |
 | 专辑/歌手列表 | `/api/v1/albums`、`/api/v1/artists` | — |
 

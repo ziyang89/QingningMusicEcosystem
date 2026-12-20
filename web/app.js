@@ -1210,19 +1210,20 @@
   }
 
   /* 漫游播放：把整库打乱成播放队列并切到随机模式，下一首从整库随机挑 */
-  async function roamPlay() {
-    if (state.roamBusy) return;
+  async function roamPlay(auto) {
+    if (state.roamBusy) return false;
     state.roamBusy = true;
     try {
       const pool = await fetchRoamPool();
-      if (!pool.length) { toast('曲库还是空的'); return; }
+      if (!pool.length) { toast('曲库还是空的'); return false; }
       const queue = shuffleCopy(pool);
       const cur = currentTrack();
       if (cur && queue.length > 1 && queue[0].id === cur.id) { const tmp = queue[0]; queue[0] = queue[1]; queue[1] = tmp; }
       setPlayMode('shuffle');
       playListAt(queue, 0);
-      toast('漫游播放：整库随机 ' + queue.length + ' 首');
-    } catch (e) { toast(e.message); } finally { state.roamBusy = false; }
+      toast(auto ? '播放列表只有一首歌，已自动切换为随机播放' : '漫游播放：整库随机 ' + queue.length + ' 首');
+      return true;
+    } catch (e) { toast(e.message); return false; } finally { state.roamBusy = false; }
   }
 
   function renderRecent() {
@@ -1653,6 +1654,8 @@
       audio.play().catch((e) => toast('播放失败：' + (e.message || e)));
       return;
     }
+    // 播放列表只有一首歌且没开单曲循环：不原地打转，自动切到随机播放（整库随机接着放）
+    if (state.queue.length <= 1 && state.playMode !== 'one') { roamPlay(true); return; }
     if (state.playMode === 'shuffle') { playIndex(pickShuffleIndex()); return; }
     playIndex(state.qIndex + 1 < state.queue.length ? state.qIndex + 1 : 0);
   }

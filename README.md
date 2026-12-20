@@ -127,6 +127,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 - **转码**：`GET /api/v1/transcode/{id}?codec=mp3|flac|aac|opus&bitrate=320&start=0`，ffmpeg 管道输出、客户端断开即杀掉进程；当前为 progressive 流（`Accept-Ranges: none`），HLS 会话留待后续按客户端需要再加。
 - **鉴权**：Argon2 密码哈希；登录返回 token 并种 `qn_token` HttpOnly Cookie；`Authorization: Bearer` / Cookie / `?token=` 三选一（`<audio>` 用 query）。
 - **删除/修改音乐文件**：服务端只读音乐目录；v0 不提供删歌/写标签接口。
+- **设置页按角色精简（0.1.8）**：非管理员进入「设置」只显示「账号」（自己的头像、昵称、退出登录）与「关于」；播放偏好、曲库管理、歌词与封面补全、小爱音箱仅管理员可见，非管理员不请求这些接口。
 - **播放页细节（0.1.7）**：唱臂枢轴外移到 91.5% / 11%（更靠唱片外侧），摆幅 0°→19° 从歌曲开始时的外圈一路缓慢摆到结束时的贴纸边缘（`setProgress` 按 `currentTime / duration` 线性映射），切歌 `resetTonearm()` 回到 0°；封面区与歌词区栅格间距 40px→64px（`--s-16`）；右栏「正在播放」卡片控件依次为 循环 → 收藏 → 静音 → **播放列表（`#npcQueue`，点开播放页并拉出队列抽屉）** → 流转小爱音箱；右栏唱片与播放页黑胶封面中心均无打孔。
 - **多账号系统（2026-12-20）**：`users` 表新增 `display_name` / `avatar`（老库自动 `ALTER TABLE` 迁移）。
   - **权限层级：最高权限管理员（`users.is_owner`，最早创建的那个账号，即首次启动创建的 admin）> 后设置的管理员（`is_admin`）> 普通用户**。老库升级时自动把最早创建的账号标为 owner。
@@ -151,7 +152,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 ## 飞牛 fnOS 应用包（.fpk）
 
 - **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；包名 / appname / 数据目录仍为内部代号 `qingningmusic`。
-- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.7_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
+- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.8_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
 - 要点（含 0.1.0 真机修复：未授权音乐目录时 `QN_MUSIC_DIRS` 空值导致启动失败，已在脚本与服务端双端兜底；启动失败弹窗附带日志尾行）：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `type: url` + `protocol: http` + 端口 58300（官方文档语义：在浏览器标签页打开，不用 iframe；入口配置安装时固化，改后需卸载重装）；数据目录用 data-share `qingningmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `QN_MUSIC_DIRS`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/qingningmusic/info.log`。
 
 ## 下一步（P3）

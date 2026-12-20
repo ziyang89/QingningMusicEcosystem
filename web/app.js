@@ -1914,18 +1914,20 @@
     document.title = '设置 - 青柠音乐';
     $('content').innerHTML = '<p class="loading" role="status">正在读取设置…</p>';
     try {
-      const wantUsers = !!(state.user && state.user.isAdmin);
+      // 非管理员：设置页只保留「自己的账号」与「关于」，其余管理项不请求也不渲染
+      const wantAdminData = !!(state.user && state.user.isAdmin);
       const [health, me, stats, st, dirsD, en, usersD] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
-        api('/api/v1/library/stats').catch(() => state.stats),
-        api('/api/v1/library/status').catch(() => null),
-        api('/api/v1/library/dirs').catch(() => null),
-        api('/api/v1/library/enrich/status').catch(() => null),
-        wantUsers ? api('/api/v1/users').catch(() => null) : Promise.resolve(null),
+        wantAdminData ? api('/api/v1/library/stats').catch(() => state.stats) : Promise.resolve(null),
+        wantAdminData ? api('/api/v1/library/status').catch(() => null) : Promise.resolve(null),
+        wantAdminData ? api('/api/v1/library/dirs').catch(() => null) : Promise.resolve(null),
+        wantAdminData ? api('/api/v1/library/enrich/status').catch(() => null) : Promise.resolve(null),
+        wantAdminData ? api('/api/v1/users').catch(() => null) : Promise.resolve(null),
       ]);
       state.health = health;
       if (me && me.user) { state.user = me.user; applyUserChip(); }
+      if (me && me.user && !!me.user.isAdmin !== wantAdminData) return loadSettings();
       renderSettings(health, me, stats, st, dirsD, en, usersD);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
@@ -1999,23 +2001,10 @@
         + '<button type="button" class="set-btn" id="newUserAdd"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>新增账号</span></button></div></div></div>';
     }
 
-    $('content').innerHTML = '<section class="view" id="view-settings">'
-      + '<div class="set-head"><h1>设置</h1><p>账号、播放偏好、曲库与本地服务信息</p></div>'
-      + '<div class="set">'
-
-      + '<section class="set-card" aria-labelledby="setHAccount"><div class="set-h"><h2 id="setHAccount">账号</h2><span class="s">' + (isAdmin ? (user.isOwner ? '最高权限管理员：可新增和管理账号' : '可新增账号、管理普通用户') : '每个人都可以设置自己的头像和昵称') + '</span></div><div class="set-list">'
-      + '<div class="set-row"><div class="set-profile">' + avatarHtml(user, 'set-av')
-      + '<div class="set-profile-info"><div class="set-profile-row">'
-      + '<input id="setNickname" class="set-input" type="text" maxlength="24" value="' + esc(userDisplayName(user)) + '" placeholder="昵称" aria-label="昵称" autocomplete="off">'
-      + '<button type="button" class="set-btn" id="setNickSave"><span>保存昵称</span></button></div>'
-      + '<span class="set-profile-role">@' + esc(user.username || '未登录') + ' · ' + esc(role) + ' · 已收藏 ' + fmtNum(favCount) + ' 首</span></div>'
-      + '<div class="v"><button type="button" class="set-btn" id="setAvatarPick"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>' + (user.avatar ? '更换头像' : '设置头像') + '</span></button>'
-      + (user.avatar ? '<button type="button" class="set-btn" id="setAvatarClear"><span>移除头像</span></button>' : '')
-      + '<button type="button" class="set-btn" id="setLogout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button></div>'
-      + '<input type="file" id="setAvatarFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></div></div>'
-      + adminHtml
-      + '</div></section>'
-
+    // 非管理员：设置页只有「账号」与「关于」两张卡片；播放偏好、曲库、歌词封面补全、小爱音箱属于管理员设置
+    let adminCards = '';
+    if (isAdmin) {
+      adminCards = ''
       + '<section class="set-card" aria-labelledby="setHPlay"><div class="set-h"><h2 id="setHPlay">播放</h2><span class="s">保存在这台设备的浏览器里</span></div><div class="set-list">'
       + '<div class="set-row"><div class="k"><b>音量</b><span>与右栏、播放页的音量滑杆同步</span></div>'
       + '<div class="v set-vol"><input id="setVol" class="fader fader--vol" type="range" min="0" max="100" step="1" aria-label="音量"><span class="num set-vol-v" id="setVolVal">' + p.volume + '</span></div></div>'
@@ -2049,7 +2038,27 @@
       + '<div class="set-row"><span class="set-ico" aria-hidden="true"><svg class="icon"><use href="#i-speaker"/></svg></span>'
       + '<div class="k"><b>流转到小爱音箱</b><span>把正在播放的音乐一键流转到同一局域网的小爱音箱，后续版本开放</span></div>'
       + '<div class="v"><button type="button" class="set-btn is-soon" id="setCast"><span>即将上线</span></button></div></div>'
+      + '</div></section>';
+    }
+
+    $('content').innerHTML = '<section class="view" id="view-settings">'
+      + '<div class="set-head"><h1>设置</h1><p>' + (isAdmin ? '账号、播放偏好、曲库与本地服务信息' : '账号与关于') + '</p></div>'
+      + '<div class="set">'
+
+      + '<section class="set-card" aria-labelledby="setHAccount"><div class="set-h"><h2 id="setHAccount">账号</h2><span class="s">' + (isAdmin ? (user.isOwner ? '最高权限管理员：可新增和管理账号' : '可新增账号、管理普通用户') : '每个人都可以设置自己的头像和昵称') + '</span></div><div class="set-list">'
+      + '<div class="set-row"><div class="set-profile">' + avatarHtml(user, 'set-av')
+      + '<div class="set-profile-info"><div class="set-profile-row">'
+      + '<input id="setNickname" class="set-input" type="text" maxlength="24" value="' + esc(userDisplayName(user)) + '" placeholder="昵称" aria-label="昵称" autocomplete="off">'
+      + '<button type="button" class="set-btn" id="setNickSave"><span>保存昵称</span></button></div>'
+      + '<span class="set-profile-role">@' + esc(user.username || '未登录') + ' · ' + esc(role) + ' · 已收藏 ' + fmtNum(favCount) + ' 首</span></div>'
+      + '<div class="v"><button type="button" class="set-btn" id="setAvatarPick"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>' + (user.avatar ? '更换头像' : '设置头像') + '</span></button>'
+      + (user.avatar ? '<button type="button" class="set-btn" id="setAvatarClear"><span>移除头像</span></button>' : '')
+      + '<button type="button" class="set-btn" id="setLogout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button></div>'
+      + '<input type="file" id="setAvatarFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></div></div>'
+      + adminHtml
       + '</div></section>'
+
+      + adminCards
 
       + '<section class="set-card" aria-labelledby="setHAbout"><div class="set-h"><h2 id="setHAbout">关于</h2></div><div class="set-list">'
       + kv('服务端', health ? ('青柠音乐服务端 ' + health.version) : '未连接')

@@ -1,0 +1,5 @@
+# 飞牛包内的脚本与清单必须是 LF，否则 bash 在 NAS 上会报 $'\r' 错误
+fnos/xiaochengmusic/cmd/* text eol=lf
+fnos/xiaochengmusic/manifest text eol=lf
+fnos/xiaochengmusic/app/ui/config text eol=lf
+fnos/xiaochengmusic/config/* text eol=lf

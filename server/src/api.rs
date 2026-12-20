@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -20,6 +19,7 @@ use crate::cover::{find_cover_file, is_valid_cover_id, make_thumb};
 use crate::error::{AppError, AppResult};
 use crate::library;
 use crate::models::{now_secs, track_from_row, AlbumDto, ArtistDto, TrackDto, TRACK_COLS};
+use crate::online;
 use crate::state::AppState;
 
 fn ok(data: JsonValue) -> Json<JsonValue> {
@@ -51,6 +51,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/library/scan/cancel", post(cancel_scan))
         .route("/api/v1/library/dirs", get(list_dirs).post(add_dir))
         .route("/api/v1/library/dirs/remove", post(remove_dir))
+        .route("/api/v1/library/enrich/status", get(enrich_status))
+        .route("/api/v1/library/enrich/start", post(start_enrich))
+        .route("/api/v1/library/enrich/cancel", post(cancel_enrich))
+        .route("/api/v1/library/enrich/config", post(enrich_config))
+        .route("/api/v1/tracks/{id}/enrich", post(enrich_track_now))
         .route("/api/v1/library/status", get(scan_status))
         .route("/api/v1/library/stats", get(stats))
 }
@@ -65,6 +70,7 @@ async fn health(State(st): State<AppState>) -> Json<JsonValue> {
         "musicDirs": st.current_dirs().iter().map(|p| library::path_string(p)).collect::<Vec<_>>(),
         "transcode": st.cfg.transcode_enabled,
         "publicBase": st.cfg.public_base,
+        "onlineMeta": st.online_enabled(),
     }))
 }
 
@@ -739,24 +745,67 @@ struct CoverQuery {
 }
 
 async fn get_lyrics(State(st): State<AppState>, _user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
-    let row: Option<String> = st.db.call(|c| c.query_row("SELECT path FROM tracks WHERE id = ?1", [&id], |r| r.get(0)).optional())?;
-    let mut content = String::new();
-    if let Some(p) = row {
-        let path = PathBuf::from(p);
-        if let (Some(parent), Some(stem)) = (path.parent(), path.file_stem()) {
-            for ext in ["lrc", "LRC"] {
-                let lrc = parent.join(format!("{}.{ext}", stem.to_string_lossy()));
-                if let Ok(bytes) = std::fs::read(&lrc) {
-                    let text = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string();
-                    if !text.trim().is_empty() {
-                        content = text;
-                        break;
-                    }
-                }
-            }
+    // 1) 歌曲同目录同名 .lrc（本地歌词最优先）
+    if let Some(t) = online::load_track(&st, &id) {
+        if let Some(text) = online::local_lyric_text(&t.path) {
+            return Ok(ok(json!({ "content": text, "source": "local" })));
         }
     }
-    Ok(ok(json!({ "content": content })))
+    // 2) 之前在线获取并缓存的歌词
+    if let Some((text, source)) = online::cached_lyric(&st, &id) {
+        return Ok(ok(json!({ "content": text, "source": source })));
+    }
+    // 3) 在线匹配获取（开启在线补全时；已确认没有的不会反复请求）
+    if let Some(text) = online::fetch_lyric_now(&st, &id).await {
+        let src = online::cached_lyric(&st, &id).map(|(_, s)| s).unwrap_or("online");
+        return Ok(ok(json!({ "content": text, "source": src })));
+    }
+    Ok(ok(json!({ "content": "", "source": "" })))
+}
+
+// ---------------------------------------------------------------- 在线补全（歌词 / 封面）
+
+async fn enrich_status(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let mut v = serde_json::to_value(online::get_status(&st)).unwrap_or_else(|_| json!({}));
+    if let Some(o) = v.as_object_mut() {
+        o.insert("enabled".into(), json!(st.online_enabled()));
+    }
+    Ok(ok(v))
+}
+
+async fn start_enrich(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    let started = online::spawn_enrich(st.clone());
+    Ok(ok(json!({ "started": started, "status": online::get_status(&st), "enabled": st.online_enabled() })))
+}
+
+async fn cancel_enrich(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    let cancelled = online::cancel_enrich(&st);
+    Ok(ok(json!({ "cancelled": cancelled, "status": online::get_status(&st) })))
+}
+
+#[derive(Deserialize)]
+struct EnrichConfigReq {
+    enabled: bool,
+}
+
+async fn enrich_config(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<EnrichConfigReq>) -> AppResult<Json<JsonValue>> {
+    st.set_online_enabled(req.enabled).map_err(AppError::internal)?;
+    let started = if req.enabled { online::spawn_enrich(st.clone()) } else { false };
+    Ok(ok(json!({ "enabled": st.online_enabled(), "started": started, "status": online::get_status(&st) })))
+}
+
+/// 单曲按需补全：播放一首缺封面 / 歌词的歌时调用，返回最新封面与歌词状态
+async fn enrich_track_now(State(st): State<AppState>, _user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
+    let out = online::enrich_track(&st, &id, false, false).await;
+    let (cover_id, cover_uri) = online::cover_fields(&st, &id);
+    let has_lyric = online::cached_lyric(&st, &id).is_some();
+    Ok(ok(json!({
+        "coverAdded": out.cover_added,
+        "lyricAdded": out.lyric_added,
+        "coverId": cover_id,
+        "coverUri": cover_uri,
+        "hasLyric": has_lyric,
+    })))
 }
 
 // ---------------------------------------------------------------- library tasks

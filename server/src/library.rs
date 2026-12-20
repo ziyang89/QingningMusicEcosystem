@@ -175,34 +175,6 @@ fn clean(s: String) -> String {
     s.trim().trim_matches('\0').trim().to_string()
 }
 
-fn title_from_filename(p: &Path) -> (String, String) {
-    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-    // "歌手 - 歌名" / "01. 歌手 - 歌名" 之类的常见命名
-    let mut s = stem.trim().to_string();
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.' || bytes[i] == b' ' || bytes[i] == b'-' || bytes[i] == b'_') {
-        i += 1;
-    }
-    if i > 0 && i < s.len() && i <= 5 {
-        let rest = s[i..].trim().to_string();
-        if !rest.is_empty() {
-            s = rest;
-        }
-    }
-    if let Some((a, t)) = s.split_once(" - ") {
-        (t.trim().to_string(), a.trim().to_string())
-    } else if let Some((a, t)) = s.split_once('-') {
-        if !a.trim().is_empty() && !t.trim().is_empty() && a.chars().count() <= 24 {
-            (t.trim().to_string(), a.trim().to_string())
-        } else {
-            (s, String::new())
-        }
-    } else {
-        (s, String::new())
-    }
-}
-
 fn pid_of(p: &Parsed) -> String {
     if p.title.is_empty() || p.duration_ms <= 0 {
         return String::new();
@@ -396,12 +368,20 @@ fn parse_file(p: &Path, ffprobe: &str) -> Result<Parsed, String> {
             }
         }
     }
+    // 歌曲信息整理（参考 ROOMusic）：旧编码修复、格式噪声清理、曲名嘉宾、艺人多值、碟号、文件名/目录名兜底
+    crate::tidy::tidy_track(
+        crate::tidy::TidyInput {
+            title: &mut r.title,
+            artist: &mut r.artist,
+            album: &mut r.album,
+            track_no: &mut r.track_no,
+            disc_no: &mut r.disc_no,
+            year: &mut r.year,
+        },
+        p,
+    );
     if r.title.is_empty() {
-        let (t, a) = title_from_filename(p);
-        r.title = if t.is_empty() { "未知曲目".into() } else { t };
-        if r.artist.is_empty() {
-            r.artist = a;
-        }
+        r.title = "未知曲目".into();
     }
     Ok(r)
 }
@@ -546,6 +526,7 @@ pub fn spawn_scan(state: AppState) -> bool {
         };
     }
     state.scan_cancel.store(false, Ordering::SeqCst);
+    let state_for_enrich = state.clone();
     tokio::task::spawn_blocking(move || {
         // 扫描过程用 catch_unwind 包住：即使某个古怪文件让解析库 panic，也要把状态从 scanning 收尾掉，不能永远卡在「扫描中」
         let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_scan_sync(&state))) {
@@ -582,6 +563,10 @@ pub fn spawn_scan(state: AppState) -> bool {
                     s.total_found, s.added, s.updated, s.moved, s.skipped, s.missing, s.errors
                 );
                 tracing::info!("{}", st.message);
+                drop(st);
+                // 扫描完成后自动在后台补全缺失的封面与歌词（不阻塞扫描结果返回）
+                crate::online::spawn_enrich(state_for_enrich);
+                return;
             }
             Err(e) if e == CANCELLED => {
                 st.state = "cancelled".into();

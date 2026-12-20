@@ -88,6 +88,15 @@ CREATE INDEX IF NOT EXISTS idx_tracks_pid ON tracks(pid);
 CREATE INDEX IF NOT EXISTS idx_tracks_missing ON tracks(missing);
 CREATE INDEX IF NOT EXISTS idx_tracks_created ON tracks(created_at DESC);
 
+CREATE TABLE IF NOT EXISTS online_meta (
+  track_id TEXT PRIMARY KEY,
+  source TEXT NOT NULL DEFAULT '',
+  matched_id TEXT NOT NULL DEFAULT '',
+  cover_done INTEGER NOT NULL DEFAULT 0,
+  lyric_done INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS favorites (
   user_id TEXT NOT NULL,
   track_id TEXT NOT NULL,

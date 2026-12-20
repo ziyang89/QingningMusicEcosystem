@@ -18,7 +18,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/v1/health` | 公开。`{ name, version, time, musicDirs, transcode, publicBase }` |
+| GET | `/api/v1/health` | 公开。`{ name, version, time, musicDirs, transcode, publicBase, onlineMeta }`（`onlineMeta` = 是否开启歌词/封面在线补全） |
 | POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, isAdmin } }` + `Set-Cookie: qn_token` |
 | POST | `/api/v1/auth/logout` | 删除当前 token 会话并清 Cookie |
 | GET | `/api/v1/me` | `{ user: {...}, favoriteCount }` |
@@ -62,7 +62,8 @@
 | GET | `/api/v1/stream/{id}` | 原始音频流。支持 `Range: bytes=start-end`（206）、`bytes=start-`、`bytes=-suffix`、越界 416；`Accept-Ranges: bytes`；`Content-Type` 按扩展名 |
 | GET | `/api/v1/transcode/{id}` | 服务端转码，`codec=mp3`（32–320，默认 320）\| `flac` \| `aac`（默认 256）\| `opus`（默认 128），可选 `bitrate`、`start`（秒）。progressive 流，`Accept-Ranges: none`；未启用返回 501（`50100`） |
 | GET | `/api/v1/cover/{coverId}` | `size` 省略/0 = 原图；`size>=64` 返回懒生成的 JPEG 缩略图（≤1600）；`Cache-Control: immutable`。`coverId` 为 16 位十六进制内容哈希 |
-| GET | `/api/v1/lyrics/{id}` | `{ content }`：读取同目录同名 `.lrc`（无则空串） |
+| GET | `/api/v1/lyrics/{id}` | `{ content, source }`：`source` = `local`（同目录同名 `.lrc`）\| `qq` \| `netease`（在线获取并缓存到 `data_dir/lyrics/<trackId>.lrc`）\| `""`（没有）。本地 `.lrc` 最优先；其次在线缓存；开启在线补全且这首歌还没尝试过时，实时按「歌名 + 歌手」匹配 QQ 音乐 / 网易云公开接口抓取 |
+| POST | `/api/v1/tracks/{id}/enrich` | 登录 | 单曲按需补全（封面 + 歌词）：缺封面时联网匹配并写入曲库，返回 `{ coverAdded, lyricAdded, coverId, coverUri, hasLyric }`（已确认没有的不会重复请求） |
 
 ## 4. 收藏 / 历史
 
@@ -84,6 +85,10 @@
 | GET | `/api/v1/library/dirs` | 登录 | 当前生效的音乐目录 → `{ dirs: [{ path, exists }] }`（初始目录 + 设置页添加 − 设置页移除） |
 | POST | `/api/v1/library/dirs` | 管理员 | body `{ path }`；校验绝对路径 / 存在 / 可读 / 不重复，写入 `data_dir/settings.json` 后立即生效并自动重扫（无需重启）→ `{ dirs: string[], scanStarted }` |
 | POST | `/api/v1/library/dirs/remove` | 管理员 | body `{ path }`；把目录移出曲库（初始目录记入 disabled），其下曲目标记 missing（不删收藏/历史），自动重扫 → `{ dirs: string[], scanStarted }` |
+| GET | `/api/v1/library/enrich/status` | 登录 | 歌词/封面在线补全状态 → `{ enabled, state(idle/running/done/failed), total, done, covers, lyrics, current, startedAt, finishedAt, message }` |
+| POST | `/api/v1/library/enrich/start` | 管理员 | 启动后台在线补全（未开启 / 正在运行 / 曲库为空时 `started=false`）→ `{ started, status, enabled }` |
+| POST | `/api/v1/library/enrich/cancel` | 管理员 | 请求停止在线补全 → `{ cancelled, status }` |
+| POST | `/api/v1/library/enrich/config` | 管理员 | body `{ enabled }`；开关「自动获取歌词与封面」（写入 `data_dir/settings.json` 的 `onlineMeta`），开启时自动启动一轮补全 → `{ enabled, started, status }` |
 | GET | `/api/v1/library/stats` | 登录 | `{ tracks, albums, artists, durationMs, sizeBytes, formats: [{ format, count, sizeBytes }] }`（不含缺失；`formats` 按首数降序，前端用来画「音质分布」与「本地曲库占用」） |
 
 ## 6. 与青柠客户端现有 `FnMusicApi` 的对应（P4 适配参考）
@@ -93,7 +98,7 @@
 | `POST /user/password-login` → `userToken` | `POST /api/v1/auth/login` → `data.token` | 返回结构不同，需在 provider 里映射 |
 | `Cookie: music-token` | `Authorization: Bearer` 或 Cookie `qn_token` | 新 token 机制 |
 | `GET /track/list` | `GET /api/v1/tracks?page=&size=&sort=createdAt,desc` | 字段基本对齐（`Track` DTO 见上） |
-| `GET /lyric/list?trackGUID=` | `GET /api/v1/lyrics/{id}` → `content` | 仅同名 `.lrc`；在线歌词补全仍由客户端现有逻辑处理 |
+| `GET /lyric/list?trackGUID=` | `GET /api/v1/lyrics/{id}` → `content` / `source` | 本地同名 `.lrc` 优先；缺失时服务端自动用 QQ 音乐 / 网易云公开接口匹配并缓存（`source` 标明来源） |
 | `GET /favorite-track/list`、`create`/`delete` | `GET/POST/DELETE /api/v1/favorites…` | — |
 | `GET /play-history/list` | `GET /api/v1/history`、`POST /api/v1/history/{id}` | 青柠带真实播放时间 |
 | `GET /track/stream?guid=` | `GET /api/v1/stream/{id}` | 同样支持 Range |

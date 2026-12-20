@@ -133,7 +133,6 @@
         <kbd>Ctrl K</kbd>
       </label>
       <div class="top-actions">
-        <button type="button" class="icon-btn" id="topPlayerBtn" aria-label="打开播放页" title="打开播放页"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
         <div class="user-wrap">
           <button type="button" class="user" id="userBtn" aria-haspopup="menu" aria-expanded="false">
             <span class="user-av" id="userAvatar" aria-hidden="true">?</span>
@@ -232,23 +231,41 @@
 
   <header class="player__top">
     <button type="button" class="btn-ghost player__close" id="playerClose"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg><span>收起</span></button>
-    <p class="player__eyebrow">正在播放</p>
     <span class="player__space" aria-hidden="true"></span>
   </header>
 
   <div class="player__body">
-    <section class="player__main">
+    <section class="player__deck" aria-label="唱片与曲目信息">
+      <div class="vinyl-stage" id="vinylStage">
+        <span class="vinyl-halo" aria-hidden="true"></span>
+        <div class="vinyl" id="plVinyl" aria-hidden="true">
+          <span class="cv vinyl-label" id="plArt"></span>
+          <i class="vinyl-spindle"></i>
+        </div>
+        <div class="tonearm" id="plTonearm" aria-hidden="true">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+            <path class="ta-line" d="M85 12 V50"/>
+            <rect class="ta-light" x="81.4" y="50" width="7.2" height="15.5" rx="3.6"/>
+            <rect class="ta-mid" x="82.8" y="59.4" width="4.4" height="6.4" rx="1.5"/>
+            <circle class="ta-light" cx="85" cy="12" r="6.6"/>
+            <circle class="ta-hub" cx="85" cy="12" r="2.5"/>
+          </svg>
+        </div>
+      </div>
       <div class="player__head">
         <h2 class="player__title" id="plTitle">未在播放</h2>
         <p class="player__sub" id="plSub"><span>从列表里选一首歌开始</span></p>
       </div>
+    </section>
 
+    <section class="player__side" aria-label="歌词与播放控制">
       <div class="player__lyrics" id="plLyrics" aria-label="歌词"></div>
 
       <div class="player__pills">
         <span class="fmt-chips" id="plFmt"></span>
         <button type="button" class="pill-btn" id="plFavBtn" aria-pressed="false" aria-label="收藏当前歌曲" title="收藏" disabled><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></button>
         <button type="button" class="pill-btn" id="plInfoBtn" aria-label="歌曲信息" title="歌曲信息" disabled><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button>
+        <button type="button" class="pill-btn np-cast" id="plCast" aria-label="流转到小爱音箱" title="流转到小爱音箱（即将上线）"><svg class="icon" aria-hidden="true"><use href="#i-speaker"/></svg></button>
       </div>
 
       <div class="player__seek">
@@ -270,10 +287,6 @@
         <input id="volume" class="fader fader--vol" type="range" min="0" max="100" value="100" step="1" aria-label="音量">
       </div>
     </section>
-
-    <aside class="player__art-wrap" aria-hidden="true">
-      <span class="cv player__art" id="plArt"></span>
-    </aside>
   </div>
 
   <button type="button" class="player__scrim" id="plScrim" aria-label="关闭面板" hidden></button>

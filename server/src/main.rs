@@ -7,6 +7,8 @@ mod error;
 mod library;
 mod models;
 mod state;
+mod tidy;
+mod online;
 
 use std::sync::{Arc, Mutex};
 
@@ -106,6 +108,7 @@ async fn main() -> anyhow::Result<()> {
     let data_dir = cfg.data_dir.clone();
     std::fs::create_dir_all(&data_dir)?;
     std::fs::create_dir_all(data_dir.join("covers").join("thumbs"))?;
+    std::fs::create_dir_all(data_dir.join("lyrics"))?;
 
     let db = Db::open(&data_dir.join("qingning.db"))?;
 
@@ -134,10 +137,16 @@ async fn main() -> anyhow::Result<()> {
         data_dir: data_dir.clone(),
         music_dirs: Arc::new(std::sync::RwLock::new(dirs.clone())),
         dir_prefs: Arc::new(Mutex::new(dir_prefs)),
+        http: online::make_client(),
+        enrich: Arc::new(Mutex::new(online::EnrichStatus::default())),
+        enrich_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
 
     if cfg.scan_on_start {
         library::spawn_scan(state.clone());
+    } else {
+        // 启动后在后台检查一遍缺失的歌词 / 封面并自动补齐（无缺失时立刻结束）
+        online::spawn_enrich(state.clone());
     }
 
     let app = Router::new()

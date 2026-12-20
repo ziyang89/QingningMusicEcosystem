@@ -9,8 +9,12 @@ use crate::config::Config;
 use crate::db::Db;
 use crate::library::{self, ScanStatus};
 
-/// 设置页里对音乐目录做的手动调整（持久化到 data_dir/settings.json）
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+/// 设置页里对音乐目录与在线补全的偏好（持久化到 data_dir/settings.json）
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirPrefs {
     /// 设置页里手动添加的目录
@@ -19,6 +23,15 @@ pub struct DirPrefs {
     /// 被手动移除的初始目录（来自 --music-dirs / QN_MUSIC_DIRS / 飞牛「可访问文件」）
     #[serde(default)]
     pub disabled: Vec<String>,
+    /// 自动联网补全缺失的歌词与封面（默认开启）
+    #[serde(default = "default_true")]
+    pub online_meta: bool,
+}
+
+impl Default for DirPrefs {
+    fn default() -> Self {
+        Self { extra: Vec::new(), disabled: Vec::new(), online_meta: true }
+    }
 }
 
 #[derive(Clone)]
@@ -32,6 +45,12 @@ pub struct AppState {
     /// 当前生效的音乐目录（初始目录 + 手动添加 − 手动移除），运行中可增删，无需重启
     pub music_dirs: Arc<RwLock<Vec<PathBuf>>>,
     pub dir_prefs: Arc<Mutex<DirPrefs>>,
+    /// 访问公开在线接口（歌词 / 封面）用的 HTTP 客户端
+    pub http: reqwest::Client,
+    /// 在线补全（封面 / 歌词）后台任务状态
+    pub enrich: Arc<Mutex<crate::online::EnrichStatus>>,
+    /// 用户取消在线补全时置位
+    pub enrich_cancel: Arc<AtomicBool>,
 }
 
 fn dir_key(p: &Path) -> String {
@@ -89,6 +108,17 @@ impl AppState {
         if let Ok(mut w) = self.music_dirs.write() {
             *w = dirs;
         }
+    }
+    /// 是否开启在线补全（歌词 / 封面自动获取）
+    pub fn online_enabled(&self) -> bool {
+        self.dir_prefs.lock().map(|p| p.online_meta).unwrap_or(true)
+    }
+    pub fn set_online_enabled(&self, enabled: bool) -> Result<(), String> {
+        {
+            let mut p = self.dir_prefs.lock().unwrap_or_else(|e| e.into_inner());
+            p.online_meta = enabled;
+        }
+        self.save_dir_prefs()
     }
     /// 原子写入 data_dir/settings.json
     pub fn save_dir_prefs(&self) -> Result<(), String> {

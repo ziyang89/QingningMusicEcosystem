@@ -155,7 +155,9 @@ def main():
     st, _, j = http(base, "GET", "/api/v1/lyrics/" + t_flac["id"], token)
     check("同名 .lrc 歌词读取", "相爱可以再快一些" in j["data"]["content"], str(j["data"])[:80])
     st, _, j = http(base, "GET", "/api/v1/lyrics/" + t_mp3["id"], token)
-    check("无歌词返回空串", j["data"]["content"] == "")
+    # 没有本地 .lrc 时：开启在线补全会返回在线歌词（source=qq/netease），离线/关闭时为空串
+    lyr_ok = "source" in j["data"] and ((j["data"]["content"] == "") == (j["data"]["source"] == ""))
+    check("歌词接口返回 content + source（本地 .lrc / 在线补全 / 空）", lyr_ok and j["data"]["source"] in ("", "qq", "netease"), str(j["data"])[:120])
 
     print("== 收藏")
     st, _, j = http(base, "POST", "/api/v1/favorites/" + t_mp3["id"], token)

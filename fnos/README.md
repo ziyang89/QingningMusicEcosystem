@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `qingningmusic` |
-| 版本 | `0.1.4`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.1.5`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic` |
@@ -63,6 +63,12 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/qingningmusic/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status qingningmusic`。
+
+### 0.1.5 更新记录（2026-12-20）
+
+- **歌词与封面自动获取**：服务端内置在线补全（QQ 音乐 / 网易云音乐公开接口，免登录、无需 Key），扫描完成后 / 服务启动时 / 播放时自动补齐缺失的歌词（LRC）与专辑封面；设置页新增「歌词与封面」卡片（自动获取开关、补全状态与进度条、立即补全 / 停止补全）。NAS 需要能访问外网（`c.y.qq.com`、`u.y.qq.com`、`y.gtimg.cn`、`music.163.com`）；离线环境下自动跳过，不影响本地 `.lrc` 与内嵌封面。
+- **歌曲信息整理（ROOMusic 规则）**：扫描入库前统一清洗标签——乱码修复、格式/码率噪声、曲名编号与括号噪声、`feat.` 嘉宾补进艺人、多艺人规范化、合辑占位统一「群星」、专辑碟号剥离、文件名与目录名兜底推断（升级后重新扫描一次即可让整理规则对已有曲库生效）。
+- **播放页改版**：左侧旋转黑胶唱片（中心显示封面）+ 唱臂随进度缓慢摆动、切歌回原点；右侧滚动歌词；去掉「正在播放」眉标；播放控件的格式胶囊只保留格式标签，并新增「流转小爱音箱」占位按钮；顶栏去掉与播放卡片重复的展开按钮。
 
 ### 0.1.4 更新记录（2026-12-20）
 

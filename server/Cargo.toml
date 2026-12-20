@@ -1,6 +1,6 @@
 [package]
 name = "qingning-music"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 description = "青柠音乐 · 自建 NAS 音乐服务端（开发代号，与青柠音乐隔离）"
 license = "CC-BY-SA-4.0"
@@ -32,6 +32,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 mime_guess = "2"
+regex = "1"
+encoding_rs = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 
 [profile.release]
 opt-level = 3

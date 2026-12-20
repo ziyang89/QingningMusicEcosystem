@@ -104,11 +104,33 @@ await click('#npcOpen');
 await sleep(1900);
 await metrics('player-1440');
 await shot('15-player-1440');
+console.log('player:', await page.evaluate(() => JSON.stringify({
+  eyebrow: !!document.querySelector('.player__eyebrow'),
+  topBtn: !!document.getElementById('topPlayerBtn'),
+  deckLeft: Math.round(document.querySelector('.player__deck').getBoundingClientRect().left),
+  sideLeft: Math.round(document.querySelector('.player__side').getBoundingClientRect().left),
+  vinyl: Math.round(document.querySelector('.vinyl-stage').getBoundingClientRect().width),
+  labelCover: !!document.querySelector('#plArt img, #plArt.cv--gen'),
+  spinning: document.getElementById('playerView').classList.contains('is-spinning'),
+  vinylAnim: getComputedStyle(document.getElementById('plVinyl')).animationPlayState,
+  arm: document.getElementById('plTonearm').style.transform,
+  fmt: document.getElementById('plFmt').textContent,
+  pills: [...document.querySelectorAll('.player__pills > *')].map((e) => e.id || e.className).join(','),
+  cast: !!document.getElementById('plCast'),
+  lyricAlign: getComputedStyle(document.querySelector('.lyric') || document.querySelector('.lyrics-empty') || document.body).textAlign,
+})));
 
+// 摆臂随进度摆动 + 切歌回到原点
+await page.evaluate(() => { const a = document.getElementById('audio'); if (a && a.duration) a.currentTime = a.duration * 0.7; });
+await sleep(800);
+const armMid = await page.evaluate(() => document.getElementById('plTonearm').style.transform);
 await click('#plQueue');
 await sleep(700);
 await shot('16-player-queue-1440');
 await page.evaluate(() => { const q = document.querySelector('.q-item[data-q="3"]'); if (q) q.click(); });
+await sleep(160);
+const armAfter = await page.evaluate(() => document.getElementById('plTonearm').style.transform);
+console.log('tonearm:', JSON.stringify({ armMid, armAfter }));
 await sleep(700);
 await page.keyboard.press('Escape');
 await sleep(1200);
@@ -148,7 +170,11 @@ console.log('volume:', await page.evaluate(() => JSON.stringify({
 })));
 await page.evaluate(() => { document.getElementById('npcCast').click(); });
 await sleep(300);
-console.log('cast:', await page.evaluate(() => document.getElementById('toast').textContent));
+const castToast1 = await page.evaluate(() => document.getElementById('toast').textContent);
+await page.evaluate(() => { document.getElementById('plCast').click(); });
+await sleep(300);
+const castToast2 = await page.evaluate(() => document.getElementById('toast').textContent);
+console.log('cast:', JSON.stringify({ npcCast: castToast1, plCast: castToast2 }));
 await shot('03c-home-volume-1440');
 await page.evaluate(() => { const el = document.getElementById('npVol'); el.value = '100'; el.dispatchEvent(new Event('input', { bubbles: true })); });
 await sleep(200);
@@ -265,7 +291,7 @@ await page.waitForSelector('tr.trk', { timeout: 8000 });
 await sleep(500);
 await page.evaluate(() => { const m = document.querySelector('tr.trk .row-play'); if (m) m.click(); });
 await sleep(1200);
-await click('#topPlayerBtn');
+await click('#npcOpen');
 await sleep(1100);
 await metrics('player-390');
 await shot('19-player-390');

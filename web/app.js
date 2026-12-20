@@ -80,6 +80,9 @@
     recIndex: 0,
     recPaused: false,
     roamBusy: false,
+    enrichTimer: null,
+    enrichWatching: false,
+    armTimer: null,
     stats: null,
     prefs: loadPrefs(),
     health: null,
@@ -272,7 +275,7 @@
     state.lyricIndex = -1;
     if (lines === null) { renderLyricsEmpty('note', '正在读取歌词…', ''); return; }
     if (!lines.length) {
-      if (t) renderLyricsEmpty('note', '这首歌还没有歌词', '把同名 .lrc 文件放到歌曲目录里，重新扫描后即可显示。');
+      if (t) renderLyricsEmpty('note', '这首歌还没有歌词', '已自动联网搜索未找到；把同名 .lrc 放到歌曲目录里，或在「设置 → 歌词与封面」里重试在线补全。');
       else renderLyricsEmpty('note', '未在播放', '从列表里选一首歌开始。');
       return;
     }
@@ -326,6 +329,115 @@
     }
   }
 
+  /* 播放时按需补封面：曲目没有封面时请求服务端在线匹配一次，成功后刷新唱片封面 */
+  async function ensureCoverOnline(t) {
+    if (!t || t.coverId) return;
+    try {
+      const d = await api('/api/v1/tracks/' + encodeURIComponent(t.id) + '/enrich', { method: 'POST' });
+      if (d && d.coverId) {
+        t.coverId = d.coverId;
+        t.coverUri = d.coverUri || ('/api/v1/cover/' + d.coverId + '?size=480');
+        state.queue.forEach((q) => { if (q.id === t.id) { q.coverId = t.coverId; q.coverUri = t.coverUri; } });
+        if (isCurrentTrack(t.id)) applyPlayerTrack(currentTrack());
+      }
+    } catch (e) { /* 在线补全失败不影响播放 */ }
+  }
+
+  // ------------------------------------------------------------ 在线补全（歌词 / 封面）
+  function enrichStatusText(e) {
+    if (!e) return '未知';
+    if (e.state === 'running') {
+      if (!e.total) return '正在检查需要补全的曲目…';
+      const pct = Math.min(100, Math.round(((e.done || 0) / e.total) * 100));
+      return '正在补全 ' + fmtNum(e.done || 0) + ' / ' + fmtNum(e.total) + '（' + pct + '%）· 封面 ' + fmtNum(e.covers || 0) + ' · 歌词 ' + fmtNum(e.lyrics || 0) + (e.current ? ' · ' + e.current : '');
+    }
+    if (e.state === 'failed') return '上次补全失败：' + (e.message || '未知原因');
+    if (e.state === 'done') return e.message || ('上次补全：封面 ' + fmtNum(e.covers || 0) + '，歌词 ' + fmtNum(e.lyrics || 0));
+    return '还没有进行在线补全';
+  }
+  function paintSetEnrich(e) {
+    if (!e) return;
+    const el = $('setEnrichState');
+    if (el) el.textContent = enrichStatusText(e);
+    const busy = e.state === 'running';
+    const run = $('setEnrichRun');
+    if (run) { run.hidden = busy; run.disabled = e.enabled === false; }
+    const stop = $('setEnrichStop');
+    if (stop) stop.hidden = !busy;
+    const sw = $('setOnlineMeta');
+    if (sw) sw.setAttribute('aria-checked', String(!!e.enabled));
+    const bar = $('setEnrichBar');
+    const fill = $('setEnrichFill');
+    if (bar && fill) {
+      bar.hidden = !busy;
+      if (busy && e.total > 0) {
+        bar.classList.remove('is-indeterminate');
+        fill.style.transform = 'scaleX(' + Math.max(0.02, Math.min(1, (e.done || 0) / e.total)).toFixed(3) + ')';
+      } else {
+        bar.classList.toggle('is-indeterminate', busy);
+        fill.style.transform = busy ? '' : 'scaleX(0)';
+      }
+    }
+  }
+  async function refreshEnrichStatus() {
+    try {
+      const e = await api('/api/v1/library/enrich/status');
+      paintSetEnrich(e);
+      return e;
+    } catch (err) { return null; }
+  }
+  /* 盯住在线补全任务：运行中每 1.4 秒刷新进度；结束时刷新当前视图并提示 */
+  function watchEnrich() {
+    clearTimeout(state.enrichTimer);
+    state.enrichWatching = false;
+    const tick = async () => {
+      const e = await refreshEnrichStatus();
+      if (!e) return;
+      if (e.state === 'running') {
+        state.enrichWatching = true;
+        state.enrichTimer = setTimeout(tick, 1400);
+        return;
+      }
+      const was = state.enrichWatching;
+      state.enrichWatching = false;
+      if (was && e.state === 'done' && (e.covers || e.lyrics)) {
+        toast(e.message || ('在线补全完成：封面 ' + e.covers + ' 张，歌词 ' + e.lyrics + ' 首'));
+        refreshStats();
+        if (!state.playerOpen) {
+          if (state.view === 'home') loadHome();
+          else if (state.view === 'tracks') loadTracks(true);
+          else if (state.view === 'albums') loadAlbums();
+          else if (state.view === 'artists') loadArtists();
+          else if (state.view === 'favorites') loadFavorites();
+        }
+        const cur = currentTrack();
+        if (cur && !cur.coverId) {
+          const d = await api('/api/v1/tracks/' + encodeURIComponent(cur.id)).catch(() => null);
+          if (d && d.coverId) {
+            cur.coverId = d.coverId; cur.coverUri = d.coverUri;
+            state.queue.forEach((q) => { if (q.id === cur.id) { q.coverId = cur.coverId; q.coverUri = cur.coverUri; } });
+            if (isCurrentTrack(cur.id)) applyPlayerTrack(currentTrack());
+          }
+        }
+      }
+    };
+    tick();
+  }
+  async function startEnrich() {
+    try {
+      const d = await api('/api/v1/library/enrich/start', { method: 'POST' });
+      toast(d.started ? '已开始在线补全歌词与封面…' : (d.enabled === false ? '请先开启「自动获取」' : '在线补全正在进行中…'));
+      watchEnrich();
+    } catch (e) { toast(e.message); }
+  }
+  async function cancelEnrich() {
+    try {
+      await api('/api/v1/library/enrich/cancel', { method: 'POST' });
+      toast('正在停止在线补全…');
+      watchEnrich();
+    } catch (e) { toast(e.message); }
+  }
+
   // ------------------------------------------------------------ 播放页
   function syncPlayerFav(t) {
     const on = !!(t && state.favs.has(t.id));
@@ -376,8 +488,11 @@
   }
 
   function syncDiscSpin() {
+    const on = !!state.playing && !!currentTrack();
     const w = $('npRingWrap');
-    if (w) w.classList.toggle('is-playing', !!state.playing && !!currentTrack());
+    if (w) w.classList.toggle('is-playing', on);
+    const pv = $('playerView');
+    if (pv) pv.classList.toggle('is-spinning', on);
   }
 
   function setPlayMode(id) {
@@ -551,6 +666,7 @@
     await loadRailAlbums();
     await setView('home');
     refreshScanStatus();
+    watchEnrich();
   }
 
   async function loadRailAlbums() {
@@ -1269,6 +1385,22 @@
       const clamped = Math.max(0, Math.min(1, ratio));
       ring.style.strokeDashoffset = ((2 * Math.PI * 58) * (1 - clamped)).toFixed(1);
     }
+    // 黑胶唱机摆臂：随播放进度从外圈缓慢摆向唱片中心（封面上方约 17°）
+    const arm = $('plTonearm');
+    if (arm) {
+      const clamped = Math.max(0, Math.min(1, ratio));
+      arm.style.transform = 'rotate(' + (clamped * 17).toFixed(2) + 'deg)';
+    }
+  }
+
+  /* 切歌时摆臂回到原点（外圈起始位置） */
+  function resetTonearm() {
+    const arm = $('plTonearm');
+    if (!arm) return;
+    arm.classList.add('is-reset');
+    arm.style.transform = 'rotate(0deg)';
+    clearTimeout(state.armTimer);
+    state.armTimer = setTimeout(() => arm.classList.remove('is-reset'), 800);
   }
 
   function syncMute() {
@@ -1319,20 +1451,19 @@
     state.qIndex = index;
     const t = list[index];
     state.transcodeTried = '';
+    setProgress(0);
+    resetTonearm();
     audio.src = streamUrl(t);
     audio.play().then(() => { state.playing = true; setPlayIcon(true); }).catch((err) => { if (err && err.name === 'NotSupportedError') return; toast('播放失败：' + (err.message || err)); });
     $('npcTitle').textContent = t.title;
     $('npcArtist').textContent = [t.artist, t.album].filter(Boolean).join(' · ') || '未知艺术家';
     $('npcCur').textContent = '00:00';
     pushRecent(t);
-    const fmt = [];
-    if (t.format) fmt.push(String(t.format).toUpperCase());
-    if (t.bitDepth) fmt.push(t.bitDepth + 'bit');
-    if (t.sampleRateHz) fmt.push((t.sampleRateHz / 1000).toFixed(t.sampleRateHz % 1000 ? 1 : 0) + 'kHz');
-    if (t.bitrateBps) fmt.push(Math.round(t.bitrateBps / 1000) + 'kbps');
-    $('plFmt').innerHTML = fmt.map((s) => '<span>' + esc(s) + '</span>').join('');
+    // 播放页只保留格式标签（位深 / 采样率 / 码率不再重复展示，完整参数在「歌曲信息」面板里）
+    $('plFmt').innerHTML = t.format ? '<span>' + esc(String(t.format).toUpperCase()) + '</span>' : '';
     applyPlayerTrack(t);
     loadLyricsFor(t);
+    ensureCoverOnline(t);
     if (state.sheet === 'queue') renderQueueSheet();
     else if (state.sheet === 'info') renderInfoSheet();
     document.title = t.title + '，' + t.artist + ' - 青柠音乐';
@@ -1413,7 +1544,6 @@
       const b = e.target.closest('.nav-item[data-view]');
       if (b) setView(b.dataset.view);
     });
-    $('topPlayerBtn').addEventListener('click', openPlayer);
     $('searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runSearchNow(); } });
     $('searchInput').addEventListener('input', onSearchInput);
 
@@ -1532,6 +1662,7 @@
     $('plSheetClose').addEventListener('click', closeSheet);
     $('plScrim').addEventListener('click', closeSheet);
     $('plFavBtn').addEventListener('click', () => { const t = currentTrack(); if (t) toggleFav(t.id, null); });
+    $('plCast').addEventListener('click', () => toast('流转到小爱音箱：即将上线'));
     $('plSheetBody').addEventListener('click', (e) => {
       const qi = e.target.closest('[data-q]');
       if (qi) playIndex(Number(qi.dataset.q));
@@ -1639,6 +1770,7 @@
           else if (state.view === 'history') await loadHistory();
           else if (state.view === 'tracks') await loadTracks(true);
           else if (state.view === 'settings') await loadSettings();
+          setTimeout(watchEnrich, 600);
         }
       }
     } catch (e) { /* ignore */ }
@@ -1713,21 +1845,23 @@
     document.title = '设置 - 青柠音乐';
     $('content').innerHTML = '<p class="loading" role="status">正在读取设置…</p>';
     try {
-      const [health, me, stats, st, dirsD] = await Promise.all([
+      const [health, me, stats, st, dirsD, en] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         api('/api/v1/library/stats').catch(() => state.stats),
         api('/api/v1/library/status').catch(() => null),
         api('/api/v1/library/dirs').catch(() => null),
+        api('/api/v1/library/enrich/status').catch(() => null),
       ]);
       state.health = health;
-      renderSettings(health, me, stats, st, dirsD);
+      renderSettings(health, me, stats, st, dirsD, en);
+      if (en && en.state === 'running') watchEnrich();
     } catch (e) {
       $('content').innerHTML = '<section class="view">' + emptyHtml('note', '设置读取失败', e.message) + '</section>';
     }
   }
 
-  function renderSettings(health, me, stats, st, dirsD) {
+  function renderSettings(health, me, stats, st, dirsD, en) {
     const user = (me && me.user) || state.user || {};
     const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
     const p = state.prefs;
@@ -1780,6 +1914,14 @@
       + '<div class="set-row"><div class="k k--grow"><b>同步状态</b><span id="setScanState">' + esc(scanStatusText(st)) + '</span><div class="scan-bar" id="setScanBar" hidden><i id="setScanFill"></i></div></div>'
       + '<div class="v"><button type="button" class="set-btn" id="setScanStop" hidden><span>停止扫描</span></button>'
       + '<button type="button" class="set-btn" id="setScan"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span id="setScanLabel">扫描曲库</span></button></div></div>'
+      + '</div></section>'
+
+      + '<section class="set-card" aria-labelledby="setHMeta"><div class="set-h"><h2 id="setHMeta">歌词与封面</h2><span class="s">公开在线接口：QQ 音乐 / 网易云音乐</span></div><div class="set-list">'
+      + '<div class="set-row"><div class="k"><b>自动获取</b><span>扫描完成后自动补齐缺失的歌词（LRC）与专辑封面，播放时也会按需补全；只写入曲库数据，不改动原文件</span></div>'
+      + '<div class="v"><button type="button" class="sw" id="setOnlineMeta" role="switch" aria-checked="' + ((!en || en.enabled !== false) ? 'true' : 'false') + '" aria-label="自动获取歌词与封面"></button></div></div>'
+      + '<div class="set-row"><div class="k k--grow"><b>补全状态</b><span id="setEnrichState">' + esc(enrichStatusText(en)) + '</span><div class="scan-bar" id="setEnrichBar" hidden><i id="setEnrichFill"></i></div></div>'
+      + '<div class="v"><button type="button" class="set-btn" id="setEnrichStop" hidden><span>停止补全</span></button>'
+      + '<button type="button" class="set-btn" id="setEnrichRun"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg><span>立即补全</span></button></div></div>'
       + '</div></section>'
 
       + '<section class="set-card" aria-labelledby="setHAi"><div class="set-h"><h2 id="setHAi">小爱音箱</h2><span class="s">占位，即将上线</span></div><div class="set-list">'
@@ -1855,8 +1997,23 @@
     if (ss) ss.addEventListener('click', cancelScan);
     const cast = $('setCast');
     if (cast) cast.addEventListener('click', () => toast('流转到小爱音箱：即将上线'));
+    const om = $('setOnlineMeta');
+    if (om) om.addEventListener('click', async () => {
+      const next = om.getAttribute('aria-checked') !== 'true';
+      try {
+        const d = await api('/api/v1/library/enrich/config', { method: 'POST', body: { enabled: next } });
+        om.setAttribute('aria-checked', String(!!d.enabled));
+        toast(next ? (d.started ? '已开启自动获取，开始补全歌词与封面…' : '已开启自动获取歌词与封面') : '已关闭自动获取歌词与封面');
+        if (d.started) watchEnrich(); else refreshEnrichStatus();
+      } catch (e) { toast(e.message); }
+    });
+    const er = $('setEnrichRun');
+    if (er) er.addEventListener('click', startEnrich);
+    const es = $('setEnrichStop');
+    if (es) es.addEventListener('click', cancelEnrich);
     syncVolumeUi();
     paintSetScan(st);
+    paintSetEnrich(en);
   }
 
   // ------------------------------------------------------------ 启动

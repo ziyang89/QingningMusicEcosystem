@@ -74,10 +74,11 @@ await shot('02b-home-scroll-1440');
 await page.evaluate(() => { document.querySelector('#content').scrollTop = 0; });
 await sleep(200);
 
-// 3) play first track (recent list on home)
+// 3) play「这些那些」(has .lrc lyrics) from the recent list on home
 await page.evaluate(() => {
-  const list = document.querySelectorAll('.tr-list .track__main');
-  (list[list.length - 1] || document.querySelector('.track__main')).click();
+  const rows = [...document.querySelectorAll('.track')];
+  const row = rows.find((r) => (r.querySelector('.track__title') || {}).textContent === '这些那些') || rows[0];
+  row.querySelector('.track__main').click();
 });
 await sleep(1300);
 await page.evaluate(() => { const row = document.querySelector('.track.is-playing'); if (row) row.scrollIntoView({ block: 'center' }); });
@@ -85,6 +86,35 @@ await sleep(500);
 await metrics('playing-1440');
 await shot('03-playing-1440');
 await page.evaluate(() => { const c = document.querySelector('#content'); if (c) c.scrollTop = 0; });
+
+// 3b) open the player page (播放页): lyrics + big cover + transport
+await page.evaluate(() => document.getElementById('openPlayer').click());
+await sleep(1900);
+await metrics('player-1440');
+await shot('15-player-1440');
+
+// queue sheet
+await page.evaluate(() => document.getElementById('plQueue').click());
+await sleep(700);
+await shot('16-player-queue-1440');
+
+// jump to another track from the queue (Lemon Tree, mp3, no lyric) then close sheet
+await page.evaluate(() => { const q = document.querySelector('.q-item[data-q="3"]'); if (q) q.click(); });
+await sleep(700);
+await page.keyboard.press('Escape');
+await sleep(1200);
+await metrics('player-nolyrics-1440');
+await shot('18-player-nolyrics-1440');
+
+// info sheet
+await page.evaluate(() => document.getElementById('plInfoBtn').click());
+await sleep(700);
+await shot('17-player-info-1440');
+await page.keyboard.press('Escape');
+await sleep(500);
+await page.keyboard.press('Escape');
+await sleep(600);
+console.log('player closed:', await page.evaluate(() => !document.getElementById('playerView').classList.contains('is-open')));
 
 // 4) albums
 await click('.rail-link[data-view="albums"]');
@@ -145,6 +175,16 @@ await sleep(600); await settle(page); await metrics('home-390'); await shot('12-
 await click('.rail-link[data-view="tracks"]');
 await page.waitForSelector('.track', { timeout: 8000 });
 await sleep(500); await settle(page); await metrics('tracks-390'); await shot('14-tracks-390');
+
+// 12) player page on phone (start a track first: the viewport switch reloads the page)
+await page.evaluate(() => { const m = document.querySelector('.track__main'); if (m) m.click(); });
+await sleep(1200);
+await page.evaluate(() => document.getElementById('openPlayer').click());
+await sleep(1100);
+await metrics('player-390');
+await shot('19-player-390');
+await page.keyboard.press('Escape');
+await sleep(400);
 
 console.log('errors:', errors.length ? errors.join(' | ') : 'none');
 await browser.close();

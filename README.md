@@ -127,6 +127,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 - **转码**：`GET /api/v1/transcode/{id}?codec=mp3|flac|aac|opus&bitrate=320&start=0`，ffmpeg 管道输出、客户端断开即杀掉进程；当前为 progressive 流（`Accept-Ranges: none`），HLS 会话留待后续按客户端需要再加。
 - **鉴权**：Argon2 密码哈希；登录返回 token 并种 `qn_token` HttpOnly Cookie；`Authorization: Bearer` / Cookie / `?token=` 三选一（`<audio>` 用 query）。
 - **删除/修改音乐文件**：服务端只读音乐目录；v0 不提供删歌/写标签接口。
+- **艺术家头像自动获取（0.1.12）**：艺术家页/搜索里的歌手头像不再只有首字占位——后端从公开接口（QQ 音乐 `smartbox_new.fcg` 歌手 `pic`、网易云 `cloudsearch/pc?type=100` 的 `picUrl`）按歌手名精确匹配获取头像，下载后存进本地 covers 表并缓存（`artists.avatar_id`，`avatar_done` 记已尝试）；打开「艺术家」页或点「立即补全」时后台自动补全，页面几秒后自动刷新出头像；艺术家详情页显示圆形头像。
 - **首页「全部歌曲」按播放次数（0.1.11）**：首页曲库列表默认视图由「最近添加」改为「全部歌曲」，按全库播放次数倒序排列（`/api/v1/tracks?sort=plays,desc`，同次数按入库时间倒序）；「全部歌曲」页同步改为按播放次数排序；「最近添加 / 无损音质 / 收藏 / 流派」等筛选保持原逻辑。
 - **「我的专辑」改为最近听过（0.1.10）**：左侧「我的专辑」不再是最近入库的前 5 张（批量扫描同秒入库会退化成按名称取前 5），改为按当前账号播放历史去重专辑取最近听过的 5 张，切歌即更新；新账号还没听过歌时回退到最近入库的 5 张；点击「我的专辑」标题进入全部专辑页。
 - **图标与队列交互（0.1.9）**：飞牛应用图标按官方规范改为圆角矩形风格（红色渐变圆角方底 + 居中白色音符，圆角/留白对齐系统图标，四角透明）；首页右栏「正在播放」卡的播放列表按钮改为在首页直接拉出队列抽屉（可点歌切换、点遮罩/Esc 关闭），不再强制跳转播放页。
@@ -155,7 +156,7 @@ python orange-music/scripts/smoke_test.py --base http://127.0.0.1:58300 \
 ## 飞牛 fnOS 应用包（.fpk）
 
 - **品牌（2026-12-20 用户要求）**：Web 端可见品牌改为「青柠音乐 / QingNing Music」，侧栏与登录页 logo 换成青柠车机同款（红色圆形徽章 + 白色音符，矢量读自 `car-app/.../ic_launcher_foreground.xml`），favicon 同款；fpk 的 `display_name`、桌面入口 `title`、图标也用青柠音乐 logo；包名 / appname / 数据目录仍为内部代号 `qingningmusic`。
-- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.11_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
+- 打包工程在 `fnos/qingningmusic/`，部署与排查详见 [`fnos/README.md`](fnos/README.md)；打包：`bash orange-music/scripts/build-fnos.sh` → `orange-music/dist/qingningmusic_0.1.12_x86.fpk`（已同步到 NAS `软件/青柠音乐/`；appname `qingningmusic`；桌面入口 `type: url` 新标签页打开）。
 - 要点（含 0.1.0 真机修复：未授权音乐目录时 `QN_MUSIC_DIRS` 空值导致启动失败，已在脚本与服务端双端兜底；启动失败弹窗附带日志尾行）：`x86_64-unknown-linux-musl` 静态二进制（rust 1.89.0 + zig cc，无 glibc 依赖）；端口 58300；桌面入口 `type: url` + `protocol: http` + 端口 58300（官方文档语义：在浏览器标签页打开，不用 iframe；入口配置安装时固化，改后需卸载重装）；数据目录用 data-share `qingningmusic`；音乐目录通过「应用设置 → 可访问文件」授权后由 `cmd/main` 转给 `QN_MUSIC_DIRS`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/qingningmusic/info.log`。
 
 ## 下一步（P3）

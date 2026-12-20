@@ -140,6 +140,7 @@ async fn main() -> anyhow::Result<()> {
         http: online::make_client(),
         enrich: Arc::new(Mutex::new(online::EnrichStatus::default())),
         enrich_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        artist_enrich: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
 
     if cfg.scan_on_start {

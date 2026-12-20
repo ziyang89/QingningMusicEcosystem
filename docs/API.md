@@ -55,7 +55,8 @@
 | GET | `/api/v1/tracks/{id}` | — | `Track` |
 | GET | `/api/v1/albums` | `page` `size` | `{ total, page, size, list: Album[] }`，按最近入库排序 |
 | GET | `/api/v1/albums/{id}` | — | `{ album: Album, tracks: Track[] }`（按 disc、trackNo 排序） |
-| GET | `/api/v1/artists` | — | `Artist[]`，按曲目数降序：`{ id, name, trackCount, albumCount }` |
+| GET | `/api/v1/artists` | — | `Artist[]`，按曲目数降序：`{ id, name, trackCount, albumCount, avatarId?, avatarUri? }`（`avatarId` 指向 `/api/v1/cover/{id}`；有缺头像的艺术家时会触发后台自动获取） |
+| GET | `/api/v1/artists/{id}` | — | `Artist`（单个艺术家详情，含头像字段） |
 | GET | `/api/v1/artists/{id}/tracks` | — | 同 `/tracks`（该歌手全部曲目，按专辑排序） |
 | GET | `/api/v1/search` | `q` `limit`(50, ≤200) | `{ tracks: Track[], albums: Album[], artists: Artist[] }`；多关键词空格分隔（AND），匹配标题/歌手/专辑/歌名，整串命中标题优先；中文子串可用 |
 
@@ -91,10 +92,10 @@
 | GET | `/api/v1/library/dirs` | 登录 | 当前生效的音乐目录 → `{ dirs: [{ path, exists }] }`（初始目录 + 设置页添加 − 设置页移除） |
 | POST | `/api/v1/library/dirs` | 管理员 | body `{ path }`；校验绝对路径 / 存在 / 可读 / 不重复，写入 `data_dir/settings.json` 后立即生效并自动重扫（无需重启）→ `{ dirs: string[], scanStarted }` |
 | POST | `/api/v1/library/dirs/remove` | 管理员 | body `{ path }`；把目录移出曲库（初始目录记入 disabled），其下曲目标记 missing（不删收藏/历史），自动重扫 → `{ dirs: string[], scanStarted }` |
-| GET | `/api/v1/library/enrich/status` | 登录 | 歌词/封面在线补全状态 → `{ enabled, state(idle/running/done/failed), total, done, covers, lyrics, current, startedAt, finishedAt, message }` |
+| GET | `/api/v1/library/enrich/status` | 登录 | 歌词/封面在线补全状态 → `{ enabled, state(idle/running/done/failed), total, done, covers, lyrics, avatars, current, startedAt, finishedAt, message }`（`avatars` = 自动获取到的艺术家头像数） |
 | POST | `/api/v1/library/enrich/start` | 管理员 | 启动后台在线补全（未开启 / 正在运行 / 曲库为空时 `started=false`）→ `{ started, status, enabled }` |
 | POST | `/api/v1/library/enrich/cancel` | 管理员 | 请求停止在线补全 → `{ cancelled, status }` |
-| POST | `/api/v1/library/enrich/config` | 管理员 | body `{ enabled }`；开关「自动获取歌词与封面」（写入 `data_dir/settings.json` 的 `onlineMeta`），开启时自动启动一轮补全 → `{ enabled, started, status }` |
+| POST | `/api/v1/library/enrich/config` | 管理员 | body `{ enabled }`；开关「自动获取歌词、封面与头像」（写入 `data_dir/settings.json` 的 `onlineMeta`），开启时自动启动一轮补全 → `{ enabled, started, status }` |
 | GET | `/api/v1/library/stats` | 登录 | `{ tracks, albums, artists, durationMs, sizeBytes, formats: [{ format, count, sizeBytes }] }`（不含缺失；`formats` 按首数降序，前端用来画「音质分布」与「本地曲库占用」） |
 
 ## 6. 与青柠客户端现有 `FnMusicApi` 的对应（P4 适配参考）

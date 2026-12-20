@@ -95,4 +95,9 @@ pub struct ArtistDto {
     pub name: String,
     pub track_count: i64,
     pub album_count: i64,
+    /// 艺术家头像（covers 表 id，前端走 /api/v1/cover/{id} 取图）；没有头像时不返回
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_uri: Option<String>,
 }

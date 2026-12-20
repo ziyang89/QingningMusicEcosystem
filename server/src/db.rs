@@ -37,7 +37,9 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS artists (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  avatar_id TEXT,
+  avatar_done INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS albums (
@@ -136,6 +138,8 @@ fn migrate(conn: &Connection) {
         ("users", "is_owner", "ALTER TABLE users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0"),
         ("users", "display_name", "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"),
         ("users", "avatar", "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"),
+        ("artists", "avatar_id", "ALTER TABLE artists ADD COLUMN avatar_id TEXT"),
+        ("artists", "avatar_done", "ALTER TABLE artists ADD COLUMN avatar_done INTEGER NOT NULL DEFAULT 0"),
     ] {
         if !has_column(conn, table, col) {
             let _ = conn.execute(ddl, []);

@@ -349,10 +349,10 @@
     if (e.state === 'running') {
       if (!e.total) return '正在检查需要补全的曲目…';
       const pct = Math.min(100, Math.round(((e.done || 0) / e.total) * 100));
-      return '正在补全 ' + fmtNum(e.done || 0) + ' / ' + fmtNum(e.total) + '（' + pct + '%）· 封面 ' + fmtNum(e.covers || 0) + ' · 歌词 ' + fmtNum(e.lyrics || 0) + (e.current ? ' · ' + e.current : '');
+      return '正在补全 ' + fmtNum(e.done || 0) + ' / ' + fmtNum(e.total) + '（' + pct + '%）· 封面 ' + fmtNum(e.covers || 0) + ' · 歌词 ' + fmtNum(e.lyrics || 0) + ' · 头像 ' + fmtNum(e.avatars || 0) + (e.current ? ' · ' + e.current : '');
     }
     if (e.state === 'failed') return '上次补全失败：' + (e.message || '未知原因');
-    if (e.state === 'done') return e.message || ('上次补全：封面 ' + fmtNum(e.covers || 0) + '，歌词 ' + fmtNum(e.lyrics || 0));
+    if (e.state === 'done') return e.message || ('上次补全：封面 ' + fmtNum(e.covers || 0) + '，歌词 ' + fmtNum(e.lyrics || 0) + '，头像 ' + fmtNum(e.avatars || 0));
     return '还没有进行在线补全';
   }
   function paintSetEnrich(e) {
@@ -868,8 +868,10 @@
       + '<span class="al-a">' + esc(a.artist || '未知艺术家') + (a.trackCount ? ' · ' + a.trackCount + ' 首' : '') + '</span></button>';
   }
   function artistCard(a) {
+    // 有在线获取到的头像就用真图（avatarId → /api/v1/cover/{id}），没有则用首字渐变占位
+    const av = a.avatarId ? { coverId: a.avatarId, name: a.name } : null;
     return '<button type="button" class="ar" data-artist="' + esc(a.id) + '" data-name="' + esc(a.name) + '">'
-      + coverHtml(null, '', 0, a.name || a.id)
+      + coverHtml(av, '', 240, a.name || a.id)
       + '<span class="ar-t">' + esc(a.name) + '</span>'
       + '<span class="ar-a">' + a.trackCount + ' 首' + (a.albumCount ? ' · ' + a.albumCount + ' 张专辑' : '') + '</span></button>';
   }
@@ -989,21 +991,34 @@
     } catch (e) { toast(e.message); }
   }
 
-  async function loadArtists() {
+  async function loadArtists(keepPoll) {
     document.title = '艺术家 - 青柠音乐';
-    $('content').innerHTML = '<p class="loading" role="status">正在读取艺术家…</p>';
+    if (!keepPoll) {
+      state.artistsPoll = 0;
+      clearTimeout(state.artistsTimer);
+      $('content').innerHTML = '<p class="loading" role="status">正在读取艺术家…</p>';
+    }
     try {
       const d = await api('/api/v1/artists');
+      if (keepPoll && state.view !== 'artists') return;
       state.viewTracks = [];
       if (!d.length) {
+        if (keepPoll) return;
         $('content').innerHTML = '<section class="view">' + emptyHtml('user', '还没有艺术家', '扫描曲库后，这里会按艺术家汇总。') + '</section>';
         return;
       }
+      const top = $('content').scrollTop;
       $('content').innerHTML = '<section class="view" id="view-artists">'
         + '<div class="sec-h"><h2>全部艺术家</h2><span class="s">' + fmtNum(d.length) + ' 位 · 按曲目数量排序</span></div>'
         + '<div class="artist-grid">' + d.map(artistCard).join('') + '</div></section>';
-      $('content').scrollTop = 0;
-    } catch (e) { toast(e.message); }
+      $('content').scrollTop = keepPoll ? top : 0;
+      // 有艺术家还没头像：后端已在后台从公开接口自动获取，这里隔几秒静默刷新（最多 4 次），拿到头像就显示出来
+      if (d.some((a) => !a.avatarId) && (state.artistsPoll || 0) < 4) {
+        state.artistsPoll = (state.artistsPoll || 0) + 1;
+        clearTimeout(state.artistsTimer);
+        state.artistsTimer = setTimeout(() => { if (state.view === 'artists') loadArtists(true); }, 2500);
+      }
+    } catch (e) { if (!keepPoll) toast(e.message); }
   }
 
   async function openAlbum(id) {
@@ -1039,7 +1054,10 @@
 
   async function openArtist(id, name) {
     try {
-      const d = await api('/api/v1/artists/' + encodeURIComponent(id) + '/tracks');
+      const [d, info] = await Promise.all([
+        api('/api/v1/artists/' + encodeURIComponent(id) + '/tracks'),
+        api('/api/v1/artists/' + encodeURIComponent(id)).catch(() => null),
+      ]);
       const tracks = d.list || [];
       state.view = 'artist';
       state.viewTracks = tracks;
@@ -1054,7 +1072,7 @@
       $('content').innerHTML = '<section class="view" id="view-artist">'
         + '<button type="button" class="backpill" id="backBtn">' + ICON('back') + '<span>艺术家</span></button>'
         + '<div class="detail">'
-        + coverHtml(null, 'detail__cover detail__cover--round', 0, name || id)
+        + coverHtml(info && info.avatarId ? { coverId: info.avatarId, name: info.name || name } : null, 'detail__cover detail__cover--round', 480, name || id)
         + '<div class="detail__info"><p class="detail__eyebrow">艺术家</p>'
         + '<h1 class="detail__title">' + esc(name || '未知艺术家') + '</h1>'
         + '<p class="detail__meta">' + meta + '</p>'
@@ -2053,8 +2071,8 @@
       + '<button type="button" class="set-btn" id="setScan"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span id="setScanLabel">扫描曲库</span></button></div></div>'
       + '</div></section>'
 
-      + '<section class="set-card" aria-labelledby="setHMeta"><div class="set-h"><h2 id="setHMeta">歌词与封面</h2><span class="s">公开在线接口：QQ 音乐 / 网易云音乐</span></div><div class="set-list">'
-      + '<div class="set-row"><div class="k"><b>自动获取</b><span>扫描完成后自动补齐缺失的歌词（LRC）与专辑封面，播放时也会按需补全；只写入曲库数据，不改动原文件</span></div>'
+      + '<section class="set-card" aria-labelledby="setHMeta"><div class="set-h"><h2 id="setHMeta">歌词、封面与头像</h2><span class="s">公开在线接口：QQ 音乐 / 网易云音乐</span></div><div class="set-list">'
+      + '<div class="set-row"><div class="k"><b>自动获取</b><span>扫描完成后自动补齐缺失的歌词（LRC）、专辑封面与艺术家头像，播放时也会按需补全；只写入曲库数据，不改动原文件</span></div>'
       + '<div class="v"><button type="button" class="sw" id="setOnlineMeta" role="switch" aria-checked="' + ((!en || en.enabled !== false) ? 'true' : 'false') + '" aria-label="自动获取歌词与封面"></button></div></div>'
       + '<div class="set-row"><div class="k k--grow"><b>补全状态</b><span id="setEnrichState">' + esc(enrichStatusText(en)) + '</span><div class="scan-bar" id="setEnrichBar" hidden><i id="setEnrichFill"></i></div></div>'
       + '<div class="v"><button type="button" class="set-btn" id="setEnrichStop" hidden><span>停止补全</span></button>'

@@ -34,6 +34,8 @@ pub struct EnrichStatus {
     pub done: i64,
     pub covers: i64,
     pub lyrics: i64,
+    /// 本次自动获取到的艺术家头像数
+    pub avatars: i64,
     pub current: String,
     pub started_at: i64,
     pub finished_at: i64,
@@ -48,6 +50,7 @@ impl Default for EnrichStatus {
             done: 0,
             covers: 0,
             lyrics: 0,
+            avatars: 0,
             current: String::new(),
             started_at: 0,
             finished_at: 0,
@@ -697,6 +700,252 @@ pub async fn fetch_lyric_now(state: &AppState, track_id: &str) -> Option<String>
     cached_lyric(state, track_id).map(|(t, _)| t)
 }
 
+// ---------------------------------------------------------------- 艺术家头像（公开接口自动获取）
+//
+// - QQ 音乐：搜索建议 smartbox_new.fcg 的 singer 列表自带 `pic`（T001R150x150M000<mid>_NN.jpg），按歌手名精确匹配后换 300 尺寸
+// - 网易云音乐：cloudsearch/pc?type=100 歌手搜索的 `picUrl`（拼 ?param=300y300），同样按名字精确匹配
+// 只认「名字完全一致（忽略大小写与多余空白）」的候选，宁缺毋滥；头像下载后走 store_cover 存进 covers 表，artists.avatar_id 指向它。
+// artists.avatar_done 记录「已尝试」：确认没有头像的不再反复请求；网络失败不写标记，下次还能重试。
+
+#[derive(Debug, Clone)]
+struct ArtistLite {
+    name: String,
+    avatar_id: Option<String>,
+    avatar_done: bool,
+}
+
+fn load_artist(state: &AppState, id: &str) -> Option<ArtistLite> {
+    state
+        .db
+        .call(|c| {
+            c.query_row("SELECT name, avatar_id, avatar_done FROM artists WHERE id = ?1", [id], |r| {
+                Ok(ArtistLite {
+                    name: r.get(0)?,
+                    avatar_id: r.get(1)?,
+                    avatar_done: r.get::<_, i64>(2)? != 0,
+                })
+            })
+            .optional()
+        })
+        .ok()
+        .flatten()
+}
+
+fn artist_placeholder_name(name: &str) -> bool {
+    let n = name.trim().to_lowercase();
+    n.is_empty()
+        || matches!(n.as_str(), "未知" | "未知歌手" | "未知艺术家" | "unknown" | "unknown artist" | "various artists" | "群星")
+}
+
+/// 歌手名归一化：忽略大小写、空白、撇号 / 句点等标点（如 "Fools Garden" 与 "Fool's Garden" 视为同一人）
+fn norm_artist_name(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '\'' | '\u{2019}' | '\u{2018}' | '`' | '.' | '\u{00b7}' | '-' | '_'))
+        .collect()
+}
+
+async fn qq_artist_pic(client: &reqwest::Client, name: &str) -> Result<Option<String>, String> {
+    let r = client
+        .get("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg")
+        .query(&[("format", "json"), ("outCharset", "utf-8"), ("is_xml", "0"), ("key", name)])
+        .header("Referer", "https://y.qq.com/")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(format!("QQ 歌手搜索 HTTP {}", r.status().as_u16()));
+    }
+    let v: Value = r.json().await.map_err(|e| e.to_string())?;
+    let want = norm_artist_name(name);
+    let list = v["data"]["singer"]["itemlist"].as_array().cloned().unwrap_or_default();
+    for x in list {
+        if norm_artist_name(x["name"].as_str().unwrap_or("")) != want {
+            continue;
+        }
+        let pic = x["pic"].as_str().unwrap_or("").trim();
+        if pic.is_empty() {
+            continue;
+        }
+        // 接口默认给 150×150，换成 300×300 更清晰；顺手升级到 https
+        let big = pic.replace("R150x150", "R300x300").replacen("http://", "https://", 1);
+        return Ok(Some(big));
+    }
+    Ok(None)
+}
+
+async fn ne_artist_pic(client: &reqwest::Client, name: &str) -> Result<Option<String>, String> {
+    let r = client
+        .get("https://music.163.com/api/cloudsearch/pc")
+        .query(&[("s", name), ("type", "100"), ("limit", "6"), ("offset", "0")])
+        .header("Referer", "https://music.163.com/")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(format!("网易云歌手搜索 HTTP {}", r.status().as_u16()));
+    }
+    let v: Value = r.json().await.map_err(|e| e.to_string())?;
+    let want = norm_artist_name(name);
+    let list = v["result"]["artists"].as_array().cloned().unwrap_or_default();
+    for x in list {
+        if norm_artist_name(x["name"].as_str().unwrap_or("")) != want {
+            continue;
+        }
+        let pic = x["picUrl"].as_str().unwrap_or("").trim();
+        if pic.is_empty() {
+            continue;
+        }
+        let u = if pic.contains('?') { pic.to_string() } else { format!("{pic}?param=300y300") };
+        return Ok(Some(u));
+    }
+    Ok(None)
+}
+
+async fn download_artist_pic(client: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
+    let referer = if url.contains("126.net") || url.contains("163.com") { "https://music.163.com/" } else { "https://y.qq.com/" };
+    let r = client.get(url).header("Referer", referer).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let b = r.bytes().await.ok()?.to_vec();
+    if b.len() < 512 || b.len() > MAX_ONLINE_COVER {
+        return None;
+    }
+    if !matches!(image::guess_format(&b), Ok(image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP)) {
+        return None;
+    }
+    // 没有头像的歌手接口常给很小的默认占位图，小于 80×80 直接当作没拿到
+    match image::load_from_memory(&b) {
+        Ok(img) if img.width() >= 80 && img.height() >= 80 => Some(b),
+        _ => None,
+    }
+}
+
+fn save_artist_avatar(state: &AppState, artist_id: &str, data: &[u8]) -> bool {
+    let covers_dir = state.covers_dir();
+    let res: rusqlite::Result<Option<String>> = state.db.call(|c| {
+        let Some(cid) = store_cover(c, &covers_dir, data, None) else { return Ok(None) };
+        c.execute("UPDATE artists SET avatar_id = ?2, avatar_done = 1 WHERE id = ?1", params![artist_id, cid])?;
+        Ok(Some(cid))
+    });
+    matches!(res, Ok(Some(_)))
+}
+
+fn mark_artist_avatar_done(state: &AppState, artist_id: &str) {
+    let _ = state.db.call(|c| c.execute("UPDATE artists SET avatar_done = 1 WHERE id = ?1", [artist_id]));
+}
+
+/// 给一位艺术家从公开接口（QQ 音乐 / 网易云）获取头像；返回是否新增了头像
+pub async fn enrich_artist_avatar(state: &AppState, artist_id: &str) -> bool {
+    let Some(a) = load_artist(state, artist_id) else { return false };
+    let covers_dir = state.covers_dir();
+    let has_avatar = a
+        .avatar_id
+        .as_deref()
+        .map(|c| !c.is_empty() && crate::cover::find_cover_file(&covers_dir, c).is_some())
+        .unwrap_or(false);
+    if has_avatar || a.avatar_done {
+        return false;
+    }
+    if artist_placeholder_name(&a.name) {
+        mark_artist_avatar_done(state, artist_id);
+        return false;
+    }
+    let mut url: Option<String> = None;
+    let mut ok_any = false;
+    let mut last_err = String::new();
+    match qq_artist_pic(&state.http, &a.name).await {
+        Ok(p) => {
+            ok_any = true;
+            if p.is_some() {
+                url = p;
+            }
+        }
+        Err(e) => last_err = e,
+    }
+    if url.is_none() {
+        match ne_artist_pic(&state.http, &a.name).await {
+            Ok(p) => {
+                ok_any = true;
+                if p.is_some() {
+                    url = p;
+                }
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    if !ok_any {
+        tracing::debug!("艺术家头像匹配失败（网络）：{}：{}", a.name, last_err);
+        return false; // 网络全失败：不写已尝试标记，下次还能重试
+    }
+    let mut saved = false;
+    if let Some(u) = url {
+        if let Some(bytes) = download_artist_pic(&state.http, &u).await {
+            saved = save_artist_avatar(state, artist_id, &bytes);
+        }
+    }
+    if !saved {
+        mark_artist_avatar_done(state, artist_id);
+    }
+    saved
+}
+
+/// 待补头像的艺术家（有曲目、没头像、没尝试过）
+fn pending_artist_avatars(state: &AppState) -> Vec<(String, String)> {
+    state
+        .db
+        .call(|c| {
+            let mut stmt = c.prepare(
+                "SELECT ar.id, ar.name FROM artists ar \
+                 WHERE (ar.avatar_id IS NULL OR ar.avatar_id = '') AND ar.avatar_done = 0 \
+                   AND EXISTS(SELECT 1 FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) \
+                 ORDER BY (SELECT COUNT(*) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) DESC, ar.name COLLATE NOCASE ASC",
+            )?;
+            let v: Vec<(String, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.flatten().collect();
+            Ok(v)
+        })
+        .unwrap_or_default()
+}
+
+/// 打开「艺术家」页时调用：把还没头像的艺术家丢到后台逐个从公开接口补全（不阻塞页面返回）
+pub fn spawn_artist_enrich(state: AppState) -> bool {
+    if !state.online_enabled() {
+        return false;
+    }
+    if state.artist_enrich.swap(true, Ordering::SeqCst) {
+        return false; // 已有任务在跑
+    }
+    let todo = pending_artist_avatars(&state);
+    if todo.is_empty() {
+        state.artist_enrich.store(false, Ordering::SeqCst);
+        return false;
+    }
+    tokio::spawn(async move {
+        struct Reset(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _reset = Reset(state.artist_enrich.clone());
+        let mut n = 0i64;
+        for (id, _name) in todo {
+            if !state.online_enabled() {
+                break;
+            }
+            if enrich_artist_avatar(&state, &id).await {
+                n += 1;
+            }
+            tokio::time::sleep(Duration::from_millis(180)).await;
+        }
+        if n > 0 {
+            tracing::info!("艺术家头像自动补全：新增 {n} 张");
+        }
+    });
+    true
+}
+
 // ---------------------------------------------------------------- 后台批量补全
 
 fn set_status(state: &AppState, f: impl FnOnce(&mut EnrichStatus)) {
@@ -732,16 +981,17 @@ pub fn spawn_enrich(state: AppState) -> bool {
         s.finished_at = now_secs();
         s.current.clear();
         match res {
-            Ok((total, done, covers, lyrics)) => {
+            Ok((total, done, covers, lyrics, avatars)) => {
                 s.state = "done".into();
                 s.total = total;
                 s.done = done;
                 s.covers = covers;
                 s.lyrics = lyrics;
+                s.avatars = avatars;
                 s.message = if total == 0 {
-                    "曲库封面与歌词都已齐全，无需补全".into()
+                    "曲库封面、歌词与艺术家头像都已齐全，无需补全".into()
                 } else {
-                    format!("在线补全完成：检查 {total} 首，补全封面 {covers} 张、歌词 {lyrics} 首")
+                    format!("在线补全完成：检查 {total} 项，补全封面 {covers} 张、歌词 {lyrics} 首、艺术家头像 {avatars} 张")
                 };
                 tracing::info!("{}", s.message);
             }
@@ -766,7 +1016,7 @@ pub fn cancel_enrich(state: &AppState) -> bool {
     running
 }
 
-async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64), String> {
+async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64, i64), String> {
     let rows: Vec<(String, Option<String>)> = state
         .db
         .call(|c| {
@@ -792,12 +1042,15 @@ async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64), String> {
             let _ = now;
         }
     }
-    let total = todo.len() as i64;
+    // 艺术家头像也一起补：没有头像且没尝试过的
+    let artists_todo = pending_artist_avatars(state);
+    let total = todo.len() as i64 + artists_todo.len() as i64;
     set_status(state, |s| {
         s.total = total;
-        s.message = if total == 0 { "曲库封面与歌词都已齐全".into() } else { format!("待补全 {total} 首") };
+        s.avatars = 0;
+        s.message = if total == 0 { "曲库封面、歌词与艺术家头像都已齐全".into() } else { format!("待补全 {total} 项") };
     });
-    let (mut done, mut covers, mut lyric_n) = (0i64, 0i64, 0i64);
+    let (mut done, mut covers, mut lyric_n, mut avatar_n) = (0i64, 0i64, 0i64, 0i64);
     for id in todo {
         if state.enrich_cancel.load(Ordering::SeqCst) {
             return Err("已取消".into());
@@ -818,6 +1071,7 @@ async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64), String> {
                 s.done = done;
                 s.covers = covers;
                 s.lyrics = lyric_n;
+                s.avatars = avatar_n;
                 s.current = label.clone();
             });
             let out = enrich_track(state, &id, false, false).await;
@@ -835,9 +1089,30 @@ async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64), String> {
             s.done = done;
             s.covers = covers;
             s.lyrics = lyric_n;
+            s.avatars = avatar_n;
         });
     }
-    Ok((total, done, covers, lyric_n))
+    // 艺术家头像：逐个从公开接口获取
+    for (aid, aname) in &artists_todo {
+        if state.enrich_cancel.load(Ordering::SeqCst) {
+            return Err("已取消".into());
+        }
+        set_status(state, |s| {
+            s.done = done;
+            s.avatars = avatar_n;
+            s.current = format!("{aname} · 艺术家头像");
+        });
+        if enrich_artist_avatar(state, aid).await {
+            avatar_n += 1;
+        }
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        done += 1;
+        set_status(state, |s| {
+            s.done = done;
+            s.avatars = avatar_n;
+        });
+    }
+    Ok((total, done, covers, lyric_n, avatar_n))
 }
 
 fn lyric_needed_local_check(state: &AppState, id: &str) -> bool {

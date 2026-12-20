@@ -51,6 +51,8 @@ pub struct AppState {
     pub enrich: Arc<Mutex<crate::online::EnrichStatus>>,
     /// 用户取消在线补全时置位
     pub enrich_cancel: Arc<AtomicBool>,
+    /// 艺术家头像后台补全任务是否在跑（避免重复并发请求公开接口）
+    pub artist_enrich: Arc<AtomicBool>,
 }
 
 fn dir_key(p: &Path) -> String {

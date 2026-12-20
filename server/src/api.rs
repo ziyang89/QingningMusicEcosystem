@@ -42,6 +42,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/albums", get(list_albums))
         .route("/api/v1/albums/{id}", get(get_album))
         .route("/api/v1/artists", get(list_artists))
+        .route("/api/v1/artists/{id}", get(get_artist))
         .route("/api/v1/artists/{id}/tracks", get(artist_tracks))
         .route("/api/v1/search", get(search))
         .route("/api/v1/stream/{id}", get(stream_audio))
@@ -639,24 +640,70 @@ async fn get_album(State(st): State<AppState>, user: AuthUser, Path(id): Path<St
     Ok(ok(json!({ "album": album, "tracks": tracks })))
 }
 
+fn artist_dto_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArtistDto> {
+    let avatar_id: Option<String> = r.get(4)?;
+    let avatar_id = avatar_id.filter(|x| !x.is_empty());
+    Ok(ArtistDto {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        track_count: r.get(2)?,
+        album_count: r.get(3)?,
+        avatar_uri: avatar_id.as_ref().map(|c| format!("/api/v1/cover/{c}?size=480")),
+        avatar_id,
+    })
+}
+
 async fn list_artists(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
-    let list: Vec<ArtistDto> = st.db.call(|c| {
+    let (list, pending): (Vec<ArtistDto>, i64) = st.db.call(|c| {
         let mut stmt = c.prepare(
             "SELECT ar.id, ar.name, \
                     (SELECT COUNT(*) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) cnt, \
-                    (SELECT COUNT(DISTINCT t.album_id) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) albums \
+                    (SELECT COUNT(DISTINCT t.album_id) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) albums, \
+                    ar.avatar_id \
              FROM artists ar WHERE cnt > 0 ORDER BY cnt DESC, ar.name COLLATE NOCASE ASC",
         )?;
-        let rows = stmt.query_map([], |r| {
-            Ok(ArtistDto { id: r.get(0)?, name: r.get(1)?, track_count: r.get(2)?, album_count: r.get(3)? })
-        })?;
+        let rows = stmt.query_map([], artist_dto_from_row)?;
         let mut v = Vec::new();
         for x in rows {
             v.push(x?);
         }
-        Ok(v)
+        let pending: i64 = c.query_row(
+            "SELECT COUNT(*) FROM artists ar WHERE (ar.avatar_id IS NULL OR ar.avatar_id = '') AND ar.avatar_done = 0 \
+             AND EXISTS(SELECT 1 FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0)",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok((v, pending))
     })?;
+    // 有艺术家还没头像也没尝试过：后台从公开接口（QQ 音乐 / 网易云）自动补全，不阻塞本次返回
+    if pending > 0 {
+        online::spawn_artist_enrich(st.clone());
+    }
     Ok(ok(json!(list)))
+}
+
+async fn get_artist(State(st): State<AppState>, _user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
+    let dto: Option<ArtistDto> = st.db.call(|c| {
+        c.query_row(
+            "SELECT ar.id, ar.name, \
+                    (SELECT COUNT(*) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) cnt, \
+                    (SELECT COUNT(DISTINCT t.album_id) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) albums, \
+                    ar.avatar_id \
+             FROM artists ar WHERE ar.id = ?1",
+            [&id],
+            artist_dto_from_row,
+        )
+        .optional()
+    })?;
+    match dto {
+        Some(d) => {
+            if d.avatar_id.is_none() {
+                online::spawn_artist_enrich(st.clone());
+            }
+            Ok(ok(json!(d)))
+        }
+        None => Err(AppError::not_found("艺术家不存在")),
+    }
 }
 
 async fn artist_tracks(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
@@ -757,14 +804,14 @@ async fn search(State(st): State<AppState>, user: AuthUser, Query(q): Query<Sear
     rvals.push(Value::Integer(limit.min(30)));
     let rsql = format!(
         "SELECT ar.id, ar.name, (SELECT COUNT(*) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0), \
-                (SELECT COUNT(DISTINCT t.album_id) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0) \
+                (SELECT COUNT(DISTINCT t.album_id) FROM tracks t WHERE t.artist_id = ar.id AND t.missing = 0), ar.avatar_id \
          FROM artists ar WHERE {} ORDER BY 3 DESC LIMIT ?",
         rwh.join(" AND ")
     );
     let artists: Vec<ArtistDto> = st.db.call(|c| {
         let mut stmt = c.prepare(&rsql)?;
         let rows = stmt.query_map(params_from_iter(rvals.iter()), |r| {
-            Ok(ArtistDto { id: r.get(0)?, name: r.get(1)?, track_count: r.get(2)?, album_count: r.get(3)? })
+            artist_dto_from_row(r)
         })?;
         let mut v = Vec::new();
         for x in rows {

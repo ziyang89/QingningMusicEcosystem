@@ -3500,7 +3500,7 @@
       + '<button type="button" class="set-btn" id="setScan"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span id="setScanLabel">扫描曲库</span></button></div></div>'
       + '</div></section>'
 
-      + '<section class="set-card" aria-labelledby="setHMeta"><div class="set-h"><h2 id="setHMeta">歌词、封面与头像</h2><span class="s">公开在线接口：QQ 音乐 / 网易云音乐</span></div><div class="set-list">'
+      + '<section class="set-card" aria-labelledby="setHMeta"><div class="set-h"><h2 id="setHMeta">歌词、封面与头像</h2></div><div class="set-list">'
       + '<div class="set-row"><div class="k"><b>自动获取</b><span>扫描完成后自动补齐缺失的歌词（LRC）、专辑封面与艺术家头像，播放时也会按需补全；只写入曲库数据，不改动原文件</span></div>'
       + '<div class="v"><button type="button" class="sw" id="setOnlineMeta" role="switch" aria-checked="' + ((!en || en.enabled !== false) ? 'true' : 'false') + '" aria-label="自动获取歌词与封面"></button></div></div>'
       + '<div class="set-row"><div class="k k--grow"><b>补全状态</b><span id="setEnrichState">' + esc(enrichStatusText(en)) + '</span><div class="scan-bar" id="setEnrichBar" hidden><i id="setEnrichFill"></i></div></div>'

@@ -6,17 +6,13 @@ dd='.hallmark/acctdata'
 if os.path.isdir(dd): shutil.rmtree(dd)
 port=58312; base=f'http://127.0.0.1:{port}'
 env=dict(os.environ, QN_BIND=f'127.0.0.1:{port}', QN_DATA_DIR=dd, QN_MUSIC_DIRS='testdata/music', QN_ADMIN_PASSWORD='test1234', QN_SCAN_ON_START='true')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _testkit import Checker, http_json
+_C=Checker()
+chk=_C.check
 def call(method, path, token=None, body=None):
-    r=urllib.request.Request(base+path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={'Content-Type':'application/json', **({'Authorization':'Bearer '+token} if token else {})})
-    try:
-        with urllib.request.urlopen(r, timeout=30) as x: return x.status, json.loads(x.read().decode())
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read().decode())
-ok=0; bad=0
-def chk(name, cond, info=''):
-    global ok,bad
-    if cond: ok+=1; print('  PASS', name)
-    else: bad+=1; print('  FAIL', name, info)
+    st, _, j = http_json(base, method, path, token=token, body=body, timeout=30)
+    return st, j
 log=open('.hallmark/acct-server.log','w')
 p=subprocess.Popen([EXE], env=env, stdout=log, stderr=subprocess.STDOUT)
 try:
@@ -117,7 +113,8 @@ try:
     st, j=call('DELETE', f'/api/v1/users/{bob_id}', adm); chk('admin deletes bob', st==200, f'{st} {j}')
     st, j=call('GET','/api/v1/me', bob); chk('deleted bob session invalid', st==401, f'{st}')
     st, j=call('POST','/api/v1/auth/login', body={'username':'bob','password':'newpass99'}); chk('deleted bob cannot login', st==401, f'{st}')
-    print(f'结果：PASS {ok} / FAIL {bad}')
+    print(f'结果：PASS {_C.ok} / FAIL {_C.bad}')
+    if _C.bad: sys.exit(1)
 finally:
     p.terminate()
     try: p.wait(timeout=5)

@@ -2657,7 +2657,7 @@
   }
 
   // ------------------------------------------------------------ 事件绑定
-  function bindEvents() {
+  function bindNavEvents() {
     $('loginForm').addEventListener('submit', doLogin);
     $('logoutBtn').addEventListener('click', () => logout(false));
     $('navSettings').addEventListener('click', () => setView('settings'));
@@ -2695,6 +2695,9 @@
       renderHomeList();
     });
 
+  }
+
+  function bindRailEvents() {
     // 右栏
     $('npcOpen').addEventListener('click', openPlayer);
     // 右栏正在播放的封面（唱片+进度环）同样作为进入播放页的入口
@@ -2726,6 +2729,9 @@
       if (b) openAlbum(b.dataset.album);
     });
 
+  }
+
+  function bindContentEvents() {
     // 主内容区（事件委托）
     $('content').addEventListener('click', (e) => {
       const fav = e.target.closest('[data-fav]');
@@ -2784,6 +2790,9 @@
     });
     window.addEventListener('focus', () => { if (state.token && state.user && !document.hidden) startCastPresencePoll(0); });
 
+  }
+
+  function bindPlayerEvents() {
     // 播放页
     $('playerClose').addEventListener('click', closePlayer);
     $('plPlay').addEventListener('click', togglePlay);
@@ -2854,6 +2863,9 @@
     });
     window.addEventListener('pagehide', () => { if (state.queue.length) savePlaybackPos(); });
 
+  }
+
+  function bindAudioEvents() {
     audio.addEventListener('play', () => { if (state.castOn) return; state.playing = true; setPlayIcon(true); syncDiscSpin(); });
     audio.addEventListener('pause', () => { if (state.castOn) return; state.playing = false; setPlayIcon(false); syncDiscSpin(); savePlaybackPos(); });
     audio.addEventListener('ended', () => nextTrack(true));
@@ -2915,6 +2927,14 @@
         });
       } catch (e) { /* ignore */ }
     }
+  }
+
+  function bindEvents() {
+    bindNavEvents();
+    bindRailEvents();
+    bindContentEvents();
+    bindPlayerEvents();
+    bindAudioEvents();
   }
 
   // ------------------------------------------------------------ 曲库扫描
@@ -3114,9 +3134,7 @@
       toast(d.message || '请先打开小米验证页面获取验证码');
     }
   }
-  function initCastSettings(castD) {
-    const c = castD || {};
-    const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+  function bindCastLoginSettings(on) {
     // 登录
     const submitLogin = async () => {
       const u = (($('setCastUser') || {}).value || '').trim();
@@ -3159,6 +3177,9 @@
     };
     on('castVerifySubmit', 'click', submitVerify);
     on('castVerifyCode', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitVerify(); } });
+  }
+
+  function initCastQrSettings(on) {
     // ---- 米家扫码登录（默认方式；密码表单收在「改用密码登录」里）----
     castShowPw(false);
     const qr = { gen: 0, id: '', timer: null, tick: null, expiresAt: 0, fails: 0 };
@@ -3244,6 +3265,9 @@
     on('castQrReload', 'click', qrStart);
     if ($('castQrBox')) qrResume();
     on('castPwToggle', 'click', () => { const w = $('castPwWrap'); castShowPw(w ? w.hidden : true); });
+  }
+
+  function initCastDeviceSettings(c, on) {
     // 强制结束别人的推送占用（管理员）
     on('setCastForceStop', 'click', async () => {
       const lk = (state.cast && state.cast.castLock) || {};
@@ -3319,6 +3343,14 @@
         if (inp) { inp.value = d.castBaseOverride || ''; inp.placeholder = d.castBase || '自动'; }
       } catch (e) { toast(e.message); }
     });
+  }
+
+  function initCastSettings(castD) {
+    const c = castD || {};
+    const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+    bindCastLoginSettings(on);
+    initCastQrSettings(on);
+    initCastDeviceSettings(c, on);
   }
 
   async function loadSettings() {
@@ -3409,20 +3441,16 @@
     });
   }
 
-  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD) {
-    const user = (me && me.user) || state.user || {};
-    const isAdmin = !!user.isAdmin;
-    const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
-    const p = state.prefs;
-    const sts = stats || state.stats || {};
-    const role = user.isAdmin ? '管理员' : '普通用户';
-    const favCount = (me && typeof me.favoriteCount === 'number') ? me.favoriteCount : state.favs.size;
-    const dirHtml = dirList.length
+  function settingsDirHtml(dirList) {
+    return dirList.length
       ? dirList.map((d) => '<div class="set-dir"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg>'
         + '<span class="set-dir-p">' + esc(d.path) + '</span>'
         + (d.exists === false ? '<span class="set-tag">目录不存在</span>' : '')
         + '<button type="button" class="set-dir-x" data-dir-remove="' + esc(d.path) + '" aria-label="把 ' + esc(d.path) + ' 移出曲库" title="移出曲库"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>').join('')
       : '<div class="set-empty">还没有音乐目录。在下面添加一个文件夹；飞牛版也可以在应用中心「青柠音乐 → 应用设置 → 可访问文件」里授权。</div>';
+  }
+
+  function settingsTilesHtml(sts) {
     const tiles = [
       ['曲目', fmtNum(sts.tracks || 0) + ' 首'],
       ['专辑', fmtNum(sts.albums || 0) + ' 张'],
@@ -3430,8 +3458,10 @@
       ['总时长', sts.durationMs ? fmtLong(sts.durationMs) : '—'],
       ['占用', fmtSize(sts.sizeBytes || 0)],
     ].map(([k, v]) => '<div class="set-stat"><b>' + esc(v) + '</b><span>' + esc(k) + '</span></div>').join('');
-    const segs = BITRATES.map((b) => '<button type="button" class="seg-b" data-bitrate="' + b + '" aria-pressed="' + (p.bitrate === b) + '">' + b + '</button>').join('');
-    const kv = (k, v) => '<div class="set-row"><span class="set-k">' + esc(k) + '</span><span class="set-v">' + esc(v) + '</span></div>';
+    return tiles;
+  }
+
+  function settingsAdminAccountsHtml(user, usersD, isAdmin) {
     // 账号管理：只有管理员才渲染（服务端同样只允许管理员调用 /api/v1/users 相关接口）
     let adminHtml = '';
     if (isAdmin) {
@@ -3475,6 +3505,13 @@
         + '<button type="button" class="set-btn" id="newUserAdd"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>新增账号</span></button></div></div></div>';
     }
 
+    return adminHtml;
+  }
+
+  function settingsAdminCardsHtml(isAdmin, p, dirList, sts, st, en, castD, tlsD) {
+    const dirHtml = settingsDirHtml(dirList);
+    const tiles = settingsTilesHtml(sts);
+    const segs = BITRATES.map((b) => '<button type="button" class="seg-b" data-bitrate="' + b + '" aria-pressed="' + (p.bitrate === b) + '">' + b + '</button>').join('');
     // 非管理员：设置页只有「账号」与「关于」两张卡片；播放偏好、曲库、歌词封面补全、小爱音箱属于管理员设置
     let adminCards = '';
     if (isAdmin) {
@@ -3512,34 +3549,10 @@
       + tlsCardHtml(tlsD);
     }
 
-    $('content').innerHTML = '<section class="view" id="view-settings">'
-      + '<div class="set-head"><h1>设置</h1><p>' + (isAdmin ? '账号、播放偏好、曲库与本地服务信息' : '账号与关于') + '</p></div>'
-      + '<div class="set">'
+    return adminCards;
+  }
 
-      + '<section class="set-card" aria-labelledby="setHAccount"><div class="set-h"><h2 id="setHAccount">账号</h2><span class="s">' + (isAdmin ? (user.isOwner ? '最高权限管理员：可新增和管理账号' : '可新增账号、管理普通用户') : '每个人都可以设置自己的头像和昵称') + '</span></div><div class="set-list">'
-      + '<div class="set-row"><div class="set-profile">' + avatarHtml(user, 'set-av')
-      + '<div class="set-profile-info"><div class="set-profile-row">'
-      + '<input id="setNickname" class="set-input" type="text" maxlength="24" value="' + esc(userDisplayName(user)) + '" placeholder="昵称" aria-label="昵称" autocomplete="off">'
-      + '<button type="button" class="set-btn" id="setNickSave"><span>保存昵称</span></button></div>'
-      + '<span class="set-profile-role">@' + esc(user.username || '未登录') + ' · ' + esc(role) + ' · 已收藏 ' + fmtNum(favCount) + ' 首</span></div>'
-      + '<div class="v"><button type="button" class="set-btn" id="setAvatarPick"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>' + (user.avatar ? '更换头像' : '设置头像') + '</span></button>'
-      + (user.avatar ? '<button type="button" class="set-btn" id="setAvatarClear"><span>移除头像</span></button>' : '')
-      + '<button type="button" class="set-btn" id="setLogout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button></div>'
-      + '<input type="file" id="setAvatarFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></div></div>'
-      + adminHtml
-      + '</div></section>'
-
-      + adminCards
-
-      + '<section class="set-card" aria-labelledby="setHAbout"><div class="set-h"><h2 id="setHAbout">关于</h2></div><div class="set-list">'
-      + kv('服务端', health ? ('青柠音乐服务端 ' + health.version) : '未连接')
-      + kv('接口', '/api/v1')
-      + kv('转码', health && health.transcode ? '已启用（服务端 ffmpeg）' : '未启用')
-      + kv('字体', 'Poppins · JetBrains Mono（SIL OFL 1.1）')
-      + '</div></section>'
-
-      + '</div></section>';
-
+  function bindSettingsEvents(castD) {
     // 音乐目录：添加 / 移除（服务端立即生效并自动重扫，无需重启）
     const dirInput = $('setDirInput');
     const dirAdd = $('setDirAdd');
@@ -3714,6 +3727,48 @@
     if (er) er.addEventListener('click', startEnrich);
     const es = $('setEnrichStop');
     if (es) es.addEventListener('click', cancelEnrich);
+  }
+
+  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD) {
+    const user = (me && me.user) || state.user || {};
+    const isAdmin = !!user.isAdmin;
+    const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
+    const p = state.prefs;
+    const sts = stats || state.stats || {};
+    const role = user.isAdmin ? '管理员' : '普通用户';
+    const favCount = (me && typeof me.favoriteCount === 'number') ? me.favoriteCount : state.favs.size;
+    const kv = (k, v) => '<div class="set-row"><span class="set-k">' + esc(k) + '</span><span class="set-v">' + esc(v) + '</span></div>';
+    const adminHtml = isAdmin ? settingsAdminAccountsHtml(user, usersD, isAdmin) : '';
+    const adminCards = isAdmin ? settingsAdminCardsHtml(isAdmin, p, dirList, sts, st, en, castD, tlsD) : '';
+    $('content').innerHTML = '<section class="view" id="view-settings">'
+      + '<div class="set-head"><h1>设置</h1><p>' + (isAdmin ? '账号、播放偏好、曲库与本地服务信息' : '账号与关于') + '</p></div>'
+      + '<div class="set">'
+
+      + '<section class="set-card" aria-labelledby="setHAccount"><div class="set-h"><h2 id="setHAccount">账号</h2><span class="s">' + (isAdmin ? (user.isOwner ? '最高权限管理员：可新增和管理账号' : '可新增账号、管理普通用户') : '每个人都可以设置自己的头像和昵称') + '</span></div><div class="set-list">'
+      + '<div class="set-row"><div class="set-profile">' + avatarHtml(user, 'set-av')
+      + '<div class="set-profile-info"><div class="set-profile-row">'
+      + '<input id="setNickname" class="set-input" type="text" maxlength="24" value="' + esc(userDisplayName(user)) + '" placeholder="昵称" aria-label="昵称" autocomplete="off">'
+      + '<button type="button" class="set-btn" id="setNickSave"><span>保存昵称</span></button></div>'
+      + '<span class="set-profile-role">@' + esc(user.username || '未登录') + ' · ' + esc(role) + ' · 已收藏 ' + fmtNum(favCount) + ' 首</span></div>'
+      + '<div class="v"><button type="button" class="set-btn" id="setAvatarPick"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>' + (user.avatar ? '更换头像' : '设置头像') + '</span></button>'
+      + (user.avatar ? '<button type="button" class="set-btn" id="setAvatarClear"><span>移除头像</span></button>' : '')
+      + '<button type="button" class="set-btn" id="setLogout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button></div>'
+      + '<input type="file" id="setAvatarFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></div></div>'
+      + adminHtml
+      + '</div></section>'
+
+      + adminCards
+
+      + '<section class="set-card" aria-labelledby="setHAbout"><div class="set-h"><h2 id="setHAbout">关于</h2></div><div class="set-list">'
+      + kv('服务端', health ? ('青柠音乐服务端 ' + health.version) : '未连接')
+      + kv('接口', '/api/v1')
+      + kv('转码', health && health.transcode ? '已启用（服务端 ffmpeg）' : '未启用')
+      + kv('字体', 'Poppins · JetBrains Mono（SIL OFL 1.1）')
+      + '</div></section>'
+
+      + '</div></section>';
+
+    bindSettingsEvents(castD);
     syncVolumeUi();
     paintSetScan(st);
     paintSetEnrich(en);

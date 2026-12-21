@@ -1192,60 +1192,10 @@ async fn qr_long_poll(poll_url: &str, ua: &str, wait_ms: u64) -> Result<LongPoll
     Ok(LongPoll::Done(uid, cuser, pt))
 }
 
-/// 用 passToken 静默续期 serviceToken
+/// 用 passToken 静默续期 serviceToken（持锁版本：登录 / 设备列表路径用；网络调用见 refresh_pass_token_remote）
 async fn refresh_with_pass_token(g: &mut XiaomiState, seed: &str, ua: &str) -> bool {
     let Some(sess) = g.session.clone() else { return false };
-    if sess.pass_token.is_empty() {
-        return false;
-    }
-    let account = account_base();
-    let mut jar: HashMap<String, String> = HashMap::new();
-    jar.insert("passToken".into(), sess.pass_token.clone());
-    jar.insert("userId".into(), sess.user_id.clone());
-    jar.insert("deviceId".into(), seed.to_string());
-    jar.insert("sdkVersion".into(), SDK_VERSION.into());
-    let Ok(r1) = http()
-        .get(format!("{account}/pass/serviceLogin?sid={SID}&_json=true"))
-        .header(reqwest::header::USER_AGENT, ua)
-        .header(reqwest::header::COOKIE, cookie_header(&jar))
-        .send()
-        .await
-    else {
-        return false;
-    };
-    collect_cookies(r1.headers(), &mut jar);
-    let Ok(raw1) = r1.text().await else { return false };
-    let j1: Value = serde_json::from_str(strip_xiaomi_prefix(&raw1)).unwrap_or_else(|_| json!({}));
-    let loc = j1["location"].as_str().unwrap_or("").trim().to_string();
-    if j1["code"].as_i64().unwrap_or(0) != 0 || loc.is_empty() {
-        return false;
-    }
-    let nonce = extract_big_nonce(&raw1)
-        .or_else(|| j1["nonce"].as_str().map(|s| s.to_string()))
-        .or_else(|| j1["nonce"].as_i64().map(|n| n.to_string()))
-        .unwrap_or_default();
-    let ssecurity = j1["ssecurity"].as_str().unwrap_or("").to_string();
-    if nonce.is_empty() || ssecurity.is_empty() {
-        return false;
-    }
-    let cs = client_sign(&nonce, &ssecurity);
-    let sep = if loc.contains('?') { '&' } else { '?' };
-    let final_url = format!("{loc}{sep}_userIdNeedEncrypt=true&clientSign={}", percent_encode(&cs));
-    if follow_redirects(ua, &mut jar, &final_url, 10).await.is_err() {
-        return false;
-    }
-    let Some(service_token) = jar.get("serviceToken").cloned() else { return false };
-    if service_token.is_empty() {
-        return false;
-    }
-    let new_sess = MinaSession {
-        user_id: if sess.user_id.is_empty() { jar.get("userId").cloned().unwrap_or_default() } else { sess.user_id.clone() },
-        pass_token: jar.get("passToken").cloned().filter(|s| !s.is_empty()).unwrap_or(sess.pass_token.clone()),
-        service_token,
-        ssecurity,
-        obtained_at: now_ms(),
-        account: sess.account.clone(),
-    };
+    let Some(new_sess) = refresh_pass_token_remote(seed, ua, &sess).await else { return false };
     g.session = Some(new_sess);
     let _ = g.save_session();
     tracing::info!("小爱音箱：serviceToken 已通过 passToken 续期");
@@ -1371,65 +1321,8 @@ async fn devices_inner(g: &mut XiaomiState) -> Result<Vec<XiaomiDevice>, String>
             }
             return Err(format!("设备列表获取失败：{}", if msg.is_empty() { "小米接口返回异常".to_string() } else { msg.to_string() }));
         }
-        let mut out = Vec::new();
-        for d in body["data"].as_array().cloned().unwrap_or_default() {
-            let s = |v: &str| d[v].as_str().unwrap_or("").trim().to_string();
-            let device_id = {
-                let x = s("deviceID");
-                if x.is_empty() { s("deviceId") } else { x }
-            };
-            if device_id.is_empty() {
-                continue;
-            }
-            let name = {
-                let x = s("name");
-                if x.is_empty() { s("alias") } else { x }
-            };
-            let alias = {
-                let x = s("alias");
-                if x.is_empty() { name.clone() } else { x }
-            };
-            let hardware = {
-                let x = s("hardware");
-                if x.is_empty() { s("model") } else { x }
-            };
-            let mut miot_did = s("miotDID");
-            if miot_did.is_empty() {
-                miot_did = s("miot_did");
-            }
-            out.push(XiaomiDevice {
-                device_id,
-                name: if name.is_empty() { "未知设备".into() } else { name },
-                alias,
-                model: s("model"),
-                hardware,
-                miot_did,
-                presence: {
-                    let p = s("presence");
-                    if p.is_empty() { "unknown".into() } else { p }
-                },
-                ip: s("ip"),
-            });
-        }
-        return Ok(out);
+        return Ok(parse_devices(&body));
     }
-}
-
-/// 确保选中了一台音箱：没选过就自动挑（在线 L17A → 在线 → 第一台）并写回配置
-async fn ensure_device_inner(g: &mut XiaomiState) -> Result<XiaomiDevice, String> {
-    if !g.cfg.device_id.trim().is_empty() {
-        return Ok(XiaomiDevice {
-            device_id: g.cfg.device_id.clone(),
-            name: g.cfg.device_name.clone(),
-            alias: g.cfg.device_name.clone(),
-            model: g.cfg.device_model.clone(),
-            hardware: g.cfg.device_model.clone(),
-            miot_did: String::new(),
-            presence: String::new(),
-            ip: String::new(),
-        });
-    }
-    pick_device_inner(g, true).await
 }
 
 async fn pick_device_inner(g: &mut XiaomiState, persist: bool) -> Result<XiaomiDevice, String> {
@@ -1455,11 +1348,14 @@ async fn pick_device_inner(g: &mut XiaomiState, persist: bool) -> Result<XiaomiD
 }
 
 pub async fn list_devices(st: &AppState) -> Result<Vec<XiaomiDevice>, String> {
-    let mut g = st.xiaomi.lock().await;
-    if !g.configured() {
-        return Err("还没有绑定小米账号".into());
+    {
+        let g = st.xiaomi.lock().await;
+        if !g.configured() {
+            return Err("还没有绑定小米账号".into());
+        }
     }
-    devices_inner(&mut g).await
+    let _op = CAST_OP.lock().await;
+    devices_remote(st).await
 }
 
 /// 选择目标音箱（deviceId 必须存在于当前账号的设备列表里）
@@ -1468,11 +1364,12 @@ pub async fn select_device(st: &AppState, device_id: &str) -> Result<XiaomiDevic
     if device_id.is_empty() {
         return Err("缺少 deviceId".into());
     }
-    let mut g = st.xiaomi.lock().await;
-    let devices = devices_inner(&mut g).await?;
+    let _op = CAST_OP.lock().await;
+    let devices = devices_remote(st).await?;
     let Some(d) = devices.into_iter().find(|d| d.device_id == device_id) else {
         return Err("设备列表里没有这台音箱，请刷新后重试".into());
     };
+    let mut g = st.xiaomi.lock().await;
     g.cfg.device_id = d.device_id.clone();
     g.cfg.device_name = d.name.clone();
     g.cfg.device_model = d.hardware.clone();
@@ -1485,16 +1382,138 @@ fn uses_music_api(hardware: &str) -> bool {
     !h.is_empty() && MUSIC_API_MODELS.iter().any(|m| m.eq_ignore_ascii_case(h))
 }
 
-async fn ubus_inner(g: &mut XiaomiState, method: &str, ubus_path: &str, message: Value) -> Result<Value, String> {
+fn value_to_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+// ---------------------------------------------------------------- 锁外网络调用（流转控制热路径）
+
+/// 控制类操作的串行闸门：push / pause / resume / stop / volume / live / check 之间互斥，
+/// 但不会阻塞 snapshot / get_media / 占用状态轮询（它们只短暂拿 state 锁）。
+static CAST_OP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// 用 passToken 静默续期（纯网络，不碰状态）：成功返回新会话
+async fn refresh_pass_token_remote(seed: &str, ua: &str, sess: &MinaSession) -> Option<MinaSession> {
+    if sess.pass_token.is_empty() {
+        return None;
+    }
+    let account = account_base();
+    let mut jar: HashMap<String, String> = HashMap::new();
+    jar.insert("passToken".into(), sess.pass_token.clone());
+    jar.insert("userId".into(), sess.user_id.clone());
+    jar.insert("deviceId".into(), seed.to_string());
+    jar.insert("sdkVersion".into(), SDK_VERSION.into());
+    let r1 = http()
+        .get(format!("{account}/pass/serviceLogin?sid={SID}&_json=true"))
+        .header(reqwest::header::USER_AGENT, ua)
+        .header(reqwest::header::COOKIE, cookie_header(&jar))
+        .send()
+        .await
+        .ok()?;
+    collect_cookies(r1.headers(), &mut jar);
+    let raw1 = r1.text().await.ok()?;
+    let j1: Value = serde_json::from_str(strip_xiaomi_prefix(&raw1)).unwrap_or_else(|_| json!({}));
+    let loc = j1["location"].as_str().unwrap_or("").trim().to_string();
+    if j1["code"].as_i64().unwrap_or(0) != 0 || loc.is_empty() {
+        return None;
+    }
+    let nonce = extract_big_nonce(&raw1)
+        .or_else(|| j1["nonce"].as_str().map(|s| s.to_string()))
+        .or_else(|| j1["nonce"].as_i64().map(|n| n.to_string()))
+        .unwrap_or_default();
+    let ssecurity = j1["ssecurity"].as_str().unwrap_or("").to_string();
+    if nonce.is_empty() || ssecurity.is_empty() {
+        return None;
+    }
+    let cs = client_sign(&nonce, &ssecurity);
+    let sep = if loc.contains('?') { '&' } else { '?' };
+    let final_url = format!("{loc}{sep}_userIdNeedEncrypt=true&clientSign={}", percent_encode(&cs));
+    follow_redirects(ua, &mut jar, &final_url, 10).await.ok()?;
+    let service_token = jar.get("serviceToken").cloned()?;
+    if service_token.is_empty() {
+        return None;
+    }
+    Some(MinaSession {
+        user_id: if sess.user_id.is_empty() { jar.get("userId").cloned().unwrap_or_default() } else { sess.user_id.clone() },
+        pass_token: jar.get("passToken").cloned().filter(|s| !s.is_empty()).unwrap_or(sess.pass_token.clone()),
+        service_token,
+        ssecurity,
+        obtained_at: now_ms(),
+        account: sess.account.clone(),
+    })
+}
+
+/// 确保有可用的 serviceToken：未过期直接用；过期先在锁外做 passToken 续期；再不行才持锁用账号密码重登（极少发生）
+async fn ensure_token(st: &AppState) -> Result<MinaSession, String> {
+    let (session, seed, user, pass, login_mode) = {
+        let mut g = st.xiaomi.lock().await;
+        if let Some(s) = &g.session {
+            if !s.service_token.is_empty() && now_ms() - s.obtained_at < TOKEN_LIFETIME_MS - TOKEN_REFRESH_MARGIN_MS {
+                return Ok(s.clone());
+            }
+        }
+        let seed = g.seed();
+        (g.session.clone(), seed, g.cfg.username.clone(), g.cfg.password.clone(), g.cfg.login_mode.clone())
+    };
+    if let Some(sess) = &session {
+        if let Some(new_sess) = refresh_pass_token_remote(&seed, &ua_for(&seed), sess).await {
+            let mut g = st.xiaomi.lock().await;
+            g.session = Some(new_sess.clone());
+            let _ = g.save_session();
+            tracing::info!("小爱音箱：serviceToken 已通过 passToken 续期");
+            return Ok(new_sess);
+        }
+    }
+    let mut g = st.xiaomi.lock().await;
+    // 等锁期间别的请求可能已经续期成功
+    if let Some(s) = &g.session {
+        if !s.service_token.is_empty() && now_ms() - s.obtained_at < TOKEN_LIFETIME_MS - TOKEN_REFRESH_MARGIN_MS {
+            return Ok(s.clone());
+        }
+    }
+    if user.is_empty() || pass.is_empty() {
+        let hint = if login_mode == "qr" { "请到「设置 → 小爱音箱」重新扫码登录" } else { "请到「设置 → 小爱音箱」重新登录" };
+        return Err(format!("小米账号登录已失效，{hint}"));
+    }
+    match login_inner(&mut g, &user, &pass, None).await? {
+        LoginResult::Ok => g.session.clone().ok_or_else(|| "小米账号登录失败".to_string()),
+        LoginResult::Captcha { .. } => Err("小米账号登录需要图形验证码，请到「设置 → 小爱音箱」重新登录".into()),
+        LoginResult::Verify { .. } => Err("小米账号登录需要短信/邮箱二次验证，请到「设置 → 小爱音箱」重新登录".into()),
+        LoginResult::Qr { .. } => Err("小米账号登录响应异常，请到「设置 → 小爱音箱」重新登录".into()),
+    }
+}
+
+/// 确保选好了目标音箱（没选过时持锁走一次自动挑选，仅首次绑定后发生）
+async fn ensure_device(st: &AppState) -> Result<(), String> {
+    let need = {
+        let g = st.xiaomi.lock().await;
+        g.cfg.device_id.trim().is_empty()
+    };
+    if need {
+        let mut g = st.xiaomi.lock().await;
+        if g.cfg.device_id.trim().is_empty() {
+            pick_device_inner(&mut g, true).await?;
+        }
+    }
+    Ok(())
+}
+
+/// UBus 调用（网络在锁外）：每次只短暂持锁读取凭据 / 设备 ID；凭据失效时续期或重登后重试一次
+async fn ubus_remote(st: &AppState, method: &str, ubus_path: &str, message: Value) -> Result<Value, String> {
     let msg_json = message.to_string();
     let mut last_err = String::new();
-    // 凭据失效（serviceToken 过期 / 云端重启后失效）时静默续期或重登一次再试
     for attempt in 0..2 {
-        let _ = ensure_device_inner(g).await?;
-        let sess = ensure_token_inner(g).await?;
-        let seed = g.seed();
+        ensure_device(st).await?;
+        let sess = ensure_token(st).await?;
+        let (seed, device_id) = {
+            let g = st.xiaomi.lock().await;
+            (g.cfg.device_seed.clone(), g.cfg.device_id.clone())
+        };
         let ua = ua_for(&seed);
-        let device_id = g.cfg.device_id.clone();
         let body = format!(
             "deviceId={}&method={}&path={}&message={}&requestId={}",
             percent_encode(&device_id),
@@ -1519,7 +1538,8 @@ async fn ubus_inner(g: &mut XiaomiState, method: &str, ubus_path: &str, message:
             let msg = out["message"].as_str().unwrap_or("");
             last_err = format!("ubus {method} 云端未受理：{}", if msg.is_empty() { format!("HTTP {status}") } else { msg.to_string() });
             if attempt == 0 && is_auth_error(status, msg) {
-                mark_session_stale(g);
+                let mut g = st.xiaomi.lock().await;
+                mark_session_stale(&mut g);
                 continue;
             }
             return Err(last_err);
@@ -1534,18 +1554,14 @@ async fn ubus_inner(g: &mut XiaomiState, method: &str, ubus_path: &str, message:
     Err(last_err)
 }
 
-fn value_to_string(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
-        _ => String::new(),
-    }
-}
-
-/// 推流：触屏型号走 player_play_music（Music API），失败回退 player_play_url
-async fn play_url_inner(g: &mut XiaomiState, url: &str) -> Result<(), String> {
-    let _ = ensure_device_inner(g).await?;
-    if uses_music_api(&g.cfg.device_model) {
+/// 推流（锁外网络）：触屏型号走 player_play_music（Music API），失败回退 player_play_url
+async fn play_url_remote(st: &AppState, url: &str) -> Result<(), String> {
+    ensure_device(st).await?;
+    let model = {
+        let g = st.xiaomi.lock().await;
+        g.cfg.device_model.clone()
+    };
+    if uses_music_api(&model) {
         let music = json!({
             "payload": {
                 "audio_type": "",
@@ -1562,18 +1578,18 @@ async fn play_url_inner(g: &mut XiaomiState, url: &str) -> Result<(), String> {
         })
         .to_string();
         let msg = json!({ "startaudioid": OUR_AUDIO_ID, "music": music });
-        match ubus_inner(g, "player_play_music", "mediaplayer", msg).await {
+        match ubus_remote(st, "player_play_music", "mediaplayer", msg).await {
             Ok(_) => return Ok(()),
             Err(e) => tracing::warn!("小爱音箱：player_play_music 失败（{e}），回退 player_play_url"),
         }
     }
-    ubus_inner(g, "player_play_url", "mediaplayer", json!({ "url": url, "type": 2, "media": "app_ios" }))
+    ubus_remote(st, "player_play_url", "mediaplayer", json!({ "url": url, "type": 2, "media": "app_ios" }))
         .await
         .map(|_| ())
 }
 
-async fn status_inner(g: &mut XiaomiState) -> Result<CastStatusInfo, String> {
-    let data = ubus_inner(g, "player_get_play_status", "mediaplayer", json!({})).await?;
+async fn status_remote(st: &AppState) -> Result<CastStatusInfo, String> {
+    let data = ubus_remote(st, "player_get_play_status", "mediaplayer", json!({})).await?;
     let info: Value = match data.get("info") {
         Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
         Some(v) => v.clone(),
@@ -1585,10 +1601,105 @@ async fn status_inner(g: &mut XiaomiState) -> Result<CastStatusInfo, String> {
     let audio_id = detail.get("audio_id").map(value_to_string).unwrap_or_default();
     let position_ms = detail["position"].as_i64().unwrap_or(0);
     let duration_ms = detail["duration"].as_i64().unwrap_or(0);
+    let has_last_cast = {
+        let g = st.xiaomi.lock().await;
+        g.last_cast.is_some()
+    };
     // 识别「音箱在播我们的流」：触屏型号会回报哨兵 audio_id；部分型号走 player_play_url 时 audio_id 为空，
     // 这时只要正在播放/暂停且我们刚推过流，也算我们的（避免把其它来源误判成我们的；暂停态也要认出来，播放器才能同步显示「已暂停」）
-    let is_ours = audio_id == OUR_AUDIO_ID || (audio_id.is_empty() && (status == 1 || status == 2) && g.last_cast.is_some());
+    let is_ours = audio_id == OUR_AUDIO_ID || (audio_id.is_empty() && (status == 1 || status == 2) && has_last_cast);
     Ok(CastStatusInfo { status, playing: status == 1, volume, audio_id, is_ours, position_ms, duration_ms })
+}
+
+async fn player_op_remote(st: &AppState, action: &str) -> Result<Value, String> {
+    ubus_remote(st, "player_play_operation", "mediaplayer", json!({ "action": action, "media": "app_ios" })).await
+}
+
+/// 解析 device_list 响应里的设备数组（锁内 / 锁外两条路径共用）
+fn parse_devices(body: &Value) -> Vec<XiaomiDevice> {
+    let mut out = Vec::new();
+    for d in body["data"].as_array().cloned().unwrap_or_default() {
+        let s = |v: &str| d[v].as_str().unwrap_or("").trim().to_string();
+        let device_id = {
+            let x = s("deviceID");
+            if x.is_empty() { s("deviceId") } else { x }
+        };
+        if device_id.is_empty() {
+            continue;
+        }
+        let name = {
+            let x = s("name");
+            if x.is_empty() { s("alias") } else { x }
+        };
+        let alias = {
+            let x = s("alias");
+            if x.is_empty() { name.clone() } else { x }
+        };
+        let hardware = {
+            let x = s("hardware");
+            if x.is_empty() { s("model") } else { x }
+        };
+        let mut miot_did = s("miotDID");
+        if miot_did.is_empty() {
+            miot_did = s("miot_did");
+        }
+        out.push(XiaomiDevice {
+            device_id,
+            name: if name.is_empty() { "未知设备".into() } else { name },
+            alias,
+            model: s("model"),
+            hardware,
+            miot_did,
+            presence: {
+                let p = s("presence");
+                if p.is_empty() { "unknown".into() } else { p }
+            },
+            ip: s("ip"),
+        });
+    }
+    out
+}
+
+/// 设备列表（锁外网络）：设置页刷新设备 / 选择目标音箱用
+async fn devices_remote(st: &AppState) -> Result<Vec<XiaomiDevice>, String> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let sess = ensure_token(st).await?;
+        let seed = {
+            let g = st.xiaomi.lock().await;
+            g.cfg.device_seed.clone()
+        };
+        let ua = ua_for(&seed);
+        let url = format!("{}/admin/v2/device_list?master=1&requestId={}", api_base(), request_id());
+        let r = http()
+            .get(&url)
+            .header(reqwest::header::USER_AGENT, &ua)
+            .header(reqwest::header::COOKIE, api_cookie(&sess))
+            .send()
+            .await
+            .map_err(|e| format!("连接小米设备服务失败：{e}"))?;
+        let status = r.status().as_u16();
+        if status == 401 {
+            if attempt == 1 {
+                let mut g = st.xiaomi.lock().await;
+                mark_session_stale(&mut g);
+                continue;
+            }
+            return Err("小米设备服务返回 401（登录已失效），请到设置里重新登录".into());
+        }
+        let body: Value = r.json().await.map_err(|e| format!("设备列表解析失败：{e}"))?;
+        if body["code"].as_i64().unwrap_or(-1) != 0 {
+            let msg = body["message"].as_str().unwrap_or("");
+            if attempt == 1 && is_auth_error(status, msg) {
+                let mut g = st.xiaomi.lock().await;
+                mark_session_stale(&mut g);
+                continue;
+            }
+            return Err(format!("设备列表获取失败：{}", if msg.is_empty() { "小米接口返回异常".to_string() } else { msg.to_string() }));
+        }
+        return Ok(parse_devices(&body));
+    }
 }
 
 // ---------------------------------------------------------------- 流转媒体（签发拉流令牌 / 转码缓存）
@@ -1714,6 +1825,9 @@ pub async fn ensure_media_ready(st: &AppState, media: &CastMedia) -> Result<(), 
     }
     cmd.arg(&out);
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+    let Some(_permit) = crate::state::ffmpeg_permit(20).await else {
+        return Err("转码任务繁忙，请稍后重试".into());
+    };
     let fut = cmd.output();
     match tokio::time::timeout(Duration::from_secs(120), fut).await {
         Ok(Ok(o)) if o.status.success() && tokio::fs::metadata(&out).await.map(|m| m.len() > 1024).unwrap_or(false) => {
@@ -1760,7 +1874,13 @@ pub async fn audio_path(st: &AppState, media: &CastMedia) -> Result<PathBuf, Str
 /// 断点续播片段：按 `from_ms` 从曲目中间起生成可播放文件并缓存在 cast_cache 下。
 /// 直通 mp3/flac 用流拷贝（秒出，几乎无损）；无损转码目标（如 ALAC 缓存的 FLAC）用 FLAC 编码；其余（m4a 等）转 MP3 192k。
 pub async fn resume_clip_for(st: &AppState, media: &CastMedia, from_ms: i64) -> Result<(PathBuf, String), String> {
-    let from_ms = from_ms.max(0);
+    // 偏移量夹到 [0, 时长) 并取整到秒：缓存文件名数量有界（每首最多「时长秒数」个片段），不会被任意毫秒值刷爆
+    let from_ms = if media.duration_ms > 0 {
+        from_ms.clamp(0, (media.duration_ms - 300).max(0))
+    } else {
+        from_ms.max(0)
+    };
+    let from_ms = from_ms / 1000 * 1000;
     let out_fmt = if media.transcode {
         if media.format == "flac" { "flac" } else { "mp3" }
     } else if media.format == "mp3" || media.format == "flac" {
@@ -1791,6 +1911,9 @@ pub async fn resume_clip_for(st: &AppState, media: &CastMedia, from_ms: i64) -> 
     }
     cmd.arg(&out_s);
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+    let Some(_permit) = crate::state::ffmpeg_permit(20).await else {
+        return Err("转码任务繁忙，请稍后重试".into());
+    };
     let fut = cmd.output();
     match tokio::time::timeout(Duration::from_secs(120), fut).await {
         Ok(Ok(o)) if o.status.success() && tokio::fs::metadata(&out).await.map(|m| m.len() > 512).unwrap_or(false) => {
@@ -1816,14 +1939,9 @@ pub async fn resume_clip_for(st: &AppState, media: &CastMedia, from_ms: i64) -> 
 
 // ---------------------------------------------------------------- 对外地址（音箱访问本服务用）
 
-pub fn detect_lan_ip() -> Option<String> {
-    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    sock.connect("8.8.8.8:80").ok()?;
-    sock.local_addr().ok().map(|a| a.ip().to_string())
-}
-
-/// 音箱拉流地址：配置了覆盖地址优先；否则用前端访问时的 Host（非 localhost 时）；再否则取本机局域网 IP + 监听端口
-pub async fn public_base(st: &AppState, host: Option<&str>) -> String {
+/// 音箱拉流地址：手动配置的覆盖地址最高优先；否则用服务端自己枚举出的第一个局域网地址 + 监听端口。
+/// 不再取请求 Host（外网用域名打开页面时音箱在局域网里拉公网域名可能绕 NAT 回流不通），也不探测外网（8.8.8.8）。
+pub async fn public_base(st: &AppState) -> String {
     let override_base = {
         let g = st.xiaomi.lock().await;
         g.cfg.cast_base.trim().trim_end_matches('/').to_string()
@@ -1831,16 +1949,11 @@ pub async fn public_base(st: &AppState, host: Option<&str>) -> String {
     if !override_base.is_empty() {
         return override_base;
     }
-    if let Some(h) = host {
-        let h = h.trim();
-        let hostname = h.split(':').next().unwrap_or("");
-        if !h.is_empty() && !matches!(hostname, "localhost" | "127.0.0.1" | "[::1]" | "::1") {
-            return format!("http://{h}");
-        }
+    if let Some(ep) = crate::network::lan_endpoints(st.net.port).into_iter().next() {
+        return ep.url;
     }
-    let ip = detect_lan_ip().unwrap_or_else(|| "127.0.0.1".into());
     let port = st.cfg.bind.rsplit(':').next().unwrap_or("58300").trim().to_string();
-    format!("http://{ip}:{port}")
+    format!("http://127.0.0.1:{port}")
 }
 
 // ---------------------------------------------------------------- 控制与状态
@@ -1884,25 +1997,36 @@ fn ensure_control(g: &XiaomiState, user_id: &str, is_admin: bool) -> Result<(), 
 /// 推送前校验：被他人占用时返回占用者名称。本地判定占用已陈旧时实时探测一次音箱，
 /// 确认已经没在播/暂停我们的流（占用者页面关了/提前停了）就回收占用并放行。
 pub async fn check_cast_available(st: &AppState, user_id: &str) -> Result<(), String> {
-    let mut g = st.xiaomi.lock().await;
-    if !g.configured() && !g.logged_in() {
-        return Err("还没有绑定小米账号，请到「设置 → 小爱音箱」登录".into());
-    }
-    let Some(owner) = g.active_owner() else {
-        g.cast_owner = None;
-        return Ok(());
+    let _op = CAST_OP.lock().await;
+    let owner = {
+        let mut g = st.xiaomi.lock().await;
+        if !g.configured() && !g.logged_in() {
+            return Err("还没有绑定小米账号，请到「设置 → 小爱音箱」登录".into());
+        }
+        let owner = g.active_owner();
+        if owner.is_none() {
+            g.cast_owner = None;
+            return Ok(());
+        }
+        owner
     };
+    let owner = owner.unwrap();
     if owner.user_id == user_id {
         return Ok(());
     }
     if now_ms() - owner.last_seen_ms > CAST_HEARTBEAT_MS {
         // 心跳断了（例如占用者关了页面）：实时看一眼音箱；探测失败时保守一点按仍被占用处理
-        let still_ours = match status_inner(&mut g).await {
+        let still_ours = match status_remote(st).await {
             Ok(s) => s.is_ours && (s.playing || s.status == 2),
             Err(_) => true,
         };
         if !still_ours {
-            g.cast_owner = None;
+            let mut g = st.xiaomi.lock().await;
+            // 只回收仍是同一个占用者的情况（防止清掉别人刚拿到的占用）
+            let same = g.cast_owner.as_ref().map(|o| o.user_id == owner.user_id && o.since_ms == owner.since_ms).unwrap_or(false);
+            if same {
+                g.cast_owner = None;
+            }
             tracing::info!("小爱音箱：占用者「{}」心跳已过期且音箱已空闲，自动释放占用", owner.name);
             return Ok(());
         }
@@ -1921,17 +2045,22 @@ pub async fn release_cast_owner(st: &AppState, user_id: &str) {
 
 /// 把一首已备好的媒体推给音箱：别人占用时拒绝；成功后 `user_id / user_name` 成为占用者（连续推送沿用原 since）
 pub async fn push_cast(st: &AppState, media: &CastMedia, url: &str, user_id: &str, user_name: &str) -> Result<PushOutcome, String> {
-    let mut g = st.xiaomi.lock().await;
-    if !g.configured() && !g.logged_in() {
-        return Err("还没有绑定小米账号，请到「设置 → 小爱音箱」登录".into());
-    }
-    if let Some(o) = g.active_owner() {
-        if o.user_id != user_id {
-            return Err(format!("小爱音箱正由「{}」推送中，等对方结束推送后再试", o.name));
+    let _op = CAST_OP.lock().await;
+    {
+        let g = st.xiaomi.lock().await;
+        if !g.configured() && !g.logged_in() {
+            return Err("还没有绑定小米账号，请到「设置 → 小爱音箱」登录".into());
+        }
+        if let Some(o) = g.active_owner() {
+            if o.user_id != user_id {
+                return Err(format!("小爱音箱正由「{}」推送中，等对方结束推送后再试", o.name));
+            }
         }
     }
-    play_url_inner(&mut g, url).await?;
+    // 网络推流在锁外进行，期间 snapshot / 占用状态读取不被阻塞；其它控制操作被 CAST_OP 串行化
+    play_url_remote(st, url).await?;
     let now = now_ms();
+    let mut g = st.xiaomi.lock().await;
     let device_name = if g.cfg.device_name.is_empty() { "小爱音箱".to_string() } else { g.cfg.device_name.clone() };
     let last = LastCast {
         track_id: media.track_id.clone(),
@@ -2064,15 +2193,19 @@ fn normalize_status(g: &mut XiaomiState, raw: CastStatusInfo) -> CastStatusInfo 
 /// ② 仍报播放但位置「先动过、随后 800ms 不动」→ 判为已暂停（soft_paused，仍回报播放的型号）；
 /// ③ 两次都不听话 → 对我们的流直接 pause+stop 把流停掉（halted），恢复时按 paused_ms 带偏移重推。
 pub async fn pause_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<CastStatusInfo, String> {
-    let mut g = st.xiaomi.lock().await;
-    ensure_control(&g, user_id, is_admin)?;
-    touch_owner(&mut g, user_id);
-    let Some(lc) = g.last_cast.clone() else {
-        return Err("小爱音箱当前没有正在流转的歌曲".into());
+    let _op = CAST_OP.lock().await;
+    let (lc, lc_vol) = {
+        let mut g = st.xiaomi.lock().await;
+        ensure_control(&g, user_id, is_admin)?;
+        touch_owner(&mut g, user_id);
+        let Some(lc) = g.last_cast.clone() else {
+            return Err("小爱音箱当前没有正在流转的歌曲".into());
+        };
+        let lc_vol = g.last_status.as_ref().map(|s| s.volume).unwrap_or(-1);
+        (lc, lc_vol)
     };
-    let lc_vol = g.last_status.as_ref().map(|s| s.volume).unwrap_or(-1);
     // 暂停前先读一次：记下位置（有的型号暂停后位置报 0），也用来判断「位置在不在动」
-    let before = status_inner(&mut g).await.ok();
+    let before = status_remote(st).await.ok();
     let before_pos = before.as_ref().and_then(|s| { let p = abs_pos(&lc, s.position_ms); if p > 0 { Some(p) } else { None } });
     let before_vol = before.as_ref().map(|s| s.volume).filter(|v| *v >= 0).unwrap_or(lc_vol);
     let estimate_pos = before_pos.unwrap_or_else(|| (now_ms() - lc.started_at).clamp(0, lc.duration_ms.max(0)));
@@ -2081,10 +2214,10 @@ pub async fn pause_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<
     let mut soft = false;
     let mut observed: Option<i64> = None;
     for attempt in 0..2 {
-        match player_op(&mut g, "pause").await {
+        match player_op_remote(st, "pause").await {
             Ok(_) => {
                 tokio::time::sleep(Duration::from_millis(350)).await;
-                match status_inner(&mut g).await {
+                match status_remote(st).await {
                     Ok(s) => {
                         let p = abs_pos(&lc, s.position_ms);
                         if p > 0 { observed = Some(p); }
@@ -2095,7 +2228,7 @@ pub async fn pause_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<
                                 if p > 0 && p != b {
                                     let pa = p;
                                     tokio::time::sleep(Duration::from_millis(800)).await;
-                                    match status_inner(&mut g).await {
+                                    match status_remote(st).await {
                                         Ok(s2) => {
                                             let p2 = abs_pos(&lc, s2.position_ms);
                                             if !s2.playing {
@@ -2121,12 +2254,13 @@ pub async fn pause_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<
 
     if paused_ok {
         let pos = observed.unwrap_or(estimate_pos).clamp(0, lc.duration_ms.max(0));
+        let out = CastStatusInfo { status: 2, playing: false, volume: before_vol, audio_id: String::new(), is_ours: true, position_ms: pos, duration_ms: lc.duration_ms };
+        let mut g = st.xiaomi.lock().await;
         if let Some(x) = &mut g.last_cast {
             x.paused_ms = pos;
             x.soft_paused = soft;
             x.halted = false;
         }
-        let out = CastStatusInfo { status: 2, playing: false, volume: before_vol, audio_id: String::new(), is_ours: true, position_ms: pos, duration_ms: lc.duration_ms };
         g.last_status = Some(out.clone());
         tracing::info!("小爱音箱：已暂停（{}，位置 {} ms）", if soft { "位置不动判定" } else { "状态确认" }, pos);
         return Ok(out);
@@ -2138,7 +2272,7 @@ pub async fn pause_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<
     let mut stopped = false;
     for round in 0..2 {
         for action in ["pause", "stop"] {
-            match player_op(&mut g, action).await {
+            match player_op_remote(st, action).await {
                 Ok(_) => any_ok = true,
                 Err(e) => halt_err = e,
             }
@@ -2148,7 +2282,7 @@ pub async fn pause_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<
         } else {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        if let Ok(s) = status_inner(&mut g).await {
+        if let Ok(s) = status_remote(st).await {
             if !s.playing { stopped = true; break; }
         }
     }
@@ -2156,12 +2290,13 @@ pub async fn pause_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<
         return Err(halt_err);
     }
     let pos = observed.unwrap_or(estimate_pos).clamp(0, lc.duration_ms.max(0));
+    let out = CastStatusInfo { status: 2, playing: false, volume: before_vol, audio_id: String::new(), is_ours: true, position_ms: pos, duration_ms: lc.duration_ms };
+    let mut g = st.xiaomi.lock().await;
     if let Some(x) = &mut g.last_cast {
         x.halted = true;
         x.soft_paused = false;
         x.paused_ms = pos;
     }
-    let out = CastStatusInfo { status: 2, playing: false, volume: before_vol, audio_id: String::new(), is_ours: true, position_ms: pos, duration_ms: lc.duration_ms };
     g.last_status = Some(out.clone());
     tracing::info!("小爱音箱：该型号不接受暂停，已停流并记为暂停在 {} ms（{}）", pos, if stopped { "已停住" } else { "已发停止指令" });
     Ok(out)
@@ -2173,29 +2308,33 @@ pub async fn pause_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<
 ///   并记录 offset_ms，让前端仍按整首歌的绝对进度显示；
 /// - 恢复后把 `started_at` 重设为「现在 - 恢复位置」，避免长暂停后预计结束时间/自动续播错乱。
 pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<CastStatusInfo, String> {
-    let mut g = st.xiaomi.lock().await;
-    ensure_control(&g, user_id, is_admin)?;
-    touch_owner(&mut g, user_id);
-    let Some(lc) = g.last_cast.clone() else {
-        return Err("小爱音箱当前没有正在流转的歌曲".into());
+    let _op = CAST_OP.lock().await;
+    let (lc, lc_vol) = {
+        let mut g = st.xiaomi.lock().await;
+        ensure_control(&g, user_id, is_admin)?;
+        touch_owner(&mut g, user_id);
+        let Some(lc) = g.last_cast.clone() else {
+            return Err("小爱音箱当前没有正在流转的歌曲".into());
+        };
+        let lc_vol = g.last_status.as_ref().map(|s| s.volume).unwrap_or(-1);
+        (lc, lc_vol)
     };
     let dur = lc.duration_ms.max(0);
     let resume_pos = lc.paused_ms.clamp(0, dur.saturating_sub(300).max(0));
-    let lc_vol = g.last_status.as_ref().map(|s| s.volume).unwrap_or(-1);
     let mut played = false;
     let mut play_pos = resume_pos;
     let mut attempted_play = false;
     if !lc.halted {
-        if player_op(&mut g, "play").await.is_ok() {
+        if player_op_remote(st, "play").await.is_ok() {
             attempted_play = true;
             tokio::time::sleep(Duration::from_millis(700)).await;
-            if let Ok(s1) = status_inner(&mut g).await {
+            if let Ok(s1) = status_remote(st).await {
                 if s1.playing {
                     let p1 = abs_pos(&lc, s1.position_ms);
                     // 有的型号「确认播放」但实际没动（软暂停后忽略 play / 状态一直报播放但位置冻结）：
                     // 隔 1.1 秒再看一次位置有没有前进，位置不动就不算恢复
                     tokio::time::sleep(Duration::from_millis(1100)).await;
-                    if let Ok(s2) = status_inner(&mut g).await {
+                    if let Ok(s2) = status_remote(st).await {
                         if s2.playing {
                             let p2 = abs_pos(&lc, s2.position_ms);
                             if p1 <= 0 && p2 <= 0 {
@@ -2215,30 +2354,39 @@ pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result
     if !played {
         // 被停流 / play 没生效 / 说在播但位置不动：把旧流停干净，再按暂停位置带偏移重推
         if attempted_play && lc.soft_paused {
-            let _ = player_op(&mut g, "pause").await;
-            let _ = player_op(&mut g, "stop").await;
+            let _ = player_op_remote(st, "pause").await;
+            let _ = player_op_remote(st, "stop").await;
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         let base_url = strip_from_param(&lc.url);
         let sep = if base_url.contains('?') { '&' } else { '?' };
         let push_url = format!("{base_url}{sep}from={resume_pos}");
-        play_url_inner(&mut g, &push_url).await?;
+        play_url_remote(st, &push_url).await?;
         play_pos = resume_pos;
-        if let Some(x) = &mut g.last_cast {
-            x.url = push_url;
-            x.offset_ms = resume_pos;
+        {
+            let mut g = st.xiaomi.lock().await;
+            if let Some(x) = &mut g.last_cast {
+                x.url = push_url;
+                x.offset_ms = resume_pos;
+            }
         }
         tokio::time::sleep(Duration::from_millis(600)).await;
     }
     let now = now_ms();
-    if let Some(x) = &mut g.last_cast {
-        x.started_at = now - play_pos;
-        x.halted = false;
-        x.soft_paused = false;
-        x.paused_ms = play_pos;
+    {
+        let mut g = st.xiaomi.lock().await;
+        if let Some(x) = &mut g.last_cast {
+            x.started_at = now - play_pos;
+            x.halted = false;
+            x.soft_paused = false;
+            x.paused_ms = play_pos;
+        }
     }
-    let mut out = match status_inner(&mut g).await {
-        Ok(raw) => normalize_status(&mut g, raw),
+    let mut out = match status_remote(st).await {
+        Ok(raw) => {
+            let mut g = st.xiaomi.lock().await;
+            normalize_status(&mut g, raw)
+        }
         Err(_) => CastStatusInfo { status: 1, playing: true, volume: lc_vol, audio_id: String::new(), is_ours: true, position_ms: play_pos, duration_ms: dur },
     };
     if !out.playing {
@@ -2260,25 +2408,27 @@ pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result
     if out.duration_ms <= 0 {
         out.duration_ms = dur;
     }
-    g.last_status = Some(out.clone());
+    {
+        let mut g = st.xiaomi.lock().await;
+        g.last_status = Some(out.clone());
+    }
     tracing::info!("小爱音箱：已恢复播放（{}，位置 {} ms）", if played { "位置确认继续播放" } else { "带偏移重推" }, play_pos);
     Ok(out)
-}
-
-async fn player_op(g: &mut XiaomiState, action: &str) -> Result<Value, String> {
-    ubus_inner(g, "player_play_operation", "mediaplayer", json!({ "action": action, "media": "app_ios" })).await
 }
 
 /// 停止：部分型号对单独 stop 无响应，按 TrackFerry 的做法连发两轮 pause + stop（中间 600ms）。
 /// 占用者本人取消会释放占用；管理员调用即「强制结束占用」。
 pub async fn stop_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<CastStatusInfo, String> {
-    let mut g = st.xiaomi.lock().await;
-    ensure_control(&g, user_id, is_admin)?;
+    let _op = CAST_OP.lock().await;
+    {
+        let g = st.xiaomi.lock().await;
+        ensure_control(&g, user_id, is_admin)?;
+    }
     let mut any_ok = false;
     let mut last_err = String::new();
     for round in 0..2 {
         for action in ["pause", "stop"] {
-            match player_op(&mut g, action).await {
+            match player_op_remote(st, action).await {
                 Ok(_) => any_ok = true,
                 Err(e) => last_err = e,
             }
@@ -2288,6 +2438,7 @@ pub async fn stop_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<C
         }
     }
     // 无论音箱是否全部应答，调用者（占用者/管理员）明确要求结束：释放占用，避免锁死
+    let mut g = st.xiaomi.lock().await;
     g.last_cast = None;
     g.cast_owner = None;
     if !any_ok && !last_err.is_empty() {
@@ -2300,10 +2451,14 @@ pub async fn stop_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<C
 
 pub async fn set_volume_cast(st: &AppState, volume: i64, user_id: &str, is_admin: bool) -> Result<i64, String> {
     let v = volume.clamp(0, 100);
+    let _op = CAST_OP.lock().await;
+    {
+        let mut g = st.xiaomi.lock().await;
+        ensure_control(&g, user_id, is_admin)?;
+        touch_owner(&mut g, user_id);
+    }
+    ubus_remote(st, "player_set_volume", "mediaplayer", json!({ "volume": v, "media": "app_ios" })).await?;
     let mut g = st.xiaomi.lock().await;
-    ensure_control(&g, user_id, is_admin)?;
-    touch_owner(&mut g, user_id);
-    ubus_inner(&mut g, "player_set_volume", "mediaplayer", json!({ "volume": v, "media": "app_ios" })).await?;
     if let Some(s) = &mut g.last_status {
         s.volume = v;
     }
@@ -2312,11 +2467,17 @@ pub async fn set_volume_cast(st: &AppState, volume: i64, user_id: &str, is_admin
 
 /// 实时探测音箱状态（云端调用）；同时刷新缓存的 last_status；占用者调用即刷新占用心跳
 pub async fn live_status(st: &AppState, viewer_id: &str) -> Result<Value, String> {
-    let mut g = st.xiaomi.lock().await;
-    if !g.configured() && !g.logged_in() {
-        return Err("还没有绑定小米账号".into());
+    let _op = CAST_OP.lock().await;
+    {
+        let mut g = st.xiaomi.lock().await;
+        if !g.configured() && !g.logged_in() {
+            return Err("还没有绑定小米账号".into());
+        }
+        // 占用者调用即刷新占用心跳（探测失败也算还在线）
+        touch_owner(&mut g, viewer_id);
     }
-    let raw = status_inner(&mut g).await?;
+    let raw = status_remote(st).await?;
+    let mut g = st.xiaomi.lock().await;
     let status = normalize_status(&mut g, raw);
     g.last_status = Some(status.clone());
     touch_owner(&mut g, viewer_id);

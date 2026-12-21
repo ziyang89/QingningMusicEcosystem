@@ -591,8 +591,8 @@ fn report_progress(state: &AppState, f: impl FnOnce(&mut ScanStatus)) {
     }
 }
 
-fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
-    let cfg = &state.cfg;
+/// 本次扫描的根目录（规范化、仅保留存在的目录）
+fn scan_roots(state: &AppState) -> Result<Vec<PathBuf>, String> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for d in &state.current_dirs() {
         if d.is_dir() {
@@ -604,16 +604,17 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
     if roots.is_empty() {
         return Err("没有可用的音乐目录：请用 --music-dirs 或 QN_MUSIC_DIRS 指定，且目录需存在".into());
     }
-    let root_strings: Vec<String> = roots.iter().map(|r| path_string(r)).collect();
-    let root_lower: Vec<String> = root_strings.iter().map(|s| s.to_ascii_lowercase()).collect();
+    Ok(roots)
+}
 
-    // 1) 收集音频文件（边遍历边回报进度：total_found / current）
+/// 阶段 1：遍历音乐目录收集音频文件（边遍历边回报进度）
+fn collect_entries(state: &AppState, roots: &[PathBuf]) -> Result<Vec<Entry>, String> {
     let mut entries: Vec<Entry> = Vec::new();
     report_progress(state, |st| {
         st.stage = "walk".into();
         st.message = "正在遍历音乐目录…".into();
     });
-    for root in &roots {
+    for root in roots {
         for e in WalkDir::new(root)
             .follow_links(false)
             .into_iter()
@@ -652,15 +653,12 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
             }
         }
     }
-    let total_found = entries.len() as i64;
-    tracing::info!("扫描：找到 {} 个音频文件（{} 个目录）", total_found, roots.len());
-    report_progress(state, |st| {
-        st.total_found = total_found;
-        st.current.clear();
-    });
+    Ok(entries)
+}
 
-    // 2) 读现有索引
-    let existing: HashMap<String, Existing> = state
+/// 阶段 2：读取现有曲库索引（path → id/mtime/size/missing）
+fn load_existing(state: &AppState) -> Result<HashMap<String, Existing>, String> {
+    state
         .db
         .call(|c| {
             let mut stmt = c.prepare("SELECT path, id, mtime, size_bytes, missing FROM tracks")?;
@@ -677,45 +675,22 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
             }
             Ok(m)
         })
-        .map_err(|e| format!("读取曲库索引失败: {e}"))?;
+        .map_err(|e| format!("读取曲库索引失败: {e}"))
+}
 
-    let mut to_parse: Vec<&Entry> = Vec::new();
-    let mut skipped = 0i64;
-    let mut seen: HashSet<String> = HashSet::with_capacity(entries.len());
-    for e in &entries {
-        let ps = path_string(&e.path);
-        seen.insert(ps.clone());
-        match existing.get(&ps) {
-            Some(x) if x.mtime == e.mtime && x.size == e.size => {
-                skipped += 1;
-            }
-            _ => to_parse.push(e),
-        }
-    }
+type ParsedItem = Result<(PathBuf, i64, i64, Parsed), (PathBuf, String)>;
 
-    // 3) 并行解析（逐文件回报进度，可被「停止扫描」取消）
-    let ffprobe = cfg.ffprobe.clone();
-    let total_to_parse = to_parse.len() as i64;
-    report_progress(state, |st| {
-        st.stage = "parse".into();
-        st.to_parse = total_to_parse;
-        st.processed = 0;
-        st.current.clear();
-        st.message = "正在解析标签…".into();
-    });
-    tracing::info!("扫描：待解析 {} 首，未变化跳过 {} 首", total_to_parse, skipped);
-    if state.scan_cancel.load(Ordering::SeqCst) {
-        return Err(CANCELLED.into());
-    }
+/// 阶段 3：并行解析标签（逐文件回报进度，可被「停止扫描」取消）
+fn parse_entries(state: &AppState, to_parse: &[&Entry], ffprobe: &str, total_to_parse: i64) -> Result<Vec<ParsedItem>, String> {
     let dir_cache: Mutex<HashMap<PathBuf, Option<(Vec<u8>, String)>>> = Mutex::new(HashMap::new());
     let done = AtomicUsize::new(0);
-    let parsed: Vec<Result<(PathBuf, i64, i64, Parsed), (PathBuf, String)>> = to_parse
+    let parsed: Vec<ParsedItem> = to_parse
         .par_iter()
         .map(|e| {
             if state.scan_cancel.load(Ordering::Relaxed) {
                 return Err((e.path.clone(), CANCELLED.to_string()));
             }
-            let r = match parse_file(&e.path, &ffprobe) {
+            let r = match parse_file(&e.path, ffprobe) {
                 Ok(mut p) => {
                     if p.cover.is_none() {
                         if let Some((bytes, mime)) = dir_cover(&e.path, &dir_cache) {
@@ -741,137 +716,46 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
     if state.scan_cancel.load(Ordering::SeqCst) {
         return Err(CANCELLED.into());
     }
-    let processed = parsed.len() as i64;
-    let parse_failed = parsed.iter().filter(|x| x.is_err()).count();
-    tracing::info!("扫描：解析完成 {} 首（失败 {}），开始写入曲库", processed, parse_failed);
-    let mut summary = Summary { total_found, processed, skipped, ..Default::default() };
+    Ok(parsed)
+}
 
-    // 4) 写库（单事务）
-    report_progress(state, |st| {
-        st.stage = "write".into();
-        st.processed = processed;
-        st.to_parse = processed;
-        st.current.clear();
-        st.message = "正在写入曲库…".into();
-    });
-
+/// 阶段 4/5：单事务写入曲库 + 缺失对账 + 回收孤立封面
+fn write_scan_result(
+    state: &AppState,
+    parsed: &[ParsedItem],
+    existing: &HashMap<String, Existing>,
+    root_lower: &[String],
+    seen: &HashSet<String>,
+    summary: &mut Summary,
+) -> Result<(), String> {
     let covers_dir = state.covers_dir();
     let res: rusqlite::Result<()> = state.db.call(|conn| {
         let tx = conn.transaction()?;
         let now = now_secs();
-        let mut ctx = UpsertCtx {
-            tx: &tx,
-            covers_dir: &covers_dir,
-            now,
-            artist_cache: HashMap::new(),
-            album_cache: HashMap::new(),
-        };
-        for item in &parsed {
-            let (path, size, mtime, p) = match item {
-                Ok(x) => x,
-                Err((path, msg)) => {
-                    tracing::warn!("解析失败 {}：{}", path_string(path), msg);
-                    summary.errors += 1;
-                    continue;
-                }
+        {
+            let mut ctx = UpsertCtx {
+                tx: &tx,
+                covers_dir: &covers_dir,
+                now,
+                artist_cache: HashMap::new(),
+                album_cache: HashMap::new(),
             };
-            let ps = path_string(path);
-            let artist_name = if p.artist.trim().is_empty() { UNKNOWN_ARTIST.to_string() } else { p.artist.clone() };
-            let album_name = if p.album.trim().is_empty() { UNKNOWN_ALBUM.to_string() } else { p.album.clone() };
-            let cover_id = match &p.cover {
-                Some(bytes) => store_cover(&tx, ctx.covers_dir, bytes, p.cover_mime.as_deref()),
-                None => None,
-            };
-            // 多艺术家：曲目显示仍保留原始 artist_name；实体按拆分后的名字分别建艺术家并写 track_artists 关联
-            let artist_names = {
-                let v = crate::tidy::split_artists(&artist_name);
-                if v.is_empty() { vec![artist_name.clone()] } else { v }
-            };
-            let mut artist_ids: Vec<String> = Vec::new();
-            for nm in &artist_names {
-                let aid = ctx.artist_id(nm)?;
-                if !artist_ids.contains(&aid) {
-                    artist_ids.push(aid);
-                }
-            }
-            let artist_id = artist_ids[0].clone();
-            let album_id = ctx.album_id(&album_name, &artist_name, &artist_id, p.year, cover_id.as_deref())?;
-            let pid = pid_of(p);
-            let track_id_used: String;
-
-            match existing.get(&ps) {
-                Some(x) => {
-                    ctx.tx.execute(
-                        "UPDATE tracks SET pid=?2, title=?3, artist_id=?4, artist_name=?5, album_id=?6, album_name=?7, track_no=?8, disc_no=?9, year=?10, genre=?11, duration_ms=?12, format=?13, codec=?14, bitrate_bps=?15, sample_rate_hz=?16, channels=?17, bit_depth=?18, size_bytes=?19, mtime=?20, cover_id=COALESCE(?21, cover_id), missing=0, updated_at=?22 WHERE id=?1",
-                        params![
-                            x.id, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
-                            p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
-                            size, mtime, cover_id, now
-                        ],
-                    )?;
-                    track_id_used = x.id.clone();
-                    summary.updated += 1;
-                }
-                None => {
-                    // 搬家/改名检测：PID 相同且旧路径已不存在（或已被标缺失）的曲目，保留原 id 与收藏/历史
-                    let mut moved_id: Option<String> = None;
-                    if !pid.is_empty() {
-                        let mut stmt = ctx.tx.prepare("SELECT id, path, missing FROM tracks WHERE pid = ?1")?;
-                        let cands: Vec<(String, String, i64)> = stmt
-                            .query_map([&pid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                            .flatten()
-                            .collect();
-                        for (id, old_path, missing) in cands {
-                            if !existing.contains_key(&old_path) {
-                                continue;
-                            }
-                            if missing != 0 || !Path::new(&old_path).exists() {
-                                moved_id = Some(id);
-                                break;
-                            }
-                        }
+            // 搬家/改名检测查询提到循环外，只 prepare 一次
+            let mut moved_stmt = tx.prepare("SELECT id, path, missing FROM tracks WHERE pid = ?1")?;
+            for item in parsed {
+                let (path, size, mtime, p) = match item {
+                    Ok(x) => x,
+                    Err((path, msg)) => {
+                        tracing::warn!("解析失败 {}：{}", path_string(path), msg);
+                        summary.errors += 1;
+                        continue;
                     }
-                    match moved_id {
-                        Some(id) => {
-                            ctx.tx.execute(
-                                "UPDATE tracks SET path=?2, pid=?3, title=?4, artist_id=?5, artist_name=?6, album_id=?7, album_name=?8, track_no=?9, disc_no=?10, year=?11, genre=?12, duration_ms=?13, format=?14, codec=?15, bitrate_bps=?16, sample_rate_hz=?17, channels=?18, bit_depth=?19, size_bytes=?20, mtime=?21, cover_id=COALESCE(?22, cover_id), missing=0, updated_at=?23 WHERE id=?1",
-                                params![
-                                    id, ps, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
-                                    p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
-                                    size, mtime, cover_id, now
-                                ],
-                            )?;
-                            track_id_used = id.clone();
-                            summary.moved += 1;
-                            summary.updated += 1;
-                        }
-                        None => {
-                            let id = Uuid::new_v4().simple().to_string();
-                            ctx.tx.execute(
-                                "INSERT INTO tracks(id, path, pid, title, artist_id, artist_name, album_id, album_name, track_no, disc_no, year, genre, duration_ms, format, codec, bitrate_bps, sample_rate_hz, channels, bit_depth, size_bytes, mtime, cover_id, missing, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,0,?23,?23)",
-                                params![
-                                    id, ps, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
-                                    p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
-                                    size, mtime, cover_id, now
-                                ],
-                            )?;
-                            track_id_used = id;
-                            summary.added += 1;
-                        }
-                    }
-                }
-            }
-            // 重建该曲目的艺术家关联（拆分后的每位艺术家各一条，position 保持出现顺序）
-            ctx.tx.execute("DELETE FROM track_artists WHERE track_id = ?1", [&track_id_used])?;
-            for (pos, aid) in artist_ids.iter().enumerate() {
-                ctx.tx.execute(
-                    "INSERT OR IGNORE INTO track_artists(track_id, artist_id, position) VALUES (?1, ?2, ?3)",
-                    params![track_id_used, aid, pos as i64],
-                )?;
+                };
+                upsert_parsed(&mut ctx, existing, &mut moved_stmt, path, *size, *mtime, p, summary)?;
             }
         }
 
-        // 5) 缺失对账：只对「本次实际扫到文件」的根目录标记缺失，未挂载/不存在的根目录不动
+        // 缺失对账：只对「本次实际扫到文件」的根目录标记缺失，未挂载/不存在的根目录不动
         let mut stmt = tx.prepare("SELECT id, path, missing FROM tracks WHERE missing = 0")?;
         let all: Vec<(String, String, i64)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.flatten().collect();
         stmt.finalize()?;
@@ -890,7 +774,7 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
         }
         summary.missing = mark.len() as i64;
         // 之前缺失（missing=1）、本次文件又在了（未变化被跳过的那批）：恢复 missing=0
-        for (path, ex) in &existing {
+        for (path, ex) in existing {
             if ex.missing != 0 && seen.contains(path) {
                 tx.execute("UPDATE tracks SET missing = 0, updated_at = ?2 WHERE id = ?1", params![ex.id, now])?;
             }
@@ -903,7 +787,176 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
         }
         Ok(())
     });
-    res.map_err(|e| format!("写入数据库失败: {e}"))?;
+    res.map_err(|e| format!("写入数据库失败: {e}"))
+}
+
+/// 写入单首解析结果（更新 / 搬家复用原 ID / 新增），并重建艺术家关联；返回曲目 ID
+#[allow(clippy::too_many_arguments)]
+fn upsert_parsed(
+    ctx: &mut UpsertCtx<'_>,
+    existing: &HashMap<String, Existing>,
+    moved_stmt: &mut rusqlite::Statement<'_>,
+    path: &Path,
+    size: i64,
+    mtime: i64,
+    p: &Parsed,
+    summary: &mut Summary,
+) -> rusqlite::Result<String> {
+    let ps = path_string(path);
+    let now = ctx.now;
+    let artist_name = if p.artist.trim().is_empty() { UNKNOWN_ARTIST.to_string() } else { p.artist.clone() };
+    let album_name = if p.album.trim().is_empty() { UNKNOWN_ALBUM.to_string() } else { p.album.clone() };
+    let cover_id = match &p.cover {
+        Some(bytes) => store_cover(ctx.tx, ctx.covers_dir, bytes, p.cover_mime.as_deref()),
+        None => None,
+    };
+    // 多艺术家：曲目显示仍保留原始 artist_name；实体按拆分后的名字分别建艺术家并写 track_artists 关联
+    let artist_names = {
+        let v = crate::tidy::split_artists(&artist_name);
+        if v.is_empty() { vec![artist_name.clone()] } else { v }
+    };
+    let mut artist_ids: Vec<String> = Vec::new();
+    for nm in &artist_names {
+        let aid = ctx.artist_id(nm)?;
+        if !artist_ids.contains(&aid) {
+            artist_ids.push(aid);
+        }
+    }
+    let artist_id = artist_ids[0].clone();
+    let album_id = ctx.album_id(&album_name, &artist_name, &artist_id, p.year, cover_id.as_deref())?;
+    let pid = pid_of(p);
+    let track_id_used: String;
+
+    match existing.get(&ps) {
+        Some(x) => {
+            ctx.tx.execute(
+                "UPDATE tracks SET pid=?2, title=?3, artist_id=?4, artist_name=?5, album_id=?6, album_name=?7, track_no=?8, disc_no=?9, year=?10, genre=?11, duration_ms=?12, format=?13, codec=?14, bitrate_bps=?15, sample_rate_hz=?16, channels=?17, bit_depth=?18, size_bytes=?19, mtime=?20, cover_id=COALESCE(?21, cover_id), missing=0, updated_at=?22 WHERE id=?1",
+                params![
+                    x.id, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
+                    p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
+                    size, mtime, cover_id, now
+                ],
+            )?;
+            track_id_used = x.id.clone();
+            summary.updated += 1;
+        }
+        None => {
+            // 搬家/改名检测：PID 相同且旧路径已不存在（或已被标缺失）的曲目，保留原 id 与收藏/历史
+            let mut moved_id: Option<String> = None;
+            if !pid.is_empty() {
+                let cands: Vec<(String, String, i64)> = moved_stmt
+                    .query_map([&pid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .flatten()
+                    .collect();
+                for (id, old_path, missing) in cands {
+                    if !existing.contains_key(&old_path) {
+                        continue;
+                    }
+                    if missing != 0 || !Path::new(&old_path).exists() {
+                        moved_id = Some(id);
+                        break;
+                    }
+                }
+            }
+            match moved_id {
+                Some(id) => {
+                    ctx.tx.execute(
+                        "UPDATE tracks SET path=?2, pid=?3, title=?4, artist_id=?5, artist_name=?6, album_id=?7, album_name=?8, track_no=?9, disc_no=?10, year=?11, genre=?12, duration_ms=?13, format=?14, codec=?15, bitrate_bps=?16, sample_rate_hz=?17, channels=?18, bit_depth=?19, size_bytes=?20, mtime=?21, cover_id=COALESCE(?22, cover_id), missing=0, updated_at=?23 WHERE id=?1",
+                        params![
+                            id, ps, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
+                            p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
+                            size, mtime, cover_id, now
+                        ],
+                    )?;
+                    track_id_used = id.clone();
+                    summary.moved += 1;
+                    summary.updated += 1;
+                }
+                None => {
+                    let id = Uuid::new_v4().simple().to_string();
+                    ctx.tx.execute(
+                        "INSERT INTO tracks(id, path, pid, title, artist_id, artist_name, album_id, album_name, track_no, disc_no, year, genre, duration_ms, format, codec, bitrate_bps, sample_rate_hz, channels, bit_depth, size_bytes, mtime, cover_id, missing, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,0,?23,?23)",
+                        params![
+                            id, ps, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
+                            p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
+                            size, mtime, cover_id, now
+                        ],
+                    )?;
+                    track_id_used = id;
+                    summary.added += 1;
+                }
+            }
+        }
+    }
+    // 重建该曲目的艺术家关联（拆分后的每位艺术家各一条，position 保持出现顺序）
+    ctx.tx.execute("DELETE FROM track_artists WHERE track_id = ?1", [&track_id_used])?;
+    for (pos, aid) in artist_ids.iter().enumerate() {
+        ctx.tx.execute(
+            "INSERT OR IGNORE INTO track_artists(track_id, artist_id, position) VALUES (?1, ?2, ?3)",
+            params![track_id_used, aid, pos as i64],
+        )?;
+    }
+    Ok(track_id_used)
+}
+
+/// 扫描主流程：收集 → 读索引 → 并行解析 → 写库 + 对账（各阶段拆成独立函数）
+fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
+    let roots = scan_roots(state)?;
+    let root_lower: Vec<String> = roots.iter().map(|r| path_string(r).to_ascii_lowercase()).collect();
+
+    // 1) 收集音频文件
+    let entries = collect_entries(state, &roots)?;
+    let total_found = entries.len() as i64;
+    tracing::info!("扫描：找到 {} 个音频文件（{} 个目录）", total_found, roots.len());
+    report_progress(state, |st| {
+        st.total_found = total_found;
+        st.current.clear();
+    });
+
+    // 2) 读现有索引，挑出需要解析的文件
+    let existing = load_existing(state)?;
+    let mut to_parse: Vec<&Entry> = Vec::new();
+    let mut skipped = 0i64;
+    let mut seen: HashSet<String> = HashSet::with_capacity(entries.len());
+    for e in &entries {
+        let ps = path_string(&e.path);
+        seen.insert(ps.clone());
+        match existing.get(&ps) {
+            Some(x) if x.mtime == e.mtime && x.size == e.size => {
+                skipped += 1;
+            }
+            _ => to_parse.push(e),
+        }
+    }
+
+    // 3) 并行解析
+    let total_to_parse = to_parse.len() as i64;
+    report_progress(state, |st| {
+        st.stage = "parse".into();
+        st.to_parse = total_to_parse;
+        st.processed = 0;
+        st.current.clear();
+        st.message = "正在解析标签…".into();
+    });
+    tracing::info!("扫描：待解析 {} 首，未变化跳过 {} 首", total_to_parse, skipped);
+    if state.scan_cancel.load(Ordering::SeqCst) {
+        return Err(CANCELLED.into());
+    }
+    let parsed = parse_entries(state, &to_parse, &state.cfg.ffprobe, total_to_parse)?;
+    let processed = parsed.len() as i64;
+    let parse_failed = parsed.iter().filter(|x| x.is_err()).count();
+    tracing::info!("扫描：解析完成 {} 首（失败 {}），开始写入曲库", processed, parse_failed);
+    let mut summary = Summary { total_found, processed, skipped, ..Default::default() };
+
+    // 4/5) 写库 + 对账
+    report_progress(state, |st| {
+        st.stage = "write".into();
+        st.processed = processed;
+        st.to_parse = processed;
+        st.current.clear();
+        st.message = "正在写入曲库…".into();
+    });
+    write_scan_result(state, &parsed, &existing, &root_lower, &seen, &mut summary)?;
     Ok(summary)
 }
 

@@ -265,8 +265,21 @@ impl Db {
         Ok(c)
     }
 
-    /// 同步访问数据库：从连接池取一条连接，用完（含出错 / panic）自动归还；闲置最多保留 4 条
+    /// 访问数据库：从连接池取一条连接，用完（含出错 / panic）自动归还；闲置最多保留 4 条。
+    /// 在 tokio 多线程运行时的工作线程上调用时用 `block_in_place` 让出工作线程（运行时会补新线程继续调度其它 async 任务），
+    /// 避免同步 SQLite 调用（含等写锁最长 15 秒）占住调度线程；阻塞线程池 / 测试 / 启动阶段直接执行。
     pub fn call<T>(&self, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+        let on_mt_runtime = tokio::runtime::Handle::try_current()
+            .map(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+            .unwrap_or(false);
+        if on_mt_runtime {
+            tokio::task::block_in_place(|| self.call_inner(f))
+        } else {
+            self.call_inner(f)
+        }
+    }
+
+    fn call_inner<T>(&self, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
         struct Guard {
             conn: Option<Connection>,
             idle: Arc<Mutex<Vec<Connection>>>,

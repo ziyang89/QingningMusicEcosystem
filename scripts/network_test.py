@@ -25,46 +25,15 @@ import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PASS = 0
-FAIL = 0
-FAILS = []
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _testkit import Checker, http_json  # noqa: E402
 
-
-def check(name, cond, detail=""):
-    global PASS, FAIL
-    if cond:
-        PASS += 1
-        print(f"  PASS  {name}")
-    else:
-        FAIL += 1
-        FAILS.append(name)
-        print(f"  FAIL  {name}  {detail}")
+_C = Checker()
+check = _C.check
 
 
 def http(base, method, path, token=None, body=None, headers=None, timeout=10):
-    h = dict(headers or {})
-    data = None
-    if body is not None:
-        data = json.dumps(body).encode("utf-8")
-        h.setdefault("Content-Type", "application/json")
-    if token:
-        h["Authorization"] = "Bearer " + token
-    req = urllib.request.Request(base + path, data=data, headers=h, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            b = resp.read()
-            hd = {k.lower(): v for k, v in resp.headers.items()}
-            try:
-                return resp.status, hd, json.loads(b.decode("utf-8")) if b else None
-            except Exception:
-                return resp.status, hd, b
-    except urllib.error.HTTPError as e:
-        b = e.read()
-        hd = {k.lower(): v for k, v in e.headers.items()}
-        try:
-            return e.code, hd, json.loads(b.decode("utf-8")) if b else None
-        except Exception:
-            return e.code, hd, b
+    return http_json(base, method, path, token=token, body=body, headers=headers, timeout=timeout)
 
 
 def udp_discover(port, magic=b"QN_DISCOVER_V1", timeout=1.2):
@@ -168,7 +137,7 @@ def main():
         net = net or {}
         check("network.serverId 与 ping 一致", net.get("serverId") == sid)
         check("network.name 来自 --server-name", net.get("name") == "测试NAS", str(net.get("name")))
-        check("network.version = 0.3.4", net.get("version") == "0.3.4", str(net.get("version")))
+        check("network.version = 0.3.5", net.get("version") == "0.3.5", str(net.get("version")))
         check("network.protocol = 1", net.get("protocol") == 1)
         check("network.port = 监听端口", net.get("port") == port, str(net.get("port")))
         check("network.tls 默认 false", net.get("tls") is False)
@@ -414,10 +383,10 @@ def main():
         srv.stop()
         shutil.rmtree(data_dir, ignore_errors=True)
 
-    print(f"\n结果：{PASS} 通过，{FAIL} 失败")
-    if FAILS:
-        print("失败项：", FAILS)
-    sys.exit(0 if FAIL == 0 else 1)
+    print(f"\\n结果：{_C.ok} 通过，{_C.bad} 失败")
+    if _C.fails:
+        print("失败项：", _C.fails)
+    sys.exit(0 if _C.bad == 0 else 1)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,17 @@ fn default_true() -> bool {
     true
 }
 
+/// 全局 ffmpeg 并发闸门（/transcode 流、流转整曲转码、续播片段共用）：同一时间最多 2 个 ffmpeg 进程
+static FFMPEG_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+/// 申请一个 ffmpeg 并发名额（最多等待 wait_secs 秒）；拿不到返回 None（调用方提示稍后重试）
+pub async fn ffmpeg_permit(wait_secs: u64) -> Option<tokio::sync::SemaphorePermit<'static>> {
+    match tokio::time::timeout(std::time::Duration::from_secs(wait_secs), FFMPEG_GATE.acquire()).await {
+        Ok(Ok(p)) => Some(p),
+        _ => None,
+    }
+}
+
 /// 设置页里对音乐目录与在线补全的偏好（持久化到 data_dir/settings.json）
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

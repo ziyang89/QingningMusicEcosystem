@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.3.4`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.3.5`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,21 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.3.5 更新记录（2026-12-21）
+
+全量代码梳理后的修复与精简（无新功能、无界面变化）：
+
+- **会话**：`AuthUser` 活跃时间写库节流为同一会话 60 秒最多一次（流转时前端每秒轮询不再每秒写 SQLite）；登录时清理 180 天未活跃会话，每账号最多保留最近活跃的 20 个会话。
+- **小爱流转锁拆分**：`xiaomi.rs` 新增锁外网络调用层与 `CAST_OP` 串行闸门——push / pause / resume / stop / volume / live / check / 设备列表 的网络请求不再持有 `st.xiaomi` 状态锁，`snapshot`、`get_media`、占用状态轮询不再被暂停/恢复（数秒）或云端调用阻塞；状态读写只在锁内做瞬时操作。登录/扫码等低频管理流程保持原样。
+- **数据库**：`Db::call` 在 tokio 多线程运行时工作线程上改用 `block_in_place` 让出调度线程（运行时自动补线程），同步 SQLite 调用（含等写锁最长 15 秒）不再占住 async 调度线程。
+- **ffmpeg 并发上限**：`/transcode`、流转整曲转码、续播片段共用全局闸门（同时最多 2 个 ffmpeg 进程），排队超过 20 秒返回「转码任务繁忙，请稍后重试」（503 / 流转接口 400）；`/transcode` 的 `start` 限制在 24 小时内。
+- **续播片段**：`from` 夹到 `[0, 时长)` 并取整到秒，缓存文件数量有界（每首最多「时长秒数」个）。
+- **音箱拉流地址**：`public_base` 改为「手动覆盖 > 服务端枚举出的第一个局域网地址 > 127.0.0.1:端口」，不再取请求 Host（外网域名打开页面时音箱绕 NAT 回流不通）与 8.8.8.8 探测；`cast/status` 不再返回 `ffmpeg` 字段。
+- **搜索排序**：`ORDER BY` 修正为「标题完全匹配 > 首词标题命中 > 入库时间」，多词搜索排序不再失效。
+- **校验**：登录 `deviceId` 截断为 64 个非控制字符；公网地址拒绝 `user@host`、`?`、`#`；`/api/v1/network` 带 `?token=` 也参与公网地址学习。
+- **精简**：`session_valid` 统一 token 校验（`health` / `network` / `auth` 三处）；`online.rs` 补全预筛改为单条 JOIN（去掉逐曲 N+1 查询与死代码）；`library.rs` 扫描主流程拆成 `scan_roots / collect_entries / load_existing / parse_entries / write_scan_result / upsert_parsed`，搬家检测查询提到循环外；测试脚本公共工具抽到 `scripts/_testkit.py`；`web/app.js` 的 `bindEvents / initCastSettings / renderSettings` 按职责拆成子函数；根 `README.md` 重写为当前 0.3.x 状态。
+- 测试：Rust 单测 18+1、`accounts_test.py` 53/53、`network_test.py` 103/103、`smoke_test.py` 51/51、流转接口 `cast_test.py` 160/160、界面 `ui_test.mjs` 70/70、占用锁 `ui_lock_test.mjs` 13/13、设置页探针 `netui_probe.mjs` 7/7。
 
 ### 0.3.4 更新记录（2026-12-21）
 

@@ -18,47 +18,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PASS = 0
-FAIL = 0
-FAILS = []
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _testkit import Checker, http_json  # noqa: E402
 
-
-def check(name, cond, detail=""):
-    global PASS, FAIL
-    if cond:
-        PASS += 1
-        print(f"  PASS  {name}")
-    else:
-        FAIL += 1
-        FAILS.append(name)
-        print(f"  FAIL  {name}  {detail}")
-
-
-def http(base, method, path, token=None, body=None, headers=None, raw=False, timeout=60):
-    url = base + path
-    h = dict(headers or {})
-    data = None
-    if body is not None:
-        data = json.dumps(body).encode("utf-8")
-        h.setdefault("Content-Type", "application/json")
-    if token:
-        h["Authorization"] = "Bearer " + token
-    req = urllib.request.Request(url, data=data, headers=h, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            b = resp.read()
-            if raw:
-                return resp.status, dict(resp.headers), b
-            return resp.status, dict(resp.headers), json.loads(b.decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        b = e.read()
-        hd = {k.lower(): v for k, v in e.headers.items()}
-        if raw:
-            return e.code, hd, b
-        try:
-            return e.code, hd, json.loads(b.decode("utf-8"))
-        except Exception:
-            return e.code, hd, {"code": -1, "msg": b[:200].decode("utf-8", "replace")}
+_C = Checker()
+check = _C.check
+http = http_json
 
 
 def wait_scan(base, token, timeout=30):
@@ -259,9 +224,10 @@ def main():
         http(base, "POST", "/api/v1/library/scan", token)
         wait_scan(base, token)
 
-    print(f"\n结果：PASS {PASS} / FAIL {FAIL}")
-    if FAILS:
-        print("失败项：", "; ".join(FAILS))
+    print(f"\\n结果：PASS {_C.ok} / FAIL {_C.bad}")
+    if _C.fails:
+        print("失败项：", "; ".join(_C.fails))
+    if _C.bad:
         sys.exit(1)
 
 

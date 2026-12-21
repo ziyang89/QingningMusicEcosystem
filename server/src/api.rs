@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::io::ReaderStream;
 
-use crate::auth::{hash_password, new_token, token_from_headers, verify_password, AdminUser, AuthUser};
+use crate::auth::{hash_password, new_token, prune_sessions, session_valid, token_from_headers, verify_password, AdminUser, AuthUser};
 use crate::cover::{find_cover_file, is_valid_cover_id, make_thumb};
 use crate::error::{AppError, AppResult};
 use crate::library;
@@ -104,15 +104,9 @@ async fn ping(State(st): State<AppState>) -> Response {
 /// 网络信息（无需登录）：serverId、显示名、版本、全部可用端点（LAN 在前，公网在后）。
 /// 客户端只要连上任意一个已知地址，就能从这里拿到这台服务端的其余地址。
 /// 若请求带了有效登录凭证（Bearer / Cookie / ?token=），同样参与公网地址学习/刷新
-async fn network_info(State(st): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(tok) = token_from_headers(&headers, None) {
-        let ok = st
-            .db
-            .call(|c| c.query_row("SELECT 1 FROM sessions WHERE token = ?1", [&tok], |r| r.get::<_, i64>(0)).optional())
-            .ok()
-            .flatten()
-            .is_some();
-        if ok {
+async fn network_info(State(st): State<AppState>, headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>) -> Response {
+    if let Some(tok) = token_from_headers(&headers, q.get("token").map(|s| s.as_str())) {
+        if session_valid(&st, &tok) {
             crate::network::observe_request(&st, &headers);
         }
     }
@@ -234,15 +228,7 @@ async fn tls_remove(State(st): State<AppState>, _admin: AdminUser) -> AppResult<
 
 async fn health(State(st): State<AppState>, headers: HeaderMap) -> Json<JsonValue> {
     // 音乐目录绝对路径只对已登录请求返回，未登录时不下发本机路径信息
-    let authed = token_from_headers(&headers, None)
-        .map(|tok| {
-            st.db
-                .call(|c| c.query_row("SELECT 1 FROM sessions WHERE token = ?1", [&tok], |r| r.get::<_, i64>(0)).optional())
-                .ok()
-                .flatten()
-                .is_some()
-        })
-        .unwrap_or(false);
+    let authed = token_from_headers(&headers, None).map(|tok| session_valid(&st, &tok)).unwrap_or(false);
     let dirs: Vec<String> = if authed {
         st.current_dirs().iter().map(|p| library::path_string(p)).collect()
     } else {
@@ -322,13 +308,15 @@ async fn login(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<L
     st.login_fail.lock().unwrap_or_else(|e| e.into_inner()).remove(&username);
     let token = new_token();
     let now = now_secs();
-    let device = req.device_id.clone();
+    // 设备标识只做展示/排障用：限制长度与字符集，避免任意大字段入库
+    let device: String = req.device_id.trim().chars().filter(|c| !c.is_control()).take(64).collect();
     st.db.call(|c| {
         c.execute(
             "INSERT INTO sessions(token, user_id, device_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?4)",
             params![token, id, device, now],
         )
     })?;
+    prune_sessions(&st, &id);
     // 登录成功即带有效身份：从本次请求的 Host 学习公网地址
     crate::network::observe_request(&st, &headers);
     let cookie = format!("qn_token={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000");
@@ -965,11 +953,12 @@ async fn search(State(st): State<AppState>, user: AuthUser, Query(q): Query<Sear
     }
     let where_sql = twh.join(" AND ");
     let sql = format!(
-        "SELECT {TRACK_COLS} FROM tracks t WHERE {where_sql} ORDER BY (t.title LIKE ? ESCAPE '\\' ) DESC, t.created_at DESC LIMIT ?"
+        "SELECT {TRACK_COLS} FROM tracks t WHERE {where_sql} ORDER BY (t.title = ? COLLATE NOCASE) DESC, (t.title LIKE ? ESCAPE '\\') DESC, t.created_at DESC LIMIT ?"
     );
-    // SQL 中占位符按出现顺序：WHERE 里的 terms（每词 3 个）→ ORDER BY 的整串标题 → LIMIT
+    // SQL 中占位符按出现顺序：WHERE 里的 terms（每词 3 个）→ ORDER BY 的整串标题（完全匹配优先）→ 首个词的标题前缀命中 → LIMIT
     let mut params_t: Vec<Value> = vals.clone();
-    params_t.push(Value::Text(format!("%{}%", like_escape(&raw))));
+    params_t.push(Value::Text(raw.clone()));
+    params_t.push(Value::Text(terms.first().cloned().unwrap_or_default()));
     params_t.push(Value::Integer(limit));
     let mut tracks: Vec<TrackDto> = st.db.call(|c| {
         let mut stmt = c.prepare(&sql)?;
@@ -1274,12 +1263,14 @@ async fn transcode_audio(
         "opus" => ("libopus", "ogg", "audio/ogg", 128u32, 256u32),
         other => return Err(AppError::bad_request(format!("不支持的转码格式: {other}（可选 mp3 / flac / aac / opus）"))),
     };
+    // ffmpeg 并发上限（2 个）：转码很吃 NAS CPU，超出排队最多 20 秒，仍拿不到就提示稍后重试
+    let Some(permit) = crate::state::ffmpeg_permit(20).await else {
+        return Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, 50300, "转码任务繁忙，请稍后重试"));
+    };
     let mut args: Vec<String> = vec!["-v".into(), "error".into(), "-nostdin".into()];
-    if let Some(s) = q.start {
-        if s > 0.0 {
-            args.push("-ss".into());
-            args.push(format!("{s:.3}"));
-        }
+    if let Some(s) = q.start.filter(|s| s.is_finite() && *s > 0.0) {
+        args.push("-ss".into());
+        args.push(format!("{:.3}", s.min(86400.0)));
     }
     args.extend(["-i".into(), path.clone(), "-vn".into(), "-map".into(), "0:a:0".into(), "-c:a".into(), encoder.into()]);
     if max_br > 0 {
@@ -1295,6 +1286,7 @@ async fn transcode_audio(
     let mut stdout = child.stdout.take().ok_or_else(|| AppError::internal("无法读取 ffmpeg 输出"))?;
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(16);
     tokio::spawn(async move {
+        let _permit = permit; // 名额随 ffmpeg 进程存活，进程结束（或客户端断开被杀）后释放
         let mut buf = vec![0u8; 32 * 1024];
         loop {
             match stdout.read(&mut buf).await {
@@ -1518,20 +1510,11 @@ fn xiaomi_err(e: String) -> AppError {
     if client_side { AppError::bad_request(e) } else { AppError::bad_gateway(e) }
 }
 
-fn host_of(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get(header::HOST)
-        .or_else(|| headers.get("x-forwarded-host"))
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string())
-}
-
-async fn cast_status(State(st): State<AppState>, user: AuthUser, headers: HeaderMap) -> AppResult<Json<JsonValue>> {
-    let base = xiaomi::public_base(&st, host_of(&headers).as_deref()).await;
+async fn cast_status(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let base = xiaomi::public_base(&st).await;
     let mut snap = xiaomi::snapshot(&st, &user.user_id, user.is_admin).await;
     if let Some(o) = snap.as_object_mut() {
         o.insert("castBase".into(), json!(base));
-        o.insert("ffmpeg".into(), json!(st.cfg.ffmpeg));
     }
     Ok(ok(snap))
 }
@@ -1658,9 +1641,9 @@ struct CastConfigReq {
     cast_base: String,
 }
 
-async fn cast_config(State(st): State<AppState>, _admin: AdminUser, headers: HeaderMap, Json(req): Json<CastConfigReq>) -> AppResult<Json<JsonValue>> {
+async fn cast_config(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<CastConfigReq>) -> AppResult<Json<JsonValue>> {
     let v = xiaomi::set_cast_base(&st, &req.cast_base).await.map_err(AppError::bad_request)?;
-    let base = xiaomi::public_base(&st, host_of(&headers).as_deref()).await;
+    let base = xiaomi::public_base(&st).await;
     Ok(ok(json!({ "castBaseOverride": v, "castBase": base })))
 }
 
@@ -1673,7 +1656,7 @@ struct CastPlayReq {
 }
 
 /// 流转：把曲库里的一首歌推给小爱音箱（`dryRun: true` 只准备拉流地址与转码缓存，不碰音箱，用于自测）
-async fn cast_play(State(st): State<AppState>, user: AuthUser, headers: HeaderMap, Json(req): Json<CastPlayReq>) -> AppResult<Json<JsonValue>> {
+async fn cast_play(State(st): State<AppState>, user: AuthUser, Json(req): Json<CastPlayReq>) -> AppResult<Json<JsonValue>> {
     // 先做占用校验（别人正在推送 → 409，不等转码）；真正的占用判定在 push_cast 的互斥锁里再做一次，防并发抢推。
     // dryRun 只准备拉流地址与转码缓存、不碰音箱，不受占用限制。
     if !req.dry_run {
@@ -1689,7 +1672,7 @@ async fn cast_play(State(st): State<AppState>, user: AuthUser, headers: HeaderMa
     if media.transcode {
         xiaomi::ensure_media_ready(&st, &media).await.map_err(AppError::bad_request)?;
     }
-    let base = xiaomi::public_base(&st, host_of(&headers).as_deref()).await;
+    let base = xiaomi::public_base(&st).await;
     let url = format!("{base}/api/v1/cast/audio/{}", media.token);
     if req.dry_run {
         return Ok(ok(json!({ "dryRun": true, "url": url, "token": media.token, "format": media.format, "transcode": media.transcode })));

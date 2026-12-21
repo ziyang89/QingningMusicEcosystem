@@ -1047,29 +1047,35 @@ pub fn cancel_enrich(state: &AppState) -> bool {
 }
 
 async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64, i64), String> {
-    let rows: Vec<(String, Option<String>)> = state
+    // 一条 JOIN 查出曲目 + 补全标记（替代逐曲查询 meta_flags / load_track 的 N+1），文件系统检查在下面统一做
+    let rows: Vec<(String, String, Option<String>, i64, i64)> = state
         .db
         .call(|c| {
-            let mut stmt = c.prepare("SELECT id, cover_id FROM tracks WHERE missing = 0 ORDER BY created_at DESC")?;
-            let v: Vec<(String, Option<String>)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.flatten().collect();
+            let mut stmt = c.prepare(
+                "SELECT t.id, t.path, t.cover_id, COALESCE(m.cover_done, 0), COALESCE(m.lyric_done, 0) \
+                 FROM tracks t LEFT JOIN online_meta m ON m.track_id = t.id \
+                 WHERE t.missing = 0 ORDER BY t.created_at DESC",
+            )?;
+            let v: Vec<(String, String, Option<String>, i64, i64)> =
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.flatten().collect();
             Ok(v)
         })
         .map_err(|e| e.to_string())?;
-    // 先筛出真正需要联网的曲目（缺封面且没试过 / 缺歌词且没试过）
+    // 筛出真正需要联网的曲目：缺封面且没试过 / 缺歌词且没试过且本地没有同名 .lrc
     let mut todo: Vec<String> = Vec::new();
     {
-        let now = now_secs();
-        for (id, cover_id) in rows {
-            let flags = meta_flags(state, &id);
+        let covers_dir = state.covers_dir();
+        for (id, path, cover_id, cover_done, lyric_done) in rows {
             let cached = cached_lyric_path(state, &id).is_file();
-            let covers_dir = state.covers_dir();
-            let has_cover = cover_id.as_deref().map(|c| !c.is_empty() && crate::cover::find_cover_file(&covers_dir, c).is_some()).unwrap_or(false);
-            let need_cover = !has_cover && !flags.cover_done;
-            let need_lyric = !flags.lyric_done && !cached;
-            if need_cover || (need_lyric && lyric_needed_local_check(state, &id)) {
+            let has_cover = cover_id
+                .as_deref()
+                .map(|c| !c.is_empty() && crate::cover::find_cover_file(&covers_dir, c).is_some())
+                .unwrap_or(false);
+            let need_cover = !has_cover && cover_done == 0;
+            let need_lyric = lyric_done == 0 && !cached;
+            if need_cover || (need_lyric && local_lyric_text(&path).is_none()) {
                 todo.push(id);
             }
-            let _ = now;
         }
     }
     // 艺术家头像也一起补：没有头像且没尝试过的
@@ -1150,10 +1156,6 @@ async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64, i64), Strin
         });
     }
     Ok((total, done, covers, lyric_n, avatar_n))
-}
-
-fn lyric_needed_local_check(state: &AppState, id: &str) -> bool {
-    load_track(state, id).map(|t| local_lyric_text(&t.path).is_none()).unwrap_or(false)
 }
 
 // 供单曲接口返回最新封面字段

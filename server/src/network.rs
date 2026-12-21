@@ -157,7 +157,14 @@ pub fn normalize_public_url(raw: &str) -> Result<String, String> {
         s = format!("https://{s}");
     }
     let rest = s.split_once("://").map(|(_, r)| r).unwrap_or("");
-    if rest.is_empty() || rest.contains(char::is_whitespace) || rest.contains('/') {
+    // 只接受 host[:port]：不允许路径、查询、片段、空白与 userinfo（@）
+    if rest.is_empty()
+        || rest.contains(char::is_whitespace)
+        || rest.contains('/')
+        || rest.contains('@')
+        || rest.contains('?')
+        || rest.contains('#')
+    {
         return Err("公网地址格式不正确，应类似 https://nas.example.com:58300".to_string());
     }
     Ok(s)
@@ -550,6 +557,9 @@ mod tests {
         assert_eq!(normalize_public_url("").unwrap(), "");
         assert!(normalize_public_url("https://nas.example.com/path").is_err());
         assert!(normalize_public_url("not a url").is_err());
+        assert!(normalize_public_url("https://user@nas.example.com:58300").is_err());
+        assert!(normalize_public_url("https://nas.example.com:58300?x=1").is_err());
+        assert!(normalize_public_url("https://nas.example.com:58300#frag").is_err());
     }
 
     #[test]

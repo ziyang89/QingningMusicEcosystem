@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.2.8`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.2.9`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,12 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.2.9 更新记录（2026-12-21）
+
+- **回退 0.2.7 / 0.2.8 的飞牛统一网关接入**（`gatewayPrefix` / `gatewaySocket` / Unix Socket 监听 / 前缀路由 / 相对路径前端 / 诊断接口全部撤销，代码回到 0.2.6 状态），恢复「端口服务」入口：`app/ui/config` 为 `type:"url", protocol:"http", port:"58300", url:"/"`。
+- 使用方式：路由器把 TCP **58300** 端口映射到 NAS 的 `192.168.5.6:58300`，外网访问 `http://<你的域名>:58300/`（DDNS 需有 IPv4 A 记录；若只走 IPv6 则无需端口映射，只需 IPv6 防火墙放行 58300）；局域网照旧 `http://192.168.5.6:58300/`。
+- 注意：该方式为 HTTP 明文，公网传输账号密码/token 不加密，请使用强密码；后续如需 HTTPS 可给服务加证书参数或前置反代。
 
 ### 0.2.8 更新记录（2026-12-21）
 

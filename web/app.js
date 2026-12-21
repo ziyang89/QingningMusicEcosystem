@@ -172,14 +172,11 @@
     toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
   }
 
-  // 所有请求都走相对路径（去掉开头的 /），由页面的 <base>（普通访问为 /，飞牛统一网关下为 /app/xxx/）解析，
-  // 这样同一份前端既能跑在独立端口根路径，也能跑在飞牛网关子路径下
-  function relUrl(p) { return String(p || '').replace(/^\/+/, ''); }
   async function api(path, opts) {
     opts = opts || {};
     const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
     if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-    const res = await fetch(relUrl(path), { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const res = await fetch(path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
     let json = null;
     try { json = await res.json(); } catch (e) { /* ignore */ }
     if (!res.ok || !json || json.code !== 0) {
@@ -191,13 +188,13 @@
   }
   function coverUrl(t, size) {
     if (!t || !t.coverId) return '';
-    return relUrl('/api/v1/cover/' + encodeURIComponent(t.coverId) + '?size=' + (size || 96) + (state.token ? '&token=' + encodeURIComponent(state.token) : ''));
+    return '/api/v1/cover/' + encodeURIComponent(t.coverId) + '?size=' + (size || 96) + (state.token ? '&token=' + encodeURIComponent(state.token) : '');
   }
   function streamUrl(t) {
-    return relUrl(t.streamUri) + '?token=' + encodeURIComponent(state.token);
+    return t.streamUri + '?token=' + encodeURIComponent(state.token);
   }
   function transcodeUrl(t) {
-    return relUrl('/api/v1/transcode/' + encodeURIComponent(t.id) + '?codec=mp3&bitrate=' + (state.prefs.bitrate || 320) + '&token=' + encodeURIComponent(state.token));
+    return '/api/v1/transcode/' + encodeURIComponent(t.id) + '?codec=mp3&bitrate=' + (state.prefs.bitrate || 320) + '&token=' + encodeURIComponent(state.token);
   }
   function currentTrack() { return state.queue[state.qIndex] || null; }
   function isCurrentTrack(id) { const cur = state.queue[state.qIndex]; return !!(cur && cur.id === id); }

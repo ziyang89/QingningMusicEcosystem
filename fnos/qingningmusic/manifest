@@ -1,5 +1,5 @@
 appname               = com.qingning.music
-version               = 0.2.8
+version               = 0.2.9
 display_name          = 青柠音乐
 desc                  = 青柠音乐 —— 自建 NAS 音乐库的 Web 播放器：只读扫描本机音乐目录，无损直放、弱网自动 MP3 转码，歌词、收藏、播放历史、全屏播放页都在浏览器里。<br>装好后在应用中心「青柠音乐 → 应用设置 → 可访问文件」授权音乐文件夹，回到应用里点「扫描曲库」即可。
 source                = thirdparty
@@ -22,4 +22,4 @@ ctl_stop              = true
 
 disable_authorization_path = false
 
-changelog             = 0.2.8 统一网关改用标准前缀 /app/com.qingning.music（0.2.7 的短前缀 /app/qingning 未被 fnOS 网关注册，访问 404）；新增 /api/v1/gateway/state 诊断接口（前缀、Socket 路径与状态、监听结果、网关转发计数）
+changelog             = 0.2.9 回退飞牛统一网关接入（0.2.7/0.2.8），恢复端口服务入口（http / 58300）：把 58300 端口映射到公网后可用 http://<域名>:58300 直接访问，也可继续局域网 http://192.168.5.6:58300 直连

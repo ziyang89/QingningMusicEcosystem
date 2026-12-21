@@ -82,7 +82,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/cast/stop", post(cast_stop))
         .route("/api/v1/cast/volume", post(cast_volume))
         .route("/api/v1/cast/audio/{token}", get(cast_audio))
-        .route("/api/v1/gateway/state", get(gateway_state))
 }
 
 // ---------------------------------------------------------------- system
@@ -111,56 +110,6 @@ async fn health(State(st): State<AppState>, headers: HeaderMap) -> Json<JsonValu
         "transcode": st.cfg.transcode_enabled,
         "onlineMeta": st.online_enabled(),
     }))
-}
-
-/// 飞牛统一网关接入诊断（已登录可看）：声明的前缀、Socket 路径与文件状态、监听结果、是否收到过经网关转发的请求
-async fn gateway_state(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
-    let prefix = st.cfg.gateway_prefix.clone();
-    let sock_path = st.cfg.gateway_socket.clone();
-    let mut sock = json!(null);
-    if let Some(p) = &sock_path {
-        let meta = std::fs::symlink_metadata(p).ok();
-        let mut kind = "missing";
-        if let Some(m) = &meta {
-            let ft = m.file_type();
-            kind = if ft.is_dir() {
-                "dir"
-            } else if ft.is_file() {
-                "file"
-            } else if ft.is_symlink() {
-                "symlink"
-            } else {
-                "other"
-            };
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::FileTypeExt;
-                if ft.is_socket() {
-                    kind = "socket";
-                }
-            }
-        }
-        sock = json!({
-            "path": p.to_string_lossy(),
-            "exists": meta.is_some(),
-            "kind": kind,
-        });
-    }
-    let listen = crate::GW_LISTEN.lock().ok().and_then(|g| g.clone());
-    let hits = crate::GW_HITS.load(std::sync::atomic::Ordering::Relaxed);
-    let last = crate::GW_LAST.lock().ok().and_then(|g| g.clone());
-    let mut env = serde_json::Map::new();
-    for k in ["TRIM_APPDEST", "TRIM_PKGVAR", "TRIM_PKGTMP", "TRIM_DATA_SHARE_PATHS", "TRIM_DATA_ACCESSIBLE_PATHS", "TRIM_UID", "TRIM_GID"] {
-        env.insert(k.to_string(), json!(std::env::var(k).unwrap_or_default()));
-    }
-    Ok(ok(json!({
-        "prefix": prefix,
-        "socket": sock,
-        "listen": listen,
-        "hits": hits,
-        "lastHit": last,
-        "env": env,
-    })))
 }
 
 #[derive(Deserialize)]

@@ -8,6 +8,7 @@ mod library;
 mod models;
 mod state;
 mod tidy;
+mod tls;
 mod online;
 mod xiaomi;
 
@@ -153,6 +154,26 @@ async fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(data_dir.join("covers").join("thumbs"))?;
     std::fs::create_dir_all(data_dir.join("lyrics"))?;
 
+    // HTTPS（可选）：--tls-cert/--tls-key，或 data 目录下放 cert.pem / key.pem；同端口自动识别 HTTP / HTTPS
+    let (tls_cert_path, tls_key_path) = match (&cfg.tls_cert, &cfg.tls_key) {
+        (Some(c), Some(k)) => (c.clone(), k.clone()),
+        _ => (data_dir.join("cert.pem"), data_dir.join("key.pem")),
+    };
+    if tls_cert_path.is_file() && tls_key_path.is_file() {
+        match tls::load_from_files(&tls_cert_path, &tls_key_path) {
+            Ok(()) => tracing::info!("HTTPS 已启用（同一端口自动识别 http / https）：{}", tls_cert_path.display()),
+            Err(e) => tracing::warn!("HTTPS 证书加载失败（仅提供 HTTP）：{e}"),
+        }
+    } else if cfg.tls_cert.is_some() || cfg.tls_key.is_some() {
+        tracing::warn!(
+            "已指定 --tls-cert / --tls-key 但文件不存在：{} / {}（仅提供 HTTP）",
+            tls_cert_path.display(),
+            tls_key_path.display()
+        );
+    } else {
+        tracing::info!("未配置 HTTPS（可在网页「设置 → HTTPS 访问」上传证书，或把 cert.pem / key.pem 放进 data 目录后重启）");
+    }
+
     let db = Db::open(&data_dir.join("qingning.db"))?;
 
     let user_count: i64 = db.call(|c| c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)))?;
@@ -258,21 +279,78 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("未配置音乐目录：请用 --music-dirs 或环境变量 QN_MUSIC_DIRS 指定，或在网页「设置 → 曲库」里添加文件夹");
     }
 
-    let mut iter = listeners.into_iter();
-    let (_, main_listener) = iter.next().ok_or_else(|| anyhow::anyhow!("没有可用的监听地址"))?;
-    for (addr, l) in iter {
-        let app_extra = app.clone();
+    for (addr, l) in listeners {
+        let app_each = app.clone();
+        tracing::info!("开始接受连接：{}", addr);
         tokio::spawn(async move {
-            if let Err(e) = axum::serve(l, app_extra).await {
-                tracing::error!("监听 {} 的服务退出：{e}", addr);
-            }
+            serve_listener(l, app_each).await;
         });
     }
-
-    axum::serve(main_listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    let _ = tokio::signal::ctrl_c().await;
     Ok(())
+}
+
+/// 接受连接并按首字节分流：0x16（TLS ClientHello）且已配置证书 → HTTPS；其余 → 明文 HTTP。
+/// 用 hyper 直接驱动单个连接（经 axum Router 服务），这样同一端口可以同时提供 http 与 https。
+async fn serve_listener(listener: tokio::net::TcpListener, app: Router) {
+    loop {
+        let (stream, _peer) = match listener.accept().await {
+            Ok(x) => x,
+            Err(e) => {
+                tracing::warn!("accept 失败：{e}");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                continue;
+            }
+        };
+        let _ = stream.set_nodelay(true);
+        let app = app.clone();
+        tokio::spawn(async move {
+            handle_conn(stream, app).await;
+        });
+    }
+}
+
+async fn handle_conn(stream: tokio::net::TcpStream, app: Router) {
+    let mut first = [0u8; 1];
+    match stream.peek(&mut first).await {
+        Ok(0) => return,
+        Ok(_) => {}
+        Err(_) => return,
+    }
+    if first[0] == 0x16 {
+        if let Some(cfg) = tls::current() {
+            let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
+            match acceptor.accept(stream).await {
+                Ok(tls_stream) => {
+                    let io = hyper_util::rt::TokioIo::new(tls_stream);
+                    serve_io(io, app).await;
+                }
+                Err(e) => tracing::debug!("TLS 握手失败：{e}"),
+            }
+            return;
+        }
+    }
+    let io = hyper_util::rt::TokioIo::new(stream);
+    serve_io(io, app).await;
+}
+
+async fn serve_io<I>(io: I, app: Router)
+where
+    I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
+{
+    use tower::ServiceExt;
+    let svc = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+        let app = app.clone();
+        async move {
+            let req = req.map(axum::body::Body::new);
+            app.oneshot(req).await
+        }
+    });
+    if let Err(e) = hyper::server::conn::http1::Builder::new().serve_connection(io, svc).await {
+        let msg = e.to_string();
+        // 客户端提前断开很常见，不刷日志
+        if !msg.contains("closed") && !msg.contains("reset") && !msg.contains("broken pipe") {
+            tracing::debug!("连接结束：{e}");
+        }
+    }
 }

@@ -41,4 +41,12 @@ pub struct Config {
     /// 是否启用 /api/v1/transcode 转码接口
     #[arg(long, env = "QN_TRANSCODE", default_value_t = true)]
     pub transcode_enabled: bool,
+
+    /// HTTPS 证书链 PEM 路径（可选；默认读取 data 目录 cert.pem；与私钥同时存在时同端口自动识别 http/https）
+    #[arg(long, env = "QN_TLS_CERT")]
+    pub tls_cert: Option<PathBuf>,
+
+    /// HTTPS 私钥 PEM 路径（可选；默认读取 data 目录 key.pem）
+    #[arg(long, env = "QN_TLS_KEY")]
+    pub tls_key: Option<PathBuf>,
 }

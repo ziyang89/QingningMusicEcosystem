@@ -3328,7 +3328,7 @@
     try {
       // 非管理员：设置页只保留「自己的账号」与「关于」，其余管理项不请求也不渲染
       const wantAdminData = !!(state.user && state.user.isAdmin);
-      const [health, me, stats, st, dirsD, en, usersD, castD] = await Promise.all([
+      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         wantAdminData ? api('/api/v1/library/stats').catch(() => state.stats) : Promise.resolve(null),
@@ -3337,12 +3337,13 @@
         wantAdminData ? api('/api/v1/library/enrich/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/users').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/cast/status').catch(() => null) : Promise.resolve(null),
+        wantAdminData ? api('/api/v1/tls/status').catch(() => null) : Promise.resolve(null),
       ]);
       if (seq !== state.navSeq) return;
       state.health = health;
       if (me && me.user) { state.user = me.user; applyUserChip(); }
       if (me && me.user && !!me.user.isAdmin !== wantAdminData) return loadSettings();
-      renderSettings(health, me, stats, st, dirsD, en, usersD, castD);
+      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
       if (seq !== state.navSeq) return;
@@ -3350,7 +3351,65 @@
     }
   }
 
-  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD) {
+  // ------------------------------------------------------------ HTTPS（证书上传启用；同端口 http/https 自动识别）
+  function tlsCardHtml(tls) {
+    const on = !!(tls && tls.enabled);
+    return '<section class="set-card" aria-labelledby="setHTls"><div class="set-h"><h2 id="setHTls">HTTPS 访问</h2><span class="s">与 HTTP 共用 58300 端口，上传证书后立即生效、无需重启</span></div><div class="set-list">'
+      + '<div class="set-row"><div class="k"><b>HTTPS 状态</b><span>' + (on
+        ? '已启用：可用 https://<你的域名>:58300/ 访问；原来的 http 地址仍然可用'
+        : '未启用：上传证书后可用 https://<你的域名>:58300/ 访问；原来的 http 地址仍然可用')
+      + '</span></div><div class="v"><span class="set-tag">' + (on ? '已启用' : '未启用') + '</span></div></div>'
+      + '<div class="set-row set-row--col"><div class="k"><b>证书与私钥（PEM）</b><span>分别选择证书文件（fullchain / 证书链 .pem 或 .crt，带上中间证书更好）与私钥文件（.key）；可从证书服务商、Let\'s Encrypt 或飞牛「证书管理」里下载 Nginx 版 PEM</span></div>'
+      + '<div class="cast-form" id="tlsForm">'
+      + '<input type="file" id="tlsCertFile" accept=".pem,.crt,.cer,.txt" aria-label="证书文件">'
+      + '<input type="file" id="tlsKeyFile" accept=".key,.pem,.txt" aria-label="私钥文件">'
+      + '<button type="button" class="set-btn" id="tlsSave"><span>保存并启用 HTTPS</span></button>'
+      + (on ? '<button type="button" class="set-btn is-danger" id="tlsRemove"><span>关闭 HTTPS</span></button>' : '')
+      + '</div></div>'
+      + '</div></section>';
+  }
+  function initTlsSettings() {
+    const save = $('tlsSave');
+    if (!save) return;
+    const readText = (file) => new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => reject(new Error('读取文件失败：' + file.name));
+      fr.readAsText(file);
+    });
+    save.addEventListener('click', async () => {
+      const cf = $('tlsCertFile');
+      const kf = $('tlsKeyFile');
+      const certF = cf && cf.files && cf.files[0];
+      const keyF = kf && kf.files && kf.files[0];
+      if (!certF || !keyF) { toast('请选择证书文件和私钥文件'); return; }
+      save.disabled = true;
+      try {
+        const [cert, key] = await Promise.all([readText(certF), readText(keyF)]);
+        await api('/api/v1/tls', { method: 'PUT', body: { cert, key } });
+        toast('HTTPS 已启用：现在可以用 https:// 访问');
+        await loadSettings();
+      } catch (e) {
+        toast('启用 HTTPS 失败：' + e.message);
+        if (save.isConnected) save.disabled = false;
+      }
+    });
+    const rm = $('tlsRemove');
+    if (rm) rm.addEventListener('click', async () => {
+      if (!window.confirm('关闭 HTTPS？服务器上保存的证书与私钥会被删除。')) return;
+      rm.disabled = true;
+      try {
+        await api('/api/v1/tls', { method: 'DELETE' });
+        toast('已关闭 HTTPS（仅提供 http）');
+        await loadSettings();
+      } catch (e) {
+        toast('关闭 HTTPS 失败：' + e.message);
+        if (rm.isConnected) rm.disabled = false;
+      }
+    });
+  }
+
+  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD) {
     const user = (me && me.user) || state.user || {};
     const isAdmin = !!user.isAdmin;
     const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
@@ -3449,7 +3508,8 @@
       + '<button type="button" class="set-btn" id="setEnrichRun"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg><span>立即补全</span></button></div></div>'
       + '</div></section>'
 
-      + castCardHtml(castD);
+      + castCardHtml(castD)
+      + tlsCardHtml(tlsD);
     }
 
     $('content').innerHTML = '<section class="view" id="view-settings">'
@@ -3639,6 +3699,7 @@
     const ss = $('setScanStop');
     if (ss) ss.addEventListener('click', cancelScan);
     initCastSettings(castD);
+    initTlsSettings();
     const om = $('setOnlineMeta');
     if (om) om.addEventListener('click', async () => {
       const next = om.getAttribute('aria-checked') !== 'true';

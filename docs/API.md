@@ -2,6 +2,7 @@
 
 > 面向：青柠音乐 4 端客户端适配（P4）、第三方脚本。
 > 基地址：`http(s)://<host>:58300`；除 `/api/v1/health` 与 `/api/v1/auth/login` 外均需登录。
+> 同一个 58300 端口同时支持 HTTP 与 HTTPS（服务端按 TLS ClientHello 自动识别）；启用 HTTPS 后可用 `https://<域名>:58300` 访问。
 
 ## 0. 约定
 
@@ -19,6 +20,9 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/v1/health` | 公开。`{ name, version, time, musicDirs, transcode, onlineMeta }`（`onlineMeta` = 是否开启歌词/封面在线补全；`musicDirs` 仅登录后返回，未登录为空数组） |
+| GET | `/api/v1/tls/status` | 登录 | HTTPS 状态 → `{ enabled, certPath, keyPath, certExists, keyExists }` |
+| PUT | `/api/v1/tls` | 管理员 | body `{ cert: "<PEM 证书链>", key: "<PEM 私钥>" }`：校验证书与私钥匹配后写入 data 目录 `cert.pem` / `key.pem` 并立即启用 HTTPS（热生效，无需重启）→ `{ enabled: true }`；内容无效 400 |
+| DELETE | `/api/v1/tls` | 管理员 | 关闭 HTTPS 并删除保存的证书与私钥 → `{ enabled: false }`（仅提供 HTTP） |
 | POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, displayName, avatar, isAdmin, isOwner } }` + `Set-Cookie: qn_token` |
 | POST | `/api/v1/auth/logout` | 删除当前 token 会话并清 Cookie |
 | GET | `/api/v1/me` | `{ user: {...}, favoriteCount }` |

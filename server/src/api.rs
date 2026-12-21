@@ -4,7 +4,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, OptionalExtension};
@@ -82,9 +82,62 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/cast/stop", post(cast_stop))
         .route("/api/v1/cast/volume", post(cast_volume))
         .route("/api/v1/cast/audio/{token}", get(cast_audio))
+        .route("/api/v1/tls", put(tls_upload).delete(tls_remove))
+        .route("/api/v1/tls/status", get(tls_status))
 }
 
 // ---------------------------------------------------------------- system
+
+fn tls_files(st: &AppState) -> (std::path::PathBuf, std::path::PathBuf) {
+    match (&st.cfg.tls_cert, &st.cfg.tls_key) {
+        (Some(c), Some(k)) => (c.clone(), k.clone()),
+        _ => (st.data_dir.join("cert.pem"), st.data_dir.join("key.pem")),
+    }
+}
+
+/// HTTPS 状态（登录可看）：是否已启用、证书/私钥文件位置
+async fn tls_status(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<JsonValue>> {
+    let (cp, kp) = tls_files(&st);
+    Ok(ok(json!({
+        "enabled": crate::tls::is_enabled(),
+        "certPath": cp.to_string_lossy(),
+        "keyPath": kp.to_string_lossy(),
+        "certExists": cp.is_file(),
+        "keyExists": kp.is_file(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct TlsUploadReq {
+    cert: String,
+    key: String,
+}
+
+/// 上传证书与私钥（PEM 文本，管理员）：校验通过后写入 data 目录并立即生效（无需重启），重启后自动重新加载
+async fn tls_upload(State(st): State<AppState>, _admin: AdminUser, Json(req): Json<TlsUploadReq>) -> AppResult<Json<JsonValue>> {
+    let cfg = crate::tls::build_server_config(&req.cert, &req.key).map_err(AppError::bad_request)?;
+    let (cp, kp) = tls_files(&st);
+    std::fs::write(&cp, req.cert.as_bytes()).map_err(|e| AppError::bad_request(format!("写入证书失败：{e}")))?;
+    std::fs::write(&kp, req.key.as_bytes()).map_err(|e| AppError::bad_request(format!("写入私钥失败：{e}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&kp, std::fs::Permissions::from_mode(0o600));
+    }
+    crate::tls::install(cfg);
+    tracing::info!("HTTPS 已启用（设置页上传证书）");
+    Ok(ok(json!({ "enabled": true })))
+}
+
+/// 关闭 HTTPS（管理员）：删除保存的证书/私钥并停用
+async fn tls_remove(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
+    let (cp, kp) = tls_files(&st);
+    let _ = std::fs::remove_file(&cp);
+    let _ = std::fs::remove_file(&kp);
+    crate::tls::disable();
+    tracing::info!("HTTPS 已关闭（仅提供 HTTP）");
+    Ok(ok(json!({ "enabled": false })))
+}
 
 async fn health(State(st): State<AppState>, headers: HeaderMap) -> Json<JsonValue> {
     // 音乐目录绝对路径只对已登录请求返回，未登录时不下发本机路径信息

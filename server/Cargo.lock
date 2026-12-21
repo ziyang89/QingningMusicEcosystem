@@ -1273,7 +1273,7 @@ checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
 
 [[package]]
 name = "qingning-music"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1283,6 +1283,8 @@ dependencies = [
  "clap",
  "encoding_rs",
  "hex",
+ "hyper",
+ "hyper-util",
  "image",
  "lofty",
  "md-5",
@@ -1291,13 +1293,16 @@ dependencies = [
  "regex",
  "reqwest",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sha1",
  "sha2",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tokio-util",
+ "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",

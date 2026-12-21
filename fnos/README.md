@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.2.10`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.2.11`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,13 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.2.11 更新记录（2026-12-21）
+
+- **支持 HTTPS（与 HTTP 共用 58300 端口）**：服务端按连接首字节自动分流——TLS ClientHello（0x16）走 HTTPS（rustls，TLS 1.3 / HTTP/1.1），其余照常按 HTTP 处理；原来的 `http://` 访问（含飞牛桌面图标入口）完全不受影响。去掉了 `axum::serve`，改用 hyper 单连接服务统一承载两种协议。
+- **证书管理**：管理员在网页「设置 → HTTPS 访问」卡片里选择 PEM 证书文件（证书链，fullchain 优先）与私钥文件（`.key`）→ 点「保存并启用 HTTPS」即写入 data 目录（`cert.pem` / `key.pem`，私钥 chmod 600）并立即热生效、无需重启；可在同一卡片「关闭 HTTPS」删除证书。重启后自动加载 data 目录下的 `cert.pem` / `key.pem`。也可用 `--tls-cert` / `--tls-key`（env `QN_TLS_CERT` / `QN_TLS_KEY`）指定路径。
+- 新接口：`GET /api/v1/tls/status`（登录，查看是否启用及文件位置）、`PUT /api/v1/tls`（管理员，`{ cert, key }` PEM 文本，校验通过后保存并启用）、`DELETE /api/v1/tls`（管理员，关闭并删除文件）。
+- 证书怎么来：从证书服务商（阿里云/腾讯云免费证书等）或 Let's Encrypt（acme.sh、DNS 验证）下载 **Nginx 版 PEM**（`fullchain.pem` + `privkey.pem`）；也可用飞牛「证书管理」里给 `nas.zhutihome.cn` 签发的那张证书导出。
 
 ### 0.2.10 更新记录（2026-12-21）
 

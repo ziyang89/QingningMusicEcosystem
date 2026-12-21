@@ -16,7 +16,7 @@
 | 飞牛包 `fnos/` | ✅ | `com.qingning.music` x86_64 `.fpk`（musl 静态二进制，开发者证书签名），数据目录 `qingningmusic` |
 | 文档 | ✅ | `docs/API.md`（接口契约）、`docs/NETWORK.md`（客户端选路规范与伪代码）、`fnos/README.md`（逐版本更新记录） |
 | 测试 | ✅ | Rust 单测 18+1；`smoke_test.py` 51、`accounts_test.py` 53、`network_test.py` 103；流转接口 160、界面 70、占用锁 13、设置页探针 7 |
-| 客户端 | ⏳ 进行中 | **TV 1.8.0 已接入 `qn-client`**（双后端 + 多地址选路 + 端点缓存，HK1 Box 实测通过，`dist/FnMusicTV-1.8.0-release.apk`）；平板 1.0.x / 车机 0.9.x 仍是飞牛 NAS 单后端，待按 TV 同一套方式接入 |
+| 客户端 | ⏳ 进行中 | **TV 1.8.0 已接入 `qn-client`**（单后端 = 青柠服务端，多地址选路 + 端点缓存；已移除飞牛 NAS 双后端；HK1 Box 实测通过，`dist/FnMusicTV-1.8.0-release.apk`）；平板 1.0.x / 车机 0.9.x 仍是旧版飞牛单后端，待按 TV 同一套方式接入 |
 
 **明确不做**：HLS 转码会话（客户端统一走 `/api/v1/transcode/{id}` progressive 直链 + `Range` 原始流）；不依赖 Cookie（统一 `Authorization: Bearer`，媒体由客户端拦截器/`?token=` 附带）。
 
@@ -56,7 +56,7 @@
 | --- | --- | --- | --- | --- |
 | **M0 发布基线** | 新仓库上线、可复现构建 | GitHub `QingningMusicEcosystem`、LICENSE/NOTICE、CI、Release v0.3.5 | 克隆后按 README 可编译/测试通过；Release 附件可下载安装 | 0.5 天 |
 | **M1 服务端补齐** | 补齐客户端需要的接口 | 拼音/首字母搜索、客户端版本检查、歌单（P1）、播放进度同步（P1）、限流加固 | 新接口有测试与文档；旧测试全过 | 3–5 天 |
-| **M2 现成三端改造** | 现有 TV/平板/车机连上青柠服务端，功能对齐 | 共享 Kotlin 模块 `qn-client`；三端接入双后端（青柠 + 飞牛可切换） | 三端验收清单全过；旧飞牛 NAS 仍可连 | 8–12 天 |
+| **M2 现成三端改造** | 现有 TV/平板/车机连上青柠服务端，功能对齐 | 共享 Kotlin 模块 `qn-client`；三端接入青柠服务端单后端（2026-12-21 决定移除飞牛 NAS 双后端） | 三端验收清单全过 | 8–12 天 |
 | **M3 Rust 核心 + Kotlin 界面重做** | 三端换新架构（同一 Rust core + 共享 Compose UI） | `qn-core` + UniFFI、`ui-core`、TV/平板/车机新端 | 性能/内存不低于旧版；核心单测覆盖 ≥80%；灰度切换无回退 | 15–22 天 |
 | **M4 手机端** | 新增 Android 手机客户端 | 竖屏 Compose 应用（复用 core + ui-core） | 连接/播放/歌词/收藏/流转/后台播放验收通过 | 5–8 天 |
 | **M5 Windows 端** | 新增 Windows 桌面客户端 | MSI 正式安装包（Rust core + Kotlin 界面） | 局域网/外网连接、播放、歌词、托盘/媒体键、自动更新 | 8–12 天 |
@@ -99,27 +99,27 @@
 
 ### M2 现成三端改造（8–12 天）
 
-目标：**最小改动**让现有 Kotlin 工程连上青柠服务端，功能与飞牛版对齐；保留飞牛后端可切换，降低迁移风险。
+目标：**最小改动**让现有 Kotlin 工程连上青柠服务端并功能对齐。**决策（2026-12-21）：移除飞牛 NAS 后端，只保留青柠服务端单后端**（代码更简单、少一套维护面）。
 
-**2.1 共享 Kotlin 模块 `qn-client`（纯 JVM Kotlin 库 `clients/android/qn-client`，2–3 天）——骨架已完成（2026-12-21，55 项单测）**
+**2.1 共享 Kotlin 模块 `qn-client`（纯 JVM Kotlin 库 `clients/android/qn-client`，2–3 天）——已完成（2026-12-21，47 项单测，单后端）**
 
 - [x] `MusicBackend` 接口（登录/曲库/搜索/歌词/收藏/历史/媒体地址/转码/封面）。
 - [x] `QnBackend`：`/api/v1/*` 全量对接；Bearer token；媒体 URL 用虚拟域名 + OkHttp 拦截器改写（选路切换后无需重建 Track）；`transcodePlayUrl` 返回 progressive 直链。
-- [x] `FnBackend`：现有 `FnMusicApi` 迁入（kotlinx.serialization），保持飞牛可用。
+- [x] ~~`FnBackend`~~：**已移除**（2026-12-21 决定不再支持飞牛 NAS；`FnBackend.kt`/`FnBackendTest.kt` 删除，`MusicBackend` 只保留 `QnBackend` 一个实现；同时去掉 `transcodeHls`/`transcodeHeartbeat` 与 `SessionRecord.backend`，`LibraryCacheCodec.keyOf(serverId, host)` 简化为 `qn:<serverId>`）。
 - [x] `QnRouter`：`/api/v1/ping` 并行探测（LAN 700ms / WAN 2500ms）、serverId 校验、RTT + 公网惩罚 40ms 评分、LAN 优先、30%/5ms 迟滞、10s 冷却、60s 缓存；`/api/v1/network` 展开端点；UDP 58309 发现；失败重试一次；按 `serverId` 持久化端点缓存（连续 2 次失败 / 30 天未用剔除）；**serverId 不匹配绝不发 token**。（`ConnectivityManager` 回调由各端壳接入 `onNetworkChanged()`）
 - [x] `SessionStore`：接口 + `InMemorySessionStore`（token 按 serverId 存、密码不落盘）；Android 侧 SharedPreferences/DataStore 实现随 tv-app 接入时补。
-- [x] `LibraryCacheCodec`：快照 key = `backend + serverId`（不随端点切换失效）；版本化 JSON（`VERSION=1`）；临时文件写入再改名。
-- [x] 单元测试 55 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、serverId 校验、换域名/换服务端、失败重选重试、转码档位、错误映射、拼音 `q` 透传、媒体域名改写、飞牛回归、快照校验。CI 新增 `client` job。
+- [x] `LibraryCacheCodec`：快照 key = `qn:<serverId>`（不随端点切换失效）；版本化 JSON（`VERSION=1`）；临时文件写入再改名。
+- [x] 单元测试 47 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、serverId 校验、换域名/换服务端、失败重选重试、登录顺序（换服务端不误清新 token）、转码档位、错误映射、拼音 `q` 透传、媒体域名改写、快照校验。CI 新增 `client` job。
 
-**2.2 TV 端（基准端，3–4 天）——已完成（2026-12-21，TV 1.8.0，`includeBuild` 接入 `qn-client`）**
+**2.2 TV 端（基准端，3–4 天）——已完成（2026-12-21，TV 1.8.0，`includeBuild` 接入 `qn-client`，单后端）**
 
-- [x] 连接页：地址自动识别后端（`GET /api/v1/health` → 青柠；否则飞牛 5667）；扫码登录页文案通用化；记住上次地址/账号（`PrefsSessionStore`，旧版 `fncar` 偏好自动迁移）。
-- [x] 首页/音乐库/搜索/播放页/歌词/收藏/历史/队列：走 `qn-client`（`LibraryRepository` 只面向 `MusicBackend`；`Track` 改为 `typealias` 到 `qn-client` 模型；首页服务端名动态取 `serverName` / 飞牛 NAS）。搜索仍用本地 `PinyinSearch` 索引（两端通用、离线可用）。
-- [x] 播放：原始流直连；ALAC/DSD 与报错曲目自动降级 progressive 转码（flac → mp3 320 → mp3 128）；断网/切换端点后续播（Range）。媒体请求经 `Net.insecureClient` 拦截器改写虚拟域名并附加 Bearer / Cookie。
+- [x] 连接页：只连青柠音乐服务端（`GET /api/v1/health` 探测确认，非青柠地址明确报「未找到青柠音乐服务端」）；扫码登录页文案/占位改为 58300；记住上次地址/账号（`PrefsSessionStore`，旧版 `fncar` 青柠会话自动迁移，旧飞牛会话直接丢弃）。
+- [x] 首页/音乐库/搜索/播放页/歌词/收藏/历史/队列：走 `qn-client`（`LibraryRepository` 只面向 `QnBackend`；`Track` 改为 `typealias` 到 `qn-client` 模型；首页服务端名取 `serverName`）。搜索仍用本地 `PinyinSearch` 索引（离线可用）。
+- [x] 播放：原始流直连；ALAC/DSD 与报错曲目自动降级 progressive 转码（flac → mp3 320 → mp3 128）；断网/切换端点后续播（Range）。媒体请求经 `Net.insecureClient` 拦截器改写虚拟域名并附加 Bearer；去掉 HLS MIME 与 10s 心跳（progressive 无会话）。
 - [x] 设置页：当前服务端、当前端点（`局域网直连` / `公网连接`）、断开连接；版本号改为读 `BuildConfig`。（「调试信息可复制」留到 M3 重做时补）
-- [x] 回归：HK1 Box（Android 9 / armv7）实测：会话迁移与恢复、飞牛后端曲库 3750 首 + 播放 + 封面、青柠后端曲库 + 推荐 + ALAC 转码播放 + 选路（`/api/v1/network` 多端点探测后保留可用端点）+ 端点缓存与快照（`qn:<serverId>`）落盘；平板/小米电视回归待做。
+- [x] 回归：HK1 Box（Android 9 / armv7）实测（2026-12-21 单后端版）：旧飞牛会话被丢弃停在连接页 → 模拟手机扫码提交登录（`probeHealth`→`login`→`/network`→选路→落盘）→ 首页/推荐/ALAC 转码播放 → 设置页「局域网直连」→ 断开（token 清空、回到扫码页）→ 同码重试：错密码提示「用户名或密码错误」、正确密码登录成功 → 冷重启直接恢复会话 + 快照 0ms → 连真实 NAS `192.168.5.6:58300` 探测通过并回传服务端错误文案；平板/小米电视回归待做。
 
-**接入要点（平板 / 车机照抄）**：`settings.gradle.kts` `includeBuild` + `dependencySubstitution` → `PrefsSessionStore` / `PrefsEndpointStore`（SharedPreferences，按 `serverId` 分键）→ `QnRouter(onPersist, onServerChanged)` + `QnBackend` / `FnBackend` → 媒体客户端拦截器读 `LibraryRepository.mediaBase` / `authToken` → `ConnectivityManager` 回调与 `onStart` 调 `onNetworkChanged()` → 曲库快照用 `LibraryCacheCodec`。
+**接入要点（平板 / 车机照抄）**：`settings.gradle.kts` `includeBuild` + `dependencySubstitution` → `PrefsSessionStore` / `PrefsEndpointStore`（SharedPreferences，按 `serverId` 分键）→ `QnRouter(onPersist, onServerChanged)` + `QnBackend`（单后端）→ 媒体客户端拦截器读 `LibraryRepository.mediaBase` / `authToken` → `ConnectivityManager` 回调与 `onStart` 调 `onNetworkChanged()` → 曲库快照用 `LibraryCacheCodec`。
 
 **2.3 平板端（2–3 天）**：同 TV 项 + 横屏大屏布局/沉浸歌词/手势返回回归。
 
@@ -130,10 +130,10 @@
 1. 手输局域网地址 `192.168.x.x:58300` 登录成功；外网 DDNS 地址 `https://域名:58300` 登录成功。
 2. 登录后 `/api/v1/network` 返回的 LAN/WAN 端点自动进入候选；在家走 LAN、在外走 WAN；Wi-Fi 切换蜂窝后 2 秒内切到可用端点，播放不中断（≤1 次重试）。
 3. 曲库 5000 首首屏 < 1.5s（有快照）/ 冷启动拉全量 < 3s；封面、歌词、专辑/艺术家分组正确。
-4. 收藏/取消收藏、播放历史、推荐与飞牛版一致。
+4. 收藏/取消收藏、播放历史、推荐正确。
 5. 直链播放 FLAC/MP3/AAC；ALAC/DSD 自动转码；拖动进度、切歌、单曲/列表/随机、播完续播。
 6. 旧域名过期/被抢注：ping serverId 不匹配 → 不发送 token 并剔除端点。
-7. 旧飞牛 NAS 仍能连接（切换后端或自动识别）；数据目录/收藏/历史不混。
+7. 只支持青柠服务端：输入飞牛 NAS 地址（5667）明确提示「未找到青柠音乐服务端」；旧飞牛会话不再恢复。
 8. 无新增崩溃；内存 PSS 不高于旧版 +10%。
 
 ### M3 Rust 核心 + Kotlin 界面重做（15–22 天）
@@ -257,4 +257,4 @@ QingningMusicEcosystem/
 2. ✅ 服务端 0.3.6：拼音/首字母搜索 + `client/version` + 搜索 type/分页/total + 错误码文档（M1 的 P0）。
 3. ✅ 共享 Kotlin 模块 `qn-client` 骨架（`clients/android/qn-client`，55 项单测，CI 已接入）。
 4. ✅ GitHub Actions 基础工作流（cargo test + Python 回归 + fnOS 打包）。
-5. ✅ M2.2 TV 端接入（TV 1.8.0：`includeBuild` + `PrefsSessionStore`/`PrefsEndpointStore` + `LibraryRepository` 切到 `QnBackend`/`FnBackend`/`QnRouter` + 快照走 `LibraryCacheCodec`，HK1 双后端实测）；**下一步：平板端接入（同一套做法）→ 车机端**。
+5. ✅ M2.2 TV 端接入（TV 1.8.0：`includeBuild` + `PrefsSessionStore`/`PrefsEndpointStore` + `LibraryRepository` 切到 `QnBackend`/`QnRouter` + 快照走 `LibraryCacheCodec`；按用户决定**移除飞牛 NAS 双后端**，单后端 HK1 全流程实测通过）；**下一步：平板端接入（同一套做法）→ 车机端**。

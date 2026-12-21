@@ -3,10 +3,9 @@ package com.qingning.eco.client
 import kotlinx.serialization.Serializable
 
 /**
- * 曲目（青柠音乐服务端 `/api/v1/tracks` 与飞牛 `/track/list` 的统一模型）。
+ * 曲目（青柠音乐服务端 `/api/v1/tracks` 的模型）。
  *
- * 字段与 tv-app 现有的 `com.qingning.tvmusic.data.model.Track` 保持一致（同名同义），
- * 便于 M2 把三端切换到 qn-client 时上层界面 / 播放器 / 缓存代码零改动。
+ * 字段与各端界面 / 播放器 / 缓存使用的 Track 同名同义（各端以 typealias 直接复用本类型）。
  */
 @Serializable
 data class Track(
@@ -32,7 +31,7 @@ data class Track(
     val sizeBytes: Long = 0L,
     val trackNo: Int = 0,
     val year: Int = 0,
-    /** 入库时间（Unix 秒；青柠服务端提供，飞牛为 0） */
+    /** 入库时间（Unix 秒） */
     val createdAt: Long = 0L,
     val isFavorite: Boolean = false,
 )

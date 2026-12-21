@@ -6,8 +6,8 @@ import java.io.File
 /**
  * 曲库本地快照（带版本号与归属键）。
  *
- *  - 键（[LibraryCacheCodec.keyOf]）：青柠按 `qn:<serverId>`（选路切换端点后 host 会变，但仍是同一台服务端，
- *    快照不该作废）；飞牛按 `fn:<host>`；
+ *  - 键（[LibraryCacheCodec.keyOf]）：按 `serverId` 归属——`qn:<serverId>`（选路切换端点后 host 会变，
+ *    但仍是同一台服务端，快照不该作废；serverId 为空时退回 host）；
  *  - 版本（[LibraryCacheCodec.VERSION]）：模型字段变化时 +1，旧快照自动作废；
  *  - 格式：kotlinx.serialization JSON（字段有默认值，新增字段向后兼容；`ignoreUnknownKeys` 容忍旧客户端读新快照）；
  *  - 写入先写临时文件再改名，写一半被杀也不会留下坏文件。
@@ -27,9 +27,8 @@ object LibraryCacheCodec {
     const val VERSION: Int = 1
     const val MAX_ITEMS: Int = 200_000
 
-    /** 快照归属键：青柠按 serverId（端点切换不失效）；飞牛按 host */
-    fun keyOf(backendId: String, serverId: String, host: String): String =
-        if (backendId == "qn") "qn:" + serverId.ifBlank { host } else "$backendId:$host"
+    /** 快照归属键：按 serverId（端点切换不失效）；serverId 为空时退回 host */
+    fun keyOf(serverId: String, host: String): String = "qn:" + serverId.ifBlank { host }
 
     fun encode(snapshot: LibrarySnapshot): String = QnJson.encodeToString(LibrarySnapshot.serializer(), snapshot)
 

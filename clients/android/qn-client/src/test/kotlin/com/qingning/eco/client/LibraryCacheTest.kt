@@ -24,7 +24,7 @@ class LibraryCacheTest {
     @Test
     fun roundTripPreservesAllFields() {
         val snap = LibrarySnapshot(
-            key = LibraryCacheCodec.keyOf("qn", "sid1", "http://192.168.5.6:58300"),
+            key = LibraryCacheCodec.keyOf("sid1", "http://192.168.5.6:58300"),
             savedAt = 1000,
             tracks = listOf(track),
             favorites = listOf("t1"),
@@ -41,12 +41,10 @@ class LibraryCacheTest {
     @Test
     fun keyDependsOnServerIdNotEndpoint() {
         // 选路切换端点后 host 变了，但 serverId 不变 → 快照键不变
-        assertEquals("qn:sid1", LibraryCacheCodec.keyOf("qn", "sid1", "http://192.168.5.6:58300"))
-        assertEquals("qn:sid1", LibraryCacheCodec.keyOf("qn", "sid1", "https://nas.example.com:58300"))
+        assertEquals("qn:sid1", LibraryCacheCodec.keyOf("sid1", "http://192.168.5.6:58300"))
+        assertEquals("qn:sid1", LibraryCacheCodec.keyOf("sid1", "https://nas.example.com:58300"))
         // serverId 为空时退回 host
-        assertEquals("qn:http://nas:58300", LibraryCacheCodec.keyOf("qn", "", "http://nas:58300"))
-        // 飞牛按 host
-        assertEquals("fn:https://nas:5667", LibraryCacheCodec.keyOf("fn", "sid1", "https://nas:5667"))
+        assertEquals("qn:http://nas:58300", LibraryCacheCodec.keyOf("", "http://nas:58300"))
     }
 
     @Test

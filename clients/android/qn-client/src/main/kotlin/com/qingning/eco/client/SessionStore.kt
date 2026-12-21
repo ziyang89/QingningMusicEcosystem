@@ -4,13 +4,11 @@ import kotlinx.serialization.Serializable
 import java.util.UUID
 
 /**
- * 会话记录（按 serverId 归属的登录态与端点列表）。**密码永不落盘**。
- * Android 侧实现用 EncryptedSharedPreferences / DataStore；单测用 [InMemorySessionStore]。
+ * 会话记录（登录态与端点列表）。**密码永不落盘**。
+ * Android 侧实现用 SharedPreferences / DataStore（见各端 `PrefsSessionStore`）；单测用 [InMemorySessionStore]。
  */
 @Serializable
 data class SessionRecord(
-    /** "qn"（青柠音乐服务端）/ "fn"（飞牛 NAS） */
-    val backend: String = "qn",
     val host: String = "",
     val username: String = "",
     val token: String? = null,

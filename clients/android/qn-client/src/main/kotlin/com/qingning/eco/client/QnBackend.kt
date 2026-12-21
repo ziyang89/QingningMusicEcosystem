@@ -31,7 +31,6 @@ class QnBackend(
 
     override val id: String = "qn"
     override val label: String = "青柠音乐"
-    override val transcodeHls: Boolean = false
 
     private val auth = AuthState()
     private val api: OkHttpClient = QnHttp.api(auth, raw)
@@ -100,10 +99,11 @@ class QnBackend(
         if (code != 0) throw ErrorMapper.fromHttp(status, code, env.str("msg").ifBlank { "登录失败（$code）" })
         val t = env.obj("data")?.str("token").orEmpty()
         if (t.isBlank()) throw QnException(ErrorKind.Unknown, status, 0, "登录响应缺少 token")
-        auth.token = t
-        auth.mediaBase = base
-        // 登录成功：拉服务端信息（serverId + 全部端点），并行探测选最快端点
+        // 登录成功：先拉服务端信息（serverId + 全部端点）——若换了一台服务端会触发 onServerChanged（丢弃旧 token），
+        // 所以新 token 在刷新网络之后再写入，避免刚登录的 token 被误清；随后并行探测选最快端点
         router.refreshNetwork(base)
+        auth.token = t
+        auth.mediaBase = router.baseUrl.ifBlank { base }
         router.pickBest(force = true)
         if (router.baseUrl.isNotBlank()) auth.mediaBase = router.baseUrl
         onPersist?.invoke()
@@ -239,9 +239,7 @@ class QnBackend(
         return TranscodePolicy.transcodeUrl(trackId, tier)
     }
 
-    /** progressive 直链无服务端会话：心跳 / 退出都是空操作（退出时清掉档位） */
-    override suspend fun transcodeHeartbeat(trackId: String): Boolean = true
-
+    /** progressive 直链无服务端会话：退出只清掉本地记录的档位（下次重新从最高档试） */
     override suspend fun transcodeQuit(trackId: String): Boolean {
         transcodeTiers.remove(trackId)
         return true

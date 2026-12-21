@@ -216,7 +216,6 @@ class QnBackendTest {
         assertEquals("http://$MEDIA_HOST/api/v1/transcode/t1?codec=flac&bitrate=0", b.prepareTranscode("t1", "flac", 0))
         assertEquals("http://$MEDIA_HOST/api/v1/transcode/t1?codec=mp3&bitrate=128", b.prepareTranscode("t1", "mp3", 128))
         assertEquals("http://$MEDIA_HOST/api/v1/transcode/t2?codec=mp3&bitrate=320", b.prepareTranscode("t2", "wma", 999))
-        assertTrue(b.transcodeHeartbeat("t1"))
         assertTrue(b.transcodeQuit("t1"))
         assertEquals("http://$MEDIA_HOST/api/v1/transcode/t1?codec=mp3&bitrate=320", b.transcodePlayUrl("t1"))
         assertNull(b.transcodePlayUrl(""))

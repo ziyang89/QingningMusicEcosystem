@@ -16,7 +16,7 @@
 | 飞牛包 `fnos/` | ✅ | `com.qingning.music` x86_64 `.fpk`（musl 静态二进制，开发者证书签名），数据目录 `qingningmusic` |
 | 文档 | ✅ | `docs/API.md`（接口契约）、`docs/NETWORK.md`（客户端选路规范与伪代码）、`fnos/README.md`（逐版本更新记录） |
 | 测试 | ✅ | Rust 单测 18+1；`smoke_test.py` 51、`accounts_test.py` 53、`network_test.py` 103；流转接口 160、界面 70、占用锁 13、设置页探针 7 |
-| 客户端 | ⏳ 进行中 | **TV 1.8.1 / 平板 1.0.5 已接入 `qn-client`**（单后端 = 青柠服务端，多地址选路 + 端点缓存；已移除飞牛 NAS 双后端；平板 1.0.5 新增**小爱音箱流转**；`dist/FnMusicTV-1.8.1-release.apk`、`dist/FnMusicHD-1.0.5-release.apk`，HK1 Box 与平板实测通过）；车机 0.9.x 仍是旧版飞牛单后端，待按同一套方式接入 |
+| 客户端 | ⏳ 进行中 | **TV 1.8.2 / 平板 1.0.10 已接入 `qn-client`**（单后端 = 青柠服务端，多地址选路 + 端点缓存；已移除飞牛 NAS 双后端；平板 1.0.5–1.0.10 **小爱音箱流转**完善：弹窗音量滑块、胶囊只图标、弹窗按小米「音频输出」样式 + 柔光白玻璃蒙皮（本机/小爱设备列表、点即切换、本机/小爱音量条）、设置页胶囊改白色蒙皮；`dist/FnMusicTV-1.8.2-release.apk`、`dist/FnMusicHD-1.0.10-release.apk`，HK1 Box 与平板实测通过）；车机 0.9.x 仍是旧版飞牛单后端，待按同一套方式接入 |
 
 **明确不做**：HLS 转码会话（客户端统一走 `/api/v1/transcode/{id}` progressive 直链 + `Range` 原始流）；不依赖 Cookie（统一 `Authorization: Bearer`，媒体由客户端拦截器/`?token=` 附带）。
 
@@ -204,7 +204,7 @@ QingningMusicEcosystem/
 
 > **用户决策：未来小爱音箱流转主要做平板端、手机端、Windows 桌面端**；TV 端与车机端不做（或后置）。
 
-- **平板端**：✅ 已落地（HD 1.0.5）：左栏标签行 + 播放页选项胶囊行两个入口；流转弹层推送 / 取消 / 占用提示；流转模式本机静音，播放控制与进度跟音箱同步、自动续播。
+- **平板端**：✅ 已落地（HD 1.0.5 → 1.0.10）：左栏标签行 + 播放页选项胶囊行两个入口（只放图标）；流转弹窗按小米「音频输出」样式（白色柔光玻璃蒙皮）：封面/歌名/播放控制 + 进度条 + 胶囊音量条（本机控系统媒体音量，流转控小爱音量 `POST /api/v1/cast/volume`）+ 设备列表（本机 / 小爱，点即切换）；流转模式本机静音，播放控制与进度跟音箱同步、自动续播。
 - **手机端（M4）**：竖屏播放页 / 迷你播放条入口 + 底部弹层，交互与平板一致；复用 `qn-client`（Android）`castStatus / castLive / castPlay / castPause / castResume / castStop`。
 - **Windows 端（M5）**：播放页 / 迷你播放条 / 托盘菜单入口 + 弹层；`qn-core` 提供同一组 `cast_*` 封装（Rust），界面复用同一套交互。
 - **服务端**：绑定小米账号与选择音箱仍在网页端「设置 → 小爱音箱」完成（管理操作仅管理员）；客户端只做推送与控制（占用锁 `/cast/status`、实时 `/cast/live`、`/cast/play|pause|resume|stop`）。
@@ -281,3 +281,4 @@ QingningMusicEcosystem/
 5. ✅ M2.2 TV 端接入（TV 1.8.0 → **1.8.1**：`includeBuild` + `PrefsSessionStore`/`PrefsEndpointStore` + `LibraryRepository` 切到 `QnBackend`/`QnRouter` + 快照走 `LibraryCacheCodec`；按用户决定**移除飞牛 NAS 双后端**，单后端 HK1 全流程实测通过；1.8.1 补「断开清队列」修复）。
 6. ✅ M2.3 平板端接入（HD 1.0.4：同一套做法，`pad-app/_archive_m2/` 备份旧数据层；平板全流程实测通过）。
 7. ✅ 平板端 1.0.5：**小爱音箱流转**（左栏 + 播放页两处入口，播放页胶囊行居中）；`qn-client` 新增 `cast*` 接口（49 项单测）；顺带修复断开清队列、重建队列误报第 0 首、本地缓存文件数据源三处问题（TV 1.8.1 同步前两处）。**下一步：M2.4 车机端接入（`car-app`，额外回归方向盘媒体键与驾驶模式）**。
+8. ✅ 平板端 1.0.6–1.0.10（2026-12-22 凌晨）：流转弹窗内小爱音量滑块（`qn-client.castVolume`，`/api/v1/cast/volume` 0–100 钳制）；流转胶囊只放图标；弹窗重做（小米音频输出样式 + 柔光白玻璃蒙皮、本机/小爱设备项点即切换、本机/小爱音量条、进度与播放控制、去底部提示）；设置页胶囊与流转选中蒙皮去薄荷改白色蒙皮（`ChipTone.White`）。**下一步不变：M2.4 车机端接入**。

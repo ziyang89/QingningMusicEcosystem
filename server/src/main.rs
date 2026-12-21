@@ -210,16 +210,66 @@ async fn main() -> anyhow::Result<()> {
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind(&cfg.bind)
-        .await
-        .map_err(|e| anyhow::anyhow!("监听 {} 失败: {e}", cfg.bind))?;
+    // 默认监听 [::]：Linux 下为双栈（同时接受 IPv4 与 IPv6 连接），系统没启用 IPv6 时退回只监听 0.0.0.0；
+    // Windows 下 [::] 是纯 IPv6，因此分别监听 0.0.0.0 与 [::]。
+    let mut listeners: Vec<(String, tokio::net::TcpListener)> = Vec::new();
+    let want_dual = cfg.bind.starts_with("[::]") || cfg.bind.starts_with("::");
+    if want_dual {
+        let port = cfg.bind.rsplit(':').next().unwrap_or("58300").trim().to_string();
+        #[cfg(unix)]
+        {
+            match tokio::net::TcpListener::bind(&cfg.bind).await {
+                Ok(l) => listeners.push((cfg.bind.clone(), l)),
+                Err(e) => {
+                    let alt = format!("0.0.0.0:{port}");
+                    tracing::warn!("监听 {} 失败（{e}），退回 IPv4 监听 {}", cfg.bind, alt);
+                    let l = tokio::net::TcpListener::bind(&alt)
+                        .await
+                        .map_err(|e2| anyhow::anyhow!("监听 {} / {} 失败: {e2}", cfg.bind, alt))?;
+                    listeners.push((alt, l));
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let v4 = format!("0.0.0.0:{port}");
+            let l4 = tokio::net::TcpListener::bind(&v4)
+                .await
+                .map_err(|e| anyhow::anyhow!("监听 {} 失败: {e}", v4))?;
+            listeners.push((v4, l4));
+            match tokio::net::TcpListener::bind(&cfg.bind).await {
+                Ok(l6) => listeners.push((cfg.bind.clone(), l6)),
+                Err(e) => tracing::warn!("监听 {} 失败（{e}），仅 IPv4 可用", cfg.bind),
+            }
+        }
+    } else {
+        let l = tokio::net::TcpListener::bind(&cfg.bind)
+            .await
+            .map_err(|e| anyhow::anyhow!("监听 {} 失败: {e}", cfg.bind))?;
+        listeners.push((cfg.bind.clone(), l));
+    }
 
-    tracing::info!("青柠音乐 已启动：http://{}  （数据目录：{}）", cfg.bind, data_dir.display());
+    tracing::info!(
+        "青柠音乐 已启动：{}  （数据目录：{}）",
+        listeners.iter().map(|(a, _)| a.clone()).collect::<Vec<_>>().join(" / "),
+        data_dir.display()
+    );
     if dirs.is_empty() {
         tracing::warn!("未配置音乐目录：请用 --music-dirs 或环境变量 QN_MUSIC_DIRS 指定，或在网页「设置 → 曲库」里添加文件夹");
     }
 
-    axum::serve(listener, app)
+    let mut iter = listeners.into_iter();
+    let (_, main_listener) = iter.next().ok_or_else(|| anyhow::anyhow!("没有可用的监听地址"))?;
+    for (addr, l) in iter {
+        let app_extra = app.clone();
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(l, app_extra).await {
+                tracing::error!("监听 {} 的服务退出：{e}", addr);
+            }
+        });
+    }
+
+    axum::serve(main_listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

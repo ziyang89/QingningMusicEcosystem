@@ -118,7 +118,8 @@ start_app() {
         trap '' HUP
         cd "${TRIM_APPDEST}" 2>/dev/null || true
         export HOME="${TRIM_PKGHOME:-${TRIM_PKGVAR}}"
-        export QN_BIND="0.0.0.0:${PORT}"
+        # 双栈监听 [::]：同时接受 IPv4 与公网 IPv6（DDNS 常只有 IPv6 解析）；系统无 IPv6 时程序自动退回 0.0.0.0
+        export QN_BIND="[::]:${PORT}"
         export QN_DATA_DIR="${DATA_DIR}"
         export QN_ADMIN_USER="${QN_ADMIN_USER:-admin}"
         export QN_ADMIN_PASSWORD="${QN_ADMIN_PASSWORD:-qingning1234}"

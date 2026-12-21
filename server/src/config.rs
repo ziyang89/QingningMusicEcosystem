@@ -6,8 +6,8 @@ use clap::Parser;
 #[derive(Parser, Debug, Clone)]
 #[command(name = "qingning-music", version, about = "青柠音乐 · 自建 NAS 音乐服务端")]
 pub struct Config {
-    /// 监听地址，例如 0.0.0.0:58300
-    #[arg(long, env = "QN_BIND", default_value = "0.0.0.0:58300")]
+    /// 监听地址，例如 [::]:58300（双栈：同时接受 IPv4 与 IPv6；IPv6 不可用时自动退回 0.0.0.0:58300）
+    #[arg(long, env = "QN_BIND", default_value = "[::]:58300")]
     pub bind: String,
 
     /// 数据目录（SQLite、封面缓存、转码缓存）

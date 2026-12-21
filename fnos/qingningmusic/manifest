@@ -1,5 +1,5 @@
 appname               = com.qingning.music
-version               = 0.2.9
+version               = 0.2.10
 display_name          = 青柠音乐
 desc                  = 青柠音乐 —— 自建 NAS 音乐库的 Web 播放器：只读扫描本机音乐目录，无损直放、弱网自动 MP3 转码，歌词、收藏、播放历史、全屏播放页都在浏览器里。<br>装好后在应用中心「青柠音乐 → 应用设置 → 可访问文件」授权音乐文件夹，回到应用里点「扫描曲库」即可。
 source                = thirdparty
@@ -22,4 +22,4 @@ ctl_stop              = true
 
 disable_authorization_path = false
 
-changelog             = 0.2.9 回退飞牛统一网关接入（0.2.7/0.2.8），恢复端口服务入口（http / 58300）：把 58300 端口映射到公网后可用 http://<域名>:58300 直接访问，也可继续局域网 http://192.168.5.6:58300 直连
+changelog             = 0.2.10 服务端改为双栈监听 [::]:58300（同时接受 IPv4 与公网 IPv6，无 IPv6 时自动退回 0.0.0.0）：修复 DDNS 域名只有 IPv6 解析时外网打不开（之前只监听 IPv4）

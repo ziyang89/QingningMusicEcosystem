@@ -6,9 +6,9 @@
             "icon": "images/icon_{0}.png",
             "type": "url",
             "protocol": "",
-            "gatewayPrefix": "/app/qingning",
+            "gatewayPrefix": "/app/com.qingning.music",
             "gatewaySocket": "app.sock",
-            "url": "/app/qingning",
+            "url": "/app/com.qingning.music",
             "allUsers": true,
             "control": {
                 "accessPerm": "readonly"

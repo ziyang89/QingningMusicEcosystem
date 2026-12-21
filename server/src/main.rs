@@ -102,6 +102,18 @@ fn html_escape_attr(s: &str) -> String {
     s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// 统一网关诊断信息（`GET /api/v1/gateway/state` 读取）：是否监听成功、有没有收到过经网关转发的请求
+pub(crate) static GW_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static GW_LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+pub(crate) static GW_LISTEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn gw_note_hit(method: &str, path: &str) {
+    GW_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut g) = GW_LAST.lock() {
+        *g = Some(format!("{method} {path}"));
+    }
+}
+
 /// 飞牛统一网关把 `/app/{prefix}/...` 原样转发给应用：路由层用 `Router::nest(prefix, ...)` 剥掉前缀后复用同一套路由
 /// （无前缀的局域网直连不受影响），并给子路径下的首页注入 `<base href="{prefix}/">`，让前端用相对路径请求的
 /// app.js / style.css / fonts / api 都留在网关前缀下。
@@ -110,6 +122,7 @@ async fn set_gateway_base(
     mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
+    gw_note_hit(req.method().as_str(), req.uri().path());
     req.extensions_mut().insert(GatewayBase(base));
     next.run(req).await
 }
@@ -128,6 +141,9 @@ fn render_index_body(base: &str) -> String {
 
 async fn web_index(base: Option<axum::Extension<GatewayBase>>) -> Response {
     let b = base.map(|b| (b.0).0).unwrap_or_else(|| "/".to_string());
+    if b != "/" {
+        gw_note_hit("GET", "/");
+    }
     text_resp_owned(render_index_body(&b), "text/html; charset=utf-8")
 }
 async fn web_js() -> Response {
@@ -280,6 +296,12 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // 飞牛统一网关：额外监听 Unix Socket（仅 Unix 平台；Windows 下忽略该参数）
+    #[cfg(not(unix))]
+    if cfg.gateway_socket.is_some() {
+        if let Ok(mut g) = GW_LISTEN.lock() {
+            *g = Some("ignored on non-unix platform".to_string());
+        }
+    }
     #[cfg(unix)]
     if let Some(sock) = cfg.gateway_socket.clone() {
         use std::os::unix::fs::PermissionsExt;
@@ -298,9 +320,17 @@ async fn main() -> anyhow::Result<()> {
                         tracing::error!("统一网关 Socket 服务退出：{e}");
                     }
                 });
+                if let Ok(mut g) = GW_LISTEN.lock() {
+                    *g = Some("ok".to_string());
+                }
                 tracing::info!("统一网关 Socket 已监听：{}", sock.display());
             }
-            Err(e) => tracing::error!("监听统一网关 Socket {} 失败：{e}", sock.display()),
+            Err(e) => {
+                if let Ok(mut g) = GW_LISTEN.lock() {
+                    *g = Some(format!("bind failed: {e}"));
+                }
+                tracing::error!("监听统一网关 Socket {} 失败：{e}", sock.display());
+            }
         }
     }
 

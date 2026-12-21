@@ -11,7 +11,7 @@ BIN_SRC="${TRIM_APPDEST}/bin/qingning-music"
 BIN="${BIN_SRC}"
 PORT="58300"
 # 飞牛统一网关：对外短前缀（不含点号）与 Unix Socket 位置（网关按 app/ui/config 的 gatewayPrefix/gatewaySocket 转发过来）
-GW_PREFIX="/app/qingning"
+GW_PREFIX="/app/com.qingning.music"
 GW_SOCK="${TRIM_APPDEST}/app.sock"
 
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}" 2>/dev/null; }

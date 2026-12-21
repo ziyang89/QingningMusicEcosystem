@@ -275,4 +275,26 @@ class QnBackendTest {
         assertTrue(persisted > 0)
         assertFalse(b.endpoints.isEmpty())
     }
+
+    @Test
+    fun login_afterServerChanged_keepsNewToken() = runBlocking {
+        // 之前连的是另一台服务端（旧 serverId）：本次登录时 /network 返回新 serverId 会触发 onServerChanged（清旧 token），
+        // 新 token 必须在刷新网络之后写入，才不会被误清
+        lateinit var qn: QnBackend
+        val router = QnRouter(
+            store = InMemoryEndpointStore(),
+            discoverFn = { _, _ -> emptyList() },
+            refineProbes = 0,
+            onServerChanged = { qn.clearToken() },
+        )
+        qn = QnBackend(router)
+        router.restore("old-server-id", "旧NAS", listOf(Endpoint("lan:old", "lan", url())), url())
+        qn.configure(url(), null)
+        qn.clearToken()
+        val token = qn.login("admin", "pw", "dev1")
+        assertEquals("tok123", token)
+        assertEquals(sid, qn.serverId)
+        assertTrue("新 token 不应被 onServerChanged 误清", qn.isReady)
+        assertEquals(1, qn.tracks(1, 10).size)
+    }
 }

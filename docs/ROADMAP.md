@@ -101,7 +101,7 @@
 
 目标：**最小改动**让现有 Kotlin 工程连上青柠服务端并功能对齐。**决策（2026-12-21）：移除飞牛 NAS 后端，只保留青柠服务端单后端**（代码更简单、少一套维护面）。
 
-**2.1 共享 Kotlin 模块 `qn-client`（纯 JVM Kotlin 库 `clients/android/qn-client`，2–3 天）——已完成（2026-12-21，47 项单测，单后端）**
+**2.1 共享 Kotlin 模块 `qn-client`（纯 JVM Kotlin 库 `clients/android/qn-client`，2–3 天）——已完成（2026-12-21，48 项单测，单后端）**
 
 - [x] `MusicBackend` 接口（登录/曲库/搜索/歌词/收藏/历史/媒体地址/转码/封面）。
 - [x] `QnBackend`：`/api/v1/*` 全量对接；Bearer token；媒体 URL 用虚拟域名 + OkHttp 拦截器改写（选路切换后无需重建 Track）；`transcodePlayUrl` 返回 progressive 直链。
@@ -109,7 +109,7 @@
 - [x] `QnRouter`：`/api/v1/ping` 并行探测（LAN 700ms / WAN 2500ms）、serverId 校验、RTT + 公网惩罚 40ms 评分、LAN 优先、30%/5ms 迟滞、10s 冷却、60s 缓存；`/api/v1/network` 展开端点；UDP 58309 发现；失败重试一次；按 `serverId` 持久化端点缓存（连续 2 次失败 / 30 天未用剔除）；**serverId 不匹配绝不发 token**。（`ConnectivityManager` 回调由各端壳接入 `onNetworkChanged()`）
 - [x] `SessionStore`：接口 + `InMemorySessionStore`（token 按 serverId 存、密码不落盘）；Android 侧 SharedPreferences/DataStore 实现随 tv-app 接入时补。
 - [x] `LibraryCacheCodec`：快照 key = `qn:<serverId>`（不随端点切换失效）；版本化 JSON（`VERSION=1`）；临时文件写入再改名。
-- [x] 单元测试 47 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、serverId 校验、换域名/换服务端、失败重选重试、登录顺序（换服务端不误清新 token）、转码档位、错误映射、拼音 `q` 透传、媒体域名改写、快照校验。CI 新增 `client` job。
+- [x] 单元测试 48 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、serverId 校验、换域名/换服务端、失败重选重试、登录顺序（换服务端不误清新 token）、转码档位、错误映射、拼音 `q` 透传、媒体域名改写、快照校验。CI 新增 `client` job。
 
 **2.2 TV 端（基准端，3–4 天）——已完成（2026-12-21，TV 1.8.0，`includeBuild` 接入 `qn-client`，单后端）**
 

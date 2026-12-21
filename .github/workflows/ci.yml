@@ -71,7 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -80,7 +80,9 @@ jobs:
 
       - name: Gradle test（55 项 MockWebServer 单测，无需 Android SDK）
         working-directory: clients/android/qn-client
-        run: ./gradlew test --no-daemon --console=plain
+        run: |
+          chmod +x gradlew
+          ./gradlew test --no-daemon --console=plain
 
   fnos:
     name: 飞牛包构建（x86_64 musl，未签名）

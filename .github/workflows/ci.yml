@@ -40,8 +40,7 @@ jobs:
         run: bash scripts/make-fixtures.sh
 
       - name: 回归 — 网络发现与客户端版本检查（自带服务端）
-        run: python3 scripts
-etwork_test.py --bin server/target/release/qingning-music
+        run: python3 scripts/network_test.py --bin server/target/release/qingning-music
 
       - name: 回归 — 账号与权限（自带服务端）
         run: python3 scripts/accounts_test.py

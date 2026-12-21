@@ -87,8 +87,48 @@ fn text_resp(body: &'static str, ctype: &'static str) -> Response {
     resp
 }
 
-async fn web_index() -> Response {
-    text_resp(WEB_INDEX, "text/html; charset=utf-8")
+fn text_resp_owned(body: String, ctype: &'static str) -> Response {
+    let mut resp = body.into_response();
+    resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(ctype));
+    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    resp
+}
+
+/// 当前请求应使用的文档基路径（相对资源与 API 请求按它解析）：普通访问是 "/"，经过飞牛统一网关是 "{prefix}/"
+#[derive(Clone)]
+struct GatewayBase(String);
+
+fn html_escape_attr(s: &str) -> String {
+    s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// 飞牛统一网关把 `/app/{prefix}/...` 原样转发给应用：路由层用 `Router::nest(prefix, ...)` 剥掉前缀后复用同一套路由
+/// （无前缀的局域网直连不受影响），并给子路径下的首页注入 `<base href="{prefix}/">`，让前端用相对路径请求的
+/// app.js / style.css / fonts / api 都留在网关前缀下。
+async fn set_gateway_base(
+    axum::extract::State(base): axum::extract::State<String>,
+    mut req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    req.extensions_mut().insert(GatewayBase(base));
+    next.run(req).await
+}
+
+fn render_index_body(base: &str) -> String {
+    if base == "/" {
+        WEB_INDEX.to_string()
+    } else {
+        // 网关前缀下的页面：把占位 <base href="/"> 换成 <base href="{prefix}/">
+        WEB_INDEX.replace(
+            "<base id=\"qnBase\" href=\"/\">",
+            &format!("<base id=\"qnBase\" href=\"{}\">", html_escape_attr(base)),
+        )
+    }
+}
+
+async fn web_index(base: Option<axum::Extension<GatewayBase>>) -> Response {
+    let b = base.map(|b| (b.0).0).unwrap_or_else(|| "/".to_string());
+    text_resp_owned(render_index_body(&b), "text/html; charset=utf-8")
 }
 async fn web_js() -> Response {
     text_resp(WEB_JS, "application/javascript; charset=utf-8")
@@ -196,7 +236,7 @@ async fn main() -> anyhow::Result<()> {
         online::spawn_enrich(state.clone());
     }
 
-    let app = Router::new()
+    let base_routes = Router::new()
         .route("/", get(web_index))
         .route("/index.html", get(web_index))
         .route("/app.js", get(web_js))
@@ -207,8 +247,28 @@ async fn main() -> anyhow::Result<()> {
         .merge(api::router())
         .layer(axum::middleware::from_fn(etag_revalidate))
         .layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
-        .with_state(state);
+        .layer(TraceLayer::new_for_http());
+
+    let mut app = base_routes.clone().with_state(state.clone());
+    let gw_prefix = cfg
+        .gateway_prefix
+        .as_deref()
+        .map(|p| p.trim().trim_end_matches('/').to_string())
+        .filter(|p| p.starts_with('/') && p.len() > 1);
+    if let Some(prefix) = gw_prefix {
+        let nested = base_routes
+            .layer(axum::middleware::from_fn_with_state(format!("{prefix}/"), set_gateway_base))
+            .with_state(state.clone());
+        // 带尾斜杠的入口（/app/qingning/）axum 的 nest 匹配不到，单独给首页
+        let slash_path = format!("{prefix}/");
+        let slash_base = slash_path.clone();
+        let slash_index = move || {
+            let html = render_index_body(&slash_base);
+            async move { text_resp_owned(html, "text/html; charset=utf-8") }
+        };
+        app = app.nest(&prefix, nested).route(&slash_path, get(slash_index));
+        tracing::info!("统一网关访问前缀：{}（前缀请求剥掉后再路由）", prefix);
+    }
 
     let listener = tokio::net::TcpListener::bind(&cfg.bind)
         .await
@@ -217,6 +277,31 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("青柠音乐 已启动：http://{}  （数据目录：{}）", cfg.bind, data_dir.display());
     if dirs.is_empty() {
         tracing::warn!("未配置音乐目录：请用 --music-dirs 或环境变量 QN_MUSIC_DIRS 指定，或在网页「设置 → 曲库」里添加文件夹");
+    }
+
+    // 飞牛统一网关：额外监听 Unix Socket（仅 Unix 平台；Windows 下忽略该参数）
+    #[cfg(unix)]
+    if let Some(sock) = cfg.gateway_socket.clone() {
+        use std::os::unix::fs::PermissionsExt;
+        if sock.exists() {
+            let _ = std::fs::remove_file(&sock);
+        }
+        if let Some(parent) = sock.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match tokio::net::UnixListener::bind(&sock) {
+            Ok(uds) => {
+                let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o666));
+                let app_gw = app.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = axum::serve(uds, app_gw).await {
+                        tracing::error!("统一网关 Socket 服务退出：{e}");
+                    }
+                });
+                tracing::info!("统一网关 Socket 已监听：{}", sock.display());
+            }
+            Err(e) => tracing::error!("监听统一网关 Socket {} 失败：{e}", sock.display()),
+        }
     }
 
     axum::serve(listener, app)

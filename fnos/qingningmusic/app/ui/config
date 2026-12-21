@@ -5,9 +5,10 @@
             "desc": "自建 NAS 音乐库 · Web 播放器",
             "icon": "images/icon_{0}.png",
             "type": "url",
-            "protocol": "http",
-            "port": "58300",
-            "url": "/",
+            "protocol": "",
+            "gatewayPrefix": "/app/qingning",
+            "gatewaySocket": "app.sock",
+            "url": "/app/qingning",
             "allUsers": true,
             "control": {
                 "accessPerm": "readonly"

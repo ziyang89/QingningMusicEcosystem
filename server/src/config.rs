@@ -41,4 +41,12 @@ pub struct Config {
     /// 是否启用 /api/v1/transcode 转码接口
     #[arg(long, env = "QN_TRANSCODE", default_value_t = true)]
     pub transcode_enabled: bool,
+
+    /// 飞牛统一网关：额外的 Unix Socket 监听路径（例如 ${TRIM_APPDEST}/app.sock）；与 TCP 端口同时提供
+    #[arg(long, env = "QN_GATEWAY_SOCKET")]
+    pub gateway_socket: Option<PathBuf>,
+
+    /// 飞牛统一网关：对外访问前缀（例如 /app/qingning）；请求路径以它开头时先剥掉再路由，首页按它注入 <base>
+    #[arg(long, env = "QN_GATEWAY_PREFIX")]
+    pub gateway_prefix: Option<String>,
 }

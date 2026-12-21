@@ -1,5 +1,5 @@
 appname               = com.qingning.music
-version               = 0.2.6
+version               = 0.2.7
 display_name          = 青柠音乐
 desc                  = 青柠音乐 —— 自建 NAS 音乐库的 Web 播放器：只读扫描本机音乐目录，无损直放、弱网自动 MP3 转码，歌词、收藏、播放历史、全屏播放页都在浏览器里。<br>装好后在应用中心「青柠音乐 → 应用设置 → 可访问文件」授权音乐文件夹，回到应用里点「扫描曲库」即可。
 source                = thirdparty
@@ -22,4 +22,4 @@ ctl_stop              = true
 
 disable_authorization_path = false
 
-changelog             = 0.2.6 修复小爱流转「暂停后再点播放」进度和歌词卡住：恢复时连续探测位置，确认真的在前进才算继续（「说在播但位置冻结」的型号停旧流后按暂停位置带 from 重推）；前端进度锚定只在音箱回报位置有变化时重对齐，回报冻结或滞后时沿本地时钟继续推进，不再每轮被拉回暂停点；重推后旧流残留的绝对位置不再被误加偏移
+changelog             = 0.2.7 接入飞牛 fnOS 统一网关：入口改用 gatewayPrefix「/app/qingning」+ gatewaySocket「app.sock」，服务额外监听 target/app.sock 并按前缀路由（保留 58300 局域网直连），前端改相对资源/API 路径，桌面图标与 DDNS 域名 https://nas.zhutihome.cn:5667/app/qingning 均可访问

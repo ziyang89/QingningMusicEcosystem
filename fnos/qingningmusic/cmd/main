@@ -10,6 +10,9 @@ PID_FILE="${TRIM_PKGVAR}/app.pid"
 BIN_SRC="${TRIM_APPDEST}/bin/qingning-music"
 BIN="${BIN_SRC}"
 PORT="58300"
+# 飞牛统一网关：对外短前缀（不含点号）与 Unix Socket 位置（网关按 app/ui/config 的 gatewayPrefix/gatewaySocket 转发过来）
+GW_PREFIX="/app/qingning"
+GW_SOCK="${TRIM_APPDEST}/app.sock"
 
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}" 2>/dev/null; }
 
@@ -113,12 +116,16 @@ start_app() {
     say "binary: ${BIN} (${ver_out})"
     say "data=${DATA_DIR} | music=${MUSIC_DIRS:-<未授权>} | ffmpeg=${FF_BIN}"
     say "TRIM: appdest=${TRIM_APPDEST} pkgvar=${TRIM_PKGVAR} share=${TRIM_DATA_SHARE_PATHS:-} accessible=${TRIM_DATA_ACCESSIBLE_PATHS:-}"
+    say "gateway: prefix=${GW_PREFIX} socket=${GW_SOCK}"
+    rm -f "${GW_SOCK}" 2>/dev/null || true
 
     (
         trap '' HUP
         cd "${TRIM_APPDEST}" 2>/dev/null || true
         export HOME="${TRIM_PKGHOME:-${TRIM_PKGVAR}}"
         export QN_BIND="0.0.0.0:${PORT}"
+        export QN_GATEWAY_PREFIX="${GW_PREFIX}"
+        export QN_GATEWAY_SOCKET="${GW_SOCK}"
         export QN_DATA_DIR="${DATA_DIR}"
         export QN_ADMIN_USER="${QN_ADMIN_USER:-admin}"
         export QN_ADMIN_PASSWORD="${QN_ADMIN_PASSWORD:-qingning1234}"
@@ -169,8 +176,9 @@ stop_app() {
         fi
         rm -f "${PID_FILE}"
     fi
-    # 兜底清理可能残留的同名进程
+    # 兜底清理可能残留的同名进程与网关 Socket
     pkill -TERM -f "bin/qingning-music" 2>/dev/null || true
+    rm -f "${GW_SOCK}" 2>/dev/null || true
     return 0
 }
 

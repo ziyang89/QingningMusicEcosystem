@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.2.6`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.2.7`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,15 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.2.7 更新记录（2026-12-21）
+
+- **接入飞牛 fnOS 统一网关，支持用 NAS 访问域名（DDNS / 门户 HTTPS）打开青柠音乐**。此前入口是「端口服务」（`type:url, protocol:http, port:58300`）：从 `https://nas.zhutihome.cn:5667` 门户点图标会拼出 `http://nas.zhutihome.cn:58300/`，外网既没放行该端口、应用也只讲明文 HTTP（TLS 握手失败），所以打不开。
+- `app/ui/config` 改为统一网关入口：`gatewayPrefix: "/app/qingning"`、`gatewaySocket: "app.sock"`、`url: "/app/qingning"`、`protocol: ""`（`port` 在网关模式下被忽略）；包名 `com.qingning.music` 保持不变。前缀用短名 `/app/qingning`（不含点号；网关按应用声明的前缀注册路由——注意这偏离文档推荐的 `/app/{appname}`，若某版本 fnOS 校验前缀必须等于 appname，改 `app/ui/config` 与 `cmd/main` 的 `GW_PREFIX` 为标准前缀即可）。
+- 服务端新增 `--gateway-socket`（`QN_GATEWAY_SOCKET`）与 `--gateway-prefix`（`QN_GATEWAY_PREFIX`）：除 TCP 58300 外额外监听 `${TRIM_APPDEST}/app.sock`（chmod 666），用 `Router::nest` 把 `/app/qingning/...` 剥前缀后复用全部路由（`/app/qingning` 与 `/app/qingning/` 都给首页）；首页渲染时按访问方式注入 `<base href="/app/qingning/">`（局域网直连保持 `/`）。
+- 前端资源与 API 全部改为相对基路径：`index.html` 增加 `<base id="qnBase" href="/">`、资源引用去前导斜杠，`style.css` 字体改相对 `fonts/...`，`app.js` 的 `api()/coverUrl()/streamUrl()/transcodeUrl()` 统一 `relUrl()` 去前导斜杠——同一份前端既能跑在独立端口根路径，也能跑在网关子路径下。
+- `cmd/main` 启动时传 `QN_GATEWAY_PREFIX=/app/qingning`、`QN_GATEWAY_SOCKET=${TRIM_APPDEST}/app.sock`，启动前/停止后清理旧 socket。
+- 网关自身会校验 NAS 登录态并注入 `X-Trim-Userid / X-Trim-Isadmin / X-Trim-Username`；青柠音乐自己的账号登录照旧。
 
 ### 0.2.6 更新记录（2026-12-21）
 

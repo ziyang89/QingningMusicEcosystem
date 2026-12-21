@@ -30,6 +30,9 @@ fn ok(data: JsonValue) -> Json<JsonValue> {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/health", get(health))
+        .route("/api/v1/ping", get(ping))
+        .route("/api/v1/network", get(network_info))
+        .route("/api/v1/network/settings", get(network_settings).put(network_settings_update))
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/me", get(me))
@@ -87,6 +90,81 @@ pub fn router() -> Router<AppState> {
 }
 
 // ---------------------------------------------------------------- system
+
+fn no_store(mut resp: Response) -> Response {
+    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+/// 极小响应体的探针接口（无需登录）：客户端用它测往返时延、并核对返回的 serverId 是否是同一台服务端
+async fn ping(State(st): State<AppState>) -> Response {
+    no_store(Json(json!({ "ok": true, "serverId": st.net.server_id, "ts": crate::network::now_ms() })).into_response())
+}
+
+/// 网络信息（无需登录）：serverId、显示名、版本、全部可用端点（LAN 在前，公网在后）。
+/// 客户端只要连上任意一个已知地址，就能从这里拿到这台服务端的其余地址
+async fn network_info(State(st): State<AppState>) -> Response {
+    no_store(Json(st.net.info_json()).into_response())
+}
+
+fn net_settings_json(st: &AppState) -> JsonValue {
+    let s = st.net.settings();
+    json!({
+        "name": st.net.name(),
+        "customName": s.name,
+        "defaultName": st.net.default_name,
+        "publicUrl": st.net.public_url(),
+        "customPublicUrl": s.public_url,
+        "defaultPublicUrl": st.net.default_public_url,
+        "discover": s.discover,
+        "discoverPort": if st.net.discover_enabled() { st.net.discover_port } else { 0 },
+        "serverId": st.net.server_id,
+    })
+}
+
+/// 网络设置（登录可读）
+async fn network_settings(State(st): State<AppState>, _u: AuthUser) -> AppResult<Json<JsonValue>> {
+    Ok(ok(net_settings_json(&st)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NetSettingsReq {
+    name: Option<String>,
+    public_url: Option<String>,
+    discover: Option<bool>,
+}
+
+/// 修改网络设置（管理员）：显示名 / 公网地址（空串=清空为默认）/ 是否开启 UDP 局域网发现
+async fn network_settings_update(
+    State(st): State<AppState>,
+    _a: AdminUser,
+    Json(req): Json<NetSettingsReq>,
+) -> AppResult<Json<JsonValue>> {
+    let mut s = st.net.settings();
+    if let Some(n) = req.name {
+        let n = n.trim();
+        if n.chars().count() > 40 {
+            return Err(AppError::bad_request("显示名过长（最多 40 字）"));
+        }
+        s.name = n.to_string();
+    }
+    if let Some(u) = req.public_url {
+        s.public_url = crate::network::normalize_public_url(&u).map_err(AppError::bad_request)?;
+    }
+    if let Some(d) = req.discover {
+        s.discover = d;
+    }
+    crate::network::save_settings(&st.data_dir, &s).map_err(AppError::bad_request)?;
+    *st.net.settings.lock().unwrap_or_else(|e| e.into_inner()) = s.clone();
+    tracing::info!(
+        "网络设置已更新：显示名「{}」 公网地址={:?} 发现={}",
+        st.net.name(),
+        st.net.public_url(),
+        s.discover
+    );
+    Ok(ok(net_settings_json(&st)))
+}
 
 fn tls_files(st: &AppState) -> (std::path::PathBuf, std::path::PathBuf) {
     match (&st.cfg.tls_cert, &st.cfg.tls_key) {

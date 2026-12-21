@@ -1,6 +1,6 @@
 [package]
 name = "qingning-music"
-version = "0.2.11"
+version = "0.3.0"
 edition = "2021"
 description = "青柠音乐 · 自建 NAS 音乐服务端（开发代号，与青柠音乐隔离）"
 license = "CC-BY-SA-4.0"
@@ -44,6 +44,9 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", features = ["util"] }
+# 网络发现：枚举本机网卡地址（LAN 端点）与 UDP 广播套接字
+if-addrs = "0.13"
+socket2 = "0.6"
 
 [profile.release]
 opt-level = 3

@@ -3328,7 +3328,7 @@
     try {
       // 非管理员：设置页只保留「自己的账号」与「关于」，其余管理项不请求也不渲染
       const wantAdminData = !!(state.user && state.user.isAdmin);
-      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD] = await Promise.all([
+      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD, netS, netI] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         wantAdminData ? api('/api/v1/library/stats').catch(() => state.stats) : Promise.resolve(null),
@@ -3338,17 +3338,73 @@
         wantAdminData ? api('/api/v1/users').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/cast/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/tls/status').catch(() => null) : Promise.resolve(null),
+        wantAdminData ? api('/api/v1/network/settings').catch(() => null) : Promise.resolve(null),
+        wantAdminData ? fetch('/api/v1/network').then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null), // 裸 JSON（非 code/data 包装）
       ]);
       if (seq !== state.navSeq) return;
       state.health = health;
       if (me && me.user) { state.user = me.user; applyUserChip(); }
       if (me && me.user && !!me.user.isAdmin !== wantAdminData) return loadSettings();
-      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD);
+      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netS, netI);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
       if (seq !== state.navSeq) return;
       $('content').innerHTML = '<section class="view">' + emptyHtml('note', '设置读取失败', e.message) + '</section>';
     }
+  }
+
+  // ------------------------------------------------------------ 网络与访问（局域网/公网多地址，客户端按 /api/v1/ping 自动选路）
+  function netCardHtml(netS, netI) {
+    const s = netS || {};
+    const info = netI || {};
+    const eps = (info.endpoints || []);
+    const epHtml = eps.length
+      ? eps.map((e) => '<div class="set-ep"><span class="set-tag">' + (e.kind === 'lan' ? '局域网' : '公网') + '</span><code>' + esc(e.url) + '</code><span class="set-ep-l">' + esc(e.label || '') + '</span></div>').join('')
+      : '<span class="s">暂未检测到可用地址：未找到局域网网卡，也没有填写公网地址</span>';
+    const sid = String(info.serverId || s.serverId || '');
+    const pubPh = s.defaultPublicUrl || 'https://nas.zhutihome.cn:58300';
+    return '<section class="set-card" aria-labelledby="setHNet"><div class="set-h"><h2 id="setHNet">网络与访问</h2><span class="s">同一台服务端同时公布局域网与公网地址，客户端自动选最快路线</span></div><div class="set-list">'
+      + '<div class="set-row"><div class="k"><b>服务端标识</b><span>稳定 ID：客户端用它确认局域网地址与公网地址是同一台服务端</span></div><div class="v"><code class="set-code" title="' + esc(sid) + '">' + esc(sid ? sid.slice(0, 12) + '…' : '—') + '</code></div></div>'
+      + '<div class="set-row set-row--col"><div class="k"><b>显示名</b><span>局域网发现与多服务端切换时展示；留空使用主机名「' + esc(s.defaultName || '') + '」</span></div>'
+      + '<div class="cast-form"><input id="netName" class="set-input" type="text" maxlength="40" placeholder="' + esc(s.defaultName || '') + '" value="' + esc(s.customName || '') + '" aria-label="服务端显示名" autocomplete="off">'
+      + '<button type="button" class="set-btn" id="netSave"><span>保存网络设置</span></button></div></div>'
+      + '<div class="set-row set-row--col"><div class="k"><b>公网地址</b><span>外网访问地址：DDNS 域名 + 映射端口，例如 <code>https://nas.zhutihome.cn:58300</code>；留空则只公布局域网地址' + (s.defaultPublicUrl ? '（当前默认 ' + esc(s.defaultPublicUrl) + '）' : '') + '</span></div>'
+      + '<div class="cast-form"><input id="netPublic" class="set-input" type="text" placeholder="' + esc(pubPh) + '" value="' + esc(s.customPublicUrl || '') + '" aria-label="公网地址" autocomplete="off" spellcheck="false"></div></div>'
+      + '<div class="set-row"><div class="k"><b>局域网自动发现</b><span>开启后在本网 UDP ' + esc(String(info.discoverPort || 58309)) + ' 端口应答发现请求（QN_DISCOVER_V1）；关闭后客户端只能手动输入地址</span></div>'
+      + '<div class="v"><button type="button" class="sw" id="netDiscover" role="switch" aria-checked="' + (s.discover !== false ? 'true' : 'false') + '" aria-label="局域网自动发现"></button></div></div>'
+      + '<div class="set-row set-row--col"><div class="k"><b>当前公布地址</b><span>客户端连上任一地址即可从 /api/v1/network 拿到全部地址，并用 /api/v1/ping 测速选路</span></div><div class="set-eps">' + epHtml + '</div></div>'
+      + '</div></section>';
+  }
+  function initNetSettings() {
+    const save = $('netSave');
+    if (!save) return;
+    save.addEventListener('click', async () => {
+      const nameEl = $('netName');
+      const pubEl = $('netPublic');
+      save.disabled = true;
+      try {
+        const d = await api('/api/v1/network/settings', { method: 'PUT', body: { name: (nameEl && nameEl.value || '').trim(), publicUrl: (pubEl && pubEl.value || '').trim() } });
+        toast('已保存网络设置' + (d.publicUrl ? '：公网地址 ' + d.publicUrl : ''));
+        await loadSettings();
+      } catch (e) {
+        toast('保存失败：' + e.message);
+        if (save.isConnected) save.disabled = false;
+      }
+    });
+    const sw = $('netDiscover');
+    if (sw) sw.addEventListener('click', async () => {
+      const next = sw.getAttribute('aria-checked') !== 'true';
+      sw.disabled = true;
+      try {
+        const d = await api('/api/v1/network/settings', { method: 'PUT', body: { discover: next } });
+        sw.setAttribute('aria-checked', String(d.discover !== false));
+        toast(d.discover !== false ? '已开启局域网自动发现' : '已关闭局域网自动发现');
+        await loadSettings();
+      } catch (e) {
+        toast('操作失败：' + e.message);
+        if (sw.isConnected) sw.disabled = false;
+      }
+    });
   }
 
   // ------------------------------------------------------------ HTTPS（证书上传启用；同端口 http/https 自动识别）
@@ -3409,7 +3465,7 @@
     });
   }
 
-  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD) {
+  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netS, netI) {
     const user = (me && me.user) || state.user || {};
     const isAdmin = !!user.isAdmin;
     const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
@@ -3509,6 +3565,7 @@
       + '</div></section>'
 
       + castCardHtml(castD)
+      + netCardHtml(netS, netI)
       + tlsCardHtml(tlsD);
     }
 
@@ -3699,6 +3756,7 @@
     const ss = $('setScanStop');
     if (ss) ss.addEventListener('click', cancelScan);
     initCastSettings(castD);
+    initNetSettings();
     initTlsSettings();
     const om = $('setOnlineMeta');
     if (om) om.addEventListener('click', async () => {

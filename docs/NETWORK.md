@@ -1,0 +1,156 @@
+# 网络连接与多地址选路（0.3.0 起）
+
+> 面向：Android / TV / 平板客户端（P4）、Web 端、排障。
+> 目标：同一台服务端同时有**局域网地址**（如 `http://192.168.5.6:58300`）和**公网地址**（如 `https://nas.zhutihome.cn:58300`）时，客户端能自动发现、自动选「更快更稳」的一条，并在网络切换（Wi-Fi ↔ 蜂窝、在家 ↔ 外出）时无感回退，不需要用户手动改地址。
+
+---
+
+## 1. 服务端提供的东西
+
+| 能力 | 位置 | 说明 |
+| --- | --- | --- |
+| `serverId` | `data/server_id`（首次启动生成，32 位十六进制） | 服务端的稳定身份。重装应用只要保留数据目录就不变；客户端用它确认「LAN 地址」和「WAN 地址」背后是同一台服务端，也用于多服务端切换 |
+| `GET /api/v1/ping` | 免登录，响应约 76 字节 | `{ ok, serverId, ts }`，`Cache-Control: no-store`。**只用来测往返时延 + 核对 serverId**，不查库不读盘 |
+| `GET /api/v1/network` | 免登录，`no-store` | `{ serverId, name, version, protocol, tls, port, discoverPort, endpoints[], ping, features[], ts }`；`endpoints` 里 **LAN 在前、WAN 在后**，客户端连上任一地址即可拿到全部地址 |
+| `PUT /api/v1/network/settings` | 管理员 | 设置显示名 `name`、公网地址 `publicUrl`（`http(s)://host[:port]`，空串=回落到启动参数）、`discover` 开关；写入 `data/net.json` 立即生效 |
+| `GET /api/v1/network/settings` | 登录 | 当前生效值 + 自定义值 + 默认值 |
+| UDP 局域网发现 | 默认 UDP `58309`（`--discover-port`，0=关） | 向该端口发 `QN_DISCOVER_V1`（可单播指定 IP，也可 `255.255.255.255` 广播），服务端单播回 JSON：`{ qn:1, type:"reply", serverId, name, version, port, endpoints, ts }`，≤1200 字节 |
+| CORS | `/api/*` | `Access-Control-Allow-Origin: *`，允许 `Authorization, Content-Type, Range, If-None-Match`，暴露 `ETag/Content-Length/Content-Range/Accept-Ranges`，`OPTIONS` 预检直接 204（Web 端跨地址回退用） |
+
+启动参数 / 环境变量：
+
+| 参数 | 环境变量 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `--public-url` | `QN_PUBLIC_URL` | 无 | 公网地址默认值，如 `https://nas.zhutihome.cn:58300` |
+| `--server-name` | `QN_SERVER_NAME` | 主机名 | 显示名默认值 |
+| `--discover-port` | `QN_DISCOVER_PORT` | `58309` | UDP 发现端口；0 关闭 |
+
+> 端点 `id` 形如 `lan:192.168.5.6` / `lan:2409:...` / `wan:nas.zhutihome.cn:58300`，可在客户端持久化里当 key 用。
+> 局域网端点一律是 `http://<ip>:<端口>`：同一端口同时认 HTTP/HTTPS，LAN 走明文省握手、也避开证书只签了域名不匹配内网 IP 的问题；**公网端点必须 https**（`tls` 字段表示服务端是否已配证书）。
+> 枚举网卡时会跳过回环、链路本地（169.254 / fe80）、常见虚拟网卡（docker / veth / br- / virbr / vEthernet / tailscale / tun / wg 等），IPv4 私网段排在前面，IPv6 全局 / ULA 排后。
+
+### 手动验证
+
+```bash
+curl -s http://192.168.5.6:58300/api/v1/ping
+curl -s http://192.168.5.6:58300/api/v1/network
+python - <<'EOF'
+import socket
+s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1); s.settimeout(1.5)
+s.sendto(b"QN_DISCOVER_V1", ("255.255.255.255", 58309)); print(s.recvfrom(2048)[0].decode())
+EOF
+```
+
+---
+
+## 2. 客户端怎么判断「局域网还是外网」、走哪条路
+
+**不靠猜网络类型**（Wi-Fi 不代表在内网：连公司/邻居 Wi-Fi 时 NAS 仍在外网；蜂窝下也可能通过 IPv6 直连）。判断标准只有一个：**哪个候选地址的 `/api/v1/ping` 真的通、serverId 对得上、往返最快**。
+
+### 2.1 候选地址的来源（去重后逐个探测）
+
+1. **用户手输**的地址（首次配置：IP、域名或扫码/局域网发现选中的服务端）。
+2. **上次成功**的端点（`lastGood`，持久化）。
+3. **UDP 局域网发现**：向 `255.255.255.255:58309`（以及本机网段广播地址）发 `QN_DISCOVER_V1`，收集 0.8 秒内所有应答；`serverId` 相同者加入候选。拿到 `discoverPort` 后下一次也可定向单播。
+4. **端点展开**：对任一已知可用地址请求 `GET /api/v1/network`，把返回的 `endpoints` 全部加入候选（连过 WAN 就能学到 LAN 地址，反之亦然）。
+5. `endpoints` 里的 `wan` 地址来自管理员在设置页填写的公网地址。
+
+### 2.2 探测（并行，不串行）
+
+对所有候选**并行**发 `GET {base}/api/v1/ping`：
+
+| 项 | 建议值 |
+| --- | --- |
+| LAN 超时 | 700 ms（同网段正常 < 10 ms，等太久没意义） |
+| WAN 超时 | 2500 ms（HTTPS 还要算 TLS 握手 + 移动网络首包） |
+| 成功条件 | HTTP 200 且 `serverId` == 期望的 serverId（首次绑定时以用户输入/发现应答里的为准） |
+| 时延 | 对胜出者补测 2 次，取**中位数**（规避首包 TLS 建连与偶发抖动）；后续可复用 HTTP keep-alive 的连接测纯 RTT |
+| 缓存 | 探测结果缓存 60 s；网络切换 / 连续失败 / 回前台立即作废重探 |
+
+### 2.3 选路评分（稳定优先，速度其次）
+
+```
+score(ep) = rttMs + kindPenalty(ep)
+kindPenalty: lan = 0, wan = 40ms（同 RTT 时倾向 LAN：不走公网、不占上行、不依赖 DDNS/端口映射）
+```
+
+- **LAN 有可用且 serverId 一致 → 走 LAN**（RTT 最小者）。LAN 正常个位数毫秒，天然胜过 WAN；即使 LAN 偶发比 WAN 慢一点，也不轻易切走（见防抖）。
+- **LAN 全部失败（不在家 / 换了网段 / IPv6 没拿到）→ 走最快 WAN**。
+- 同 kind 多候选（多个网卡 / 多个 IPv6）取 RTT 最小；IPv4 LAN 与 IPv6 LAN 同时可用时同分优先 IPv4（多数车机/电视只稳 IPv4 局域网）。
+- 正在播放音频流时**不主动切换**；切换只在「当前端点失效」或「网络变化后重探完成」时发生。已建立的连接不打断，新请求走新端点（ExoPlayer 换 base 后 Range 续播）。
+
+### 2.4 防抖（黏性）
+
+- 当前端点仍然健康（最近一次探测成功）时：只有新端点 **type 更优**（wan→lan）**或** 同 type 下 RTT 比当前低 ≥ 30% 且 ≥ 5 ms 才切。
+- 刚切换完 10 秒内不切回（冷却期）。
+- 端点失效判定：同一端点**连续 2 次**请求失败（连接超时 / 被重置 / 5xx 网络层错误 / ping 的 serverId 变了），下一次请求前立刻重探并切到次优。
+
+### 2.5 触发重探的时机
+
+- **Android**：`ConnectivityManager.registerNetworkCallback` 的 `onAvailable / onLost / onCapabilitiesChanged`（Wi-Fi ↔ 蜂窝、无网 → 有网）；App 回前台 `onStart`；每 60 s 一次轻量心跳（仅前台）；请求连续失败。
+- **Web**：`online/offline`、`visibilitychange`、API 网络错误计数 ≥ 2；`navigator.connection.type` 有变化时也重探（不是决定性依据）。
+
+### 2.6 鉴权与状态
+
+- 登录拿到的 `token` 存本地（Android：DataStore/EncryptedSharedPreferences；Web：`localStorage`），所有请求带 `Authorization: Bearer <token>`。**不要依赖 Cookie**：Cookie 绑定主机名，从 LAN IP 切到 WAN 域名会掉登录。
+- 本地按 `serverId` 保存：服务端列表（名称、端点、token、最后选的端点）。`serverId` 变了 = 换了服务端，需要重新登录，不能把旧 token 发过去。
+- 流媒体 / 封面 / 歌词地址全部由「当前 base」拼绝对地址（`/api/v1/stream/{id}?token=…`），切换端点后新请求自然走新 base。
+- 小爱流转无需客户端干预：音箱拉流地址由服务端按自己的局域网 IP 生成。
+
+### 2.7 伪代码（Kotlin 侧可直接照搬）
+
+```kotlin
+suspend fun pickEndpoint(candidates: List<Endpoint>, expectServerId: String, current: Endpoint?): Endpoint {
+    val results = candidates.map { ep -> async { probe(ep, expectServerId) } }.awaitAll()
+    val alive = results.filterNotNull()                 // 成功且 serverId 一致，带 rttMs
+    if (alive.isEmpty()) error("服务端不可达")
+    fun score(e: Probe) = e.rttMs + if (e.ep.kind == "wan") 40.0 else 0.0
+    val best = alive.minBy { score(it) }
+    val cur = alive.firstOrNull { it.ep == current } ?: return best.ep
+    val betterKind = cur.ep.kind == "wan" && best.ep.kind == "lan"
+    val muchFaster = best.ep.kind == cur.ep.kind && best.rttMs <= cur.rttMs * 0.7 && cur.rttMs - best.rttMs >= 5.0
+    if (current == null || betterKind || muchFaster) return best.ep else return cur.ep
+}
+
+suspend fun probe(ep: Endpoint, expectServerId: String): Probe? {
+    val timeout = if (ep.kind == "lan") 700L else 2500L
+    return try {
+        val t0 = System.nanoTime()
+        val r = http.get("${ep.url}/api/v1/ping", timeout = timeout)   // 连接复用已有客户端
+        val rtt = (System.nanoTime() - t0) / 1e6
+        if (r.code == 200 && r.serverId == expectServerId) Probe(ep, rtt) else null
+    } catch (e: Exception) { null }
+}
+```
+
+请求层包装：`apiFetch(path)` 用当前端点 base 发请求；网络层失败（不是业务 4xx/5xx）时触发 `repick()` 后重试一次（仅幂等 GET；POST 仅在明确未发出/连接被拒时重试）。
+401 且 serverId 未变 → 清 token 重新登录；`serverId` 变了 → 提示「这是另一台服务器」。
+
+---
+
+## 3. 场景推演
+
+| 场景 | 探测结果 | 选择 |
+| --- | --- | --- |
+| 手机在家 Wi-Fi，NAS 局域网正常 | LAN 3 ms ✓，WAN 通过 DDNS 也能通（可能 30 ms+） | LAN |
+| 手机在外用蜂窝 | LAN 700 ms 超时，WAN ✓（IPv6 直连 / 端口映射） | WAN |
+| 从家出门，Wi-Fi 断开切蜂窝 | 网络回调 → 重探：LAN 失败，WAN ✓ | 切 WAN（当前端点失效，立即切，不受冷却期限制） |
+| 回家连上 Wi-Fi | 网络回调 → 重探：LAN ✓ 且为 wan→lan 升级 | 切回 LAN |
+| NAS 的 IPv6 在局域网不可达（部分路由器不发前缀） | IPv4 LAN ✓，IPv6 LAN ✗ | IPv4 LAN |
+| 连到别人家 Wi-Fi，对方也有青柠音乐 | 发现应答的 serverId 不同 / 未配置 → 不作为候选 | 自己的 WAN |
+| 公网端口映射挂了，人在外面 | LAN 超时，WAN 超时 | 报「无法连接」，提示检查地址/DNS；保留上次配置不丢 |
+
+## 4. 安全与限制
+
+- `/api/v1/ping`、`/api/v1/network` 免登录：只暴露 serverId、显示名、版本与端点地址，不含曲库/账号信息；UDP 发现同理。不想暴露局域网地址可在设置里关闭「局域网自动发现」并清空公网地址；公网只需映射 58300 一个端口（HTTP/HTTPS 同端口）。
+- CORS `*` + Bearer：不依赖 Cookie，跨源页面拿不到用户 Cookie；Cookie `SameSite=Lax` 本来就阻止跨站 POST 携带。
+- LAN 端点走 HTTP 明文：局域网内可被嗅探（与绝大多数 NAS/投屏协议一致）；公网一律 HTTPS。
+- UDP 广播在部分企业 Wi-Fi / 开启了 AP 隔离的网络不通：不影响，回退到「WAN 地址 → `/api/v1/network` 拿 LAN 地址」或上次成功端点。
+- 多台同网段青柠音乐服务端：发现应答按 `serverId` 区分，客户端只保留用户选中的那台。
+
+## 5. 尚未实现 / 后续
+
+- Android 客户端选路模块（P4 按第 2 节实现，可直接移植 2.7 的伪代码）。
+- mDNS（`_qingning._tcp.local`）：目前用 UDP 广播替代，Android 上广播监听比 NsdManager 更可控；需要时可再加一层。
+- Web 端运行时跨地址回退：服务端 CORS 已就绪、token 已在 localStorage，但页面自身从哪个地址加载就固定在那个源；页面加载后若该地址失联，可按第 2 节用 `fetch(其他端点 + /api/v1/ping)` 探测并切换（尚未在前端接线）。
+- `/api/v1/network` 对未登录请求也返回局域网 IP：如需收紧可改为仅对私网来源或已登录请求返回端点明细。

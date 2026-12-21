@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.2.11`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.3.0`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,18 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.3.0 更新记录（2026-12-21）
+
+- **服务端网络发现与多地址选路（为安卓/车机/TV 客户端做准备）**，设计见 [`docs/NETWORK.md`](../docs/NETWORK.md)：
+  - 稳定 `serverId`：`data/server_id`（首次启动生成 32 位十六进制，保留数据目录重装不变），客户端用它确认局域网地址与公网地址是同一台服务端。
+  - `GET /api/v1/ping`（免登录、约 76 字节、`no-store`）→ `{ ok, serverId, ts }`，客户端测往返时延并核对身份。
+  - `GET /api/v1/network`（免登录）→ `serverId / name / version / tls / port / discoverPort / endpoints[]`；端点 = 本机网卡枚举出的局域网地址（`http://<lan-ip>:58300`，过滤回环/链路本地/docker/veth 等虚拟网卡，IPv4 私网在前）+ 设置的公网地址（`https://域名:58300`）。客户端连上任一地址即可拿到全部地址。
+  - UDP 局域网发现：默认 UDP `58309`（`--discover-port` / `QN_DISCOVER_PORT`，0 关闭），收到 `QN_DISCOVER_V1` 即单播回服务器信息（≤1200 字节，支持广播与指定 IP 单播）。
+  - `GET /api/v1/network/settings`（登录）、`PUT /api/v1/network/settings`（管理员）：显示名、公网地址、局域网发现开关，写入 `data/net.json` 立即生效。启动参数 `--public-url` / `--server-name` 作为默认值。
+  - 所有 `/api/*` 响应加 CORS（`ACAO: *`，支持 `Authorization`、`Range`、`If-None-Match`，OPTIONS 预检 204），配合 Bearer token 支持跨地址回退（不依赖 Cookie）。
+- 网页设置页（管理员）新增「**网络与访问**」卡片：显示服务端 ID、设置显示名/公网地址、开关局域网自动发现、列出当前公布的局域网/公网地址。
+- 客户端选路约定（详见 docs/NETWORK.md）：不靠猜网络类型，并行探测各候选端点的 `/api/v1/ping`（LAN 超时 700ms / WAN 2500ms），校验 serverId 后用「RTT + 公网惩罚 40ms」评分，LAN 可用优先 LAN，失效自动切 WAN，带 30%/5ms 迟滞与 10 秒冷却防抖；Android 在网络回调、回前台、连续失败时重探；鉴权统一用 Bearer token，按 serverId 存 token。
 
 ### 0.2.11 更新记录（2026-12-21）
 

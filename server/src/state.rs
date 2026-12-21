@@ -59,6 +59,8 @@ pub struct AppState {
     pub login_fail: Arc<Mutex<std::collections::HashMap<String, (u32, i64)>>>,
     /// 小爱音箱流转：小米账号会话、目标设备、流转媒体令牌与最近一次流转状态
     pub xiaomi: Arc<tokio::sync::Mutex<crate::xiaomi::XiaomiState>>,
+    /// 网络发现：serverId、局域网/公网端点、显示名与 UDP 发现端口
+    pub net: crate::network::NetState,
 }
 
 fn dir_key(p: &Path) -> String {

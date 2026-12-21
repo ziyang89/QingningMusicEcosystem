@@ -6,6 +6,7 @@ mod db;
 mod error;
 mod library;
 mod models;
+mod network;
 mod state;
 mod tidy;
 mod tls;
@@ -190,6 +191,17 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("首次启动：已创建管理员账号「{}」，密码：{}（请妥善保管）", cfg.admin_user, pw);
     }
 
+    // 本机监听端口（局域网端点用；TLS 与 HTTP 同端口自动识别，LAN 一律给 http）
+    let listen_port: u16 = cfg.bind.rsplit(':').next().and_then(|p| p.trim().parse().ok()).unwrap_or(58300);
+    let net = network::NetState::new(
+        &data_dir,
+        listen_port,
+        cfg.server_name.as_deref(),
+        cfg.public_url.as_deref(),
+        cfg.discover_port,
+    );
+    tracing::info!("服务端标识 serverId={}，显示名「{}」", net.server_id, net.name());
+
     // 音乐目录 = 启动参数/环境变量给的初始目录 + 设置页里添加的目录 − 设置页里移除的目录
     let dir_prefs = crate::state::load_dir_prefs(&data_dir);
     let dirs = crate::state::resolve_dirs(&cfg.music_dirs, &dir_prefs);
@@ -208,7 +220,9 @@ async fn main() -> anyhow::Result<()> {
         artist_inflight: Arc::new(Mutex::new(std::collections::HashSet::new())),
         login_fail: Arc::new(Mutex::new(std::collections::HashMap::new())),
         xiaomi: Arc::new(tokio::sync::Mutex::new(crate::xiaomi::XiaomiState::load(&data_dir))),
+        net,
     };
+    network::spawn_beacon(state.clone());
 
     if cfg.scan_on_start {
         library::spawn_scan(state.clone());
@@ -228,6 +242,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(api::router())
         .layer(axum::middleware::from_fn(etag_revalidate))
         .layer(CompressionLayer::new())
+        .layer(axum::middleware::from_fn(cors_mw))
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
@@ -288,6 +303,36 @@ async fn main() -> anyhow::Result<()> {
     }
     let _ = tokio::signal::ctrl_c().await;
     Ok(())
+}
+
+/// 允许任意来源的网页跨域访问 /api/*（Bearer token 鉴权，不依赖 Cookie）：
+/// 这样从局域网地址打开的 Web 端在外网也能直接请求公网端点（或反之），用于多地址回退/选路；同时处理 OPTIONS 预检。
+async fn cors_mw(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let is_api = req.uri().path().starts_with("/api/");
+    let preflight = is_api && req.method() == axum::http::Method::OPTIONS;
+    let mut resp = if preflight {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(req).await
+    };
+    if is_api {
+        let h = resp.headers_mut();
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, PUT, DELETE, OPTIONS"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("Authorization, Content-Type, Range, If-None-Match"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            HeaderValue::from_static("Content-Length, Content-Range, Accept-Ranges, ETag"),
+        );
+        h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
+    }
+    resp
 }
 
 /// 接受连接并按首字节分流：0x16（TLS ClientHello）且已配置证书 → HTTPS；其余 → 明文 HTTP。

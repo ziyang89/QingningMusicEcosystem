@@ -49,4 +49,16 @@ pub struct Config {
     /// HTTPS 私钥 PEM 路径（可选；默认读取 data 目录 key.pem）
     #[arg(long, env = "QN_TLS_KEY")]
     pub tls_key: Option<PathBuf>,
+
+    /// 公网访问地址（可选），如 https://nas.zhutihome.cn:58300；会出现在 /api/v1/network 的 endpoints 里（设置页可覆盖）
+    #[arg(long, env = "QN_PUBLIC_URL")]
+    pub public_url: Option<String>,
+
+    /// 服务端显示名（局域网发现、多服务端切换时展示；默认取主机名）
+    #[arg(long, env = "QN_SERVER_NAME")]
+    pub server_name: Option<String>,
+
+    /// UDP 局域网发现端口（向该端口发送 QN_DISCOVER_V1 即返回本机端点；0 = 关闭）
+    #[arg(long, env = "QN_DISCOVER_PORT", default_value_t = 58309)]
+    pub discover_port: u16,
 }

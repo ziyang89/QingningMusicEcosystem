@@ -16,7 +16,7 @@
 | 飞牛包 `fnos/` | ✅ | `com.qingning.music` x86_64 `.fpk`（musl 静态二进制，开发者证书签名），数据目录 `qingningmusic` |
 | 文档 | ✅ | `docs/API.md`（接口契约）、`docs/NETWORK.md`（客户端选路规范与伪代码）、`fnos/README.md`（逐版本更新记录） |
 | 测试 | ✅ | Rust 单测 18+1；`smoke_test.py` 51、`accounts_test.py` 53、`network_test.py` 103；流转接口 160、界面 70、占用锁 13、设置页探针 7 |
-| 客户端 | ⏳ 进行中 | **TV 1.8.0 已接入 `qn-client`**（单后端 = 青柠服务端，多地址选路 + 端点缓存；已移除飞牛 NAS 双后端；HK1 Box 实测通过，`dist/FnMusicTV-1.8.0-release.apk`）；平板 1.0.x / 车机 0.9.x 仍是旧版飞牛单后端，待按 TV 同一套方式接入 |
+| 客户端 | ⏳ 进行中 | **TV 1.8.1 / 平板 1.0.4 已接入 `qn-client`**（单后端 = 青柠服务端，多地址选路 + 端点缓存；已移除飞牛 NAS 双后端；`dist/FnMusicTV-1.8.1-release.apk`、`dist/FnMusicHD-1.0.4-release.apk`，HK1 Box 与平板实测通过）；车机 0.9.x 仍是旧版飞牛单后端，待按同一套方式接入 |
 
 **明确不做**：HLS 转码会话（客户端统一走 `/api/v1/transcode/{id}` progressive 直链 + `Range` 原始流）；不依赖 Cookie（统一 `Authorization: Bearer`，媒体由客户端拦截器/`?token=` 附带）。
 
@@ -121,7 +121,15 @@
 
 **接入要点（平板 / 车机照抄）**：`settings.gradle.kts` `includeBuild` + `dependencySubstitution` → `PrefsSessionStore` / `PrefsEndpointStore`（SharedPreferences，按 `serverId` 分键）→ `QnRouter(onPersist, onServerChanged)` + `QnBackend`（单后端）→ 媒体客户端拦截器读 `LibraryRepository.mediaBase` / `authToken` → `ConnectivityManager` 回调与 `onStart` 调 `onNetworkChanged()` → 曲库快照用 `LibraryCacheCodec`。
 
-**2.3 平板端（2–3 天）**：同 TV 项 + 横屏大屏布局/沉浸歌词/手势返回回归。
+**2.3 平板端（2–3 天）——已完成（2026-12-21，HD 1.0.4，`includeBuild` 接入 `qn-client`，单后端）**
+
+- [x] Gradle：`settings.gradle.kts` `includeBuild("../orange-music/clients/android/qn-client")` + `dependencySubstitution`；`app/build.gradle.kts` 加 `com.qingning.eco:qn-client:0.1.0`。
+- [x] 会话 / 端点存储：`data/PrefsStores.kt`（`PrefsSessionStore` 表 `qn_session` + `PrefsEndpointStore` 表 `qn_endpoints` 按 `ep:<serverId>` 分键）；旧版 `fncar` 表是飞牛会话，不迁移（首次从连接页登录青柠服务端）。
+- [x] 数据层：`LibraryRepository` 重写为 `QnRouter(onPersist, onServerChanged)` + `QnBackend`（`connect()` 先 `/api/v1/health` 探测，否则报「未找到青柠音乐服务端」）；`Track` 改 `typealias` 到 qn-client；`LibraryCache` 改 `LibraryCacheCodec`（`library_snapshot.json`，键 `qn:<serverId>`，旧 `.bin` 删除）；删除旧 `FnMusicApi.kt` / `Auth.kt`（备份 `pad-app/_archive_m2/`）。
+- [x] 媒体通道：`Net.insecureClient` 拦截器改为读 `LibraryRepository.mediaBase` / `authToken`（虚拟域名改写 + Bearer）；`PlaybackBridge` 转码地址改 `LibraryRepository.transcodePlayUrl(t.id)`，去掉 HLS MIME 与 10 秒心跳（progressive 无会话）。
+- [x] 生命周期：`FnHdApp` 注册 `ConnectivityManager.NetworkCallback`、`MainActivity.onStart` 调 `LibraryRepository.onNetworkChanged()`。
+- [x] 文案：连接页「连接青柠音乐」（58300 / 支持 http+https）、设置页显示服务端名 + `局域网直连` / `公网连接`、首页「DONGGUA 已连接」；`disconnect()` 增加 `PlaybackBridge.stopAndClear()`（断开即停播清队列，避免重连接回报错状态的旧队列；**TV 1.8.1 同步补上此修复**）。
+- [x] 回归（平板 `fa705e3e`，Android 13，本机 dev server + `adb reverse`，2026-12-21 深夜）：全新安装停在连接页 → 手输 `127.0.0.1:58300` / admin / test1234 登录 → 首页「DONGGUA 已连接 · 6 首」+ 自动开播 → ALAC 自动降级 progressive 转码（flac/320）播放 → 设置页「DONGGUA · http://127.0.0.1:58300 · admin · 已连接 · 局域网直连 · 版本 1.0.4」→ 断开（token 清空、快照删除、回连接页且地址账号预填）→ 错密码提示「用户名或密码错误」→ 正确密码重连后新队列正常播放 → 冷重启恢复会话 + 快照 0ms → 输入非青柠端口 5667 提示「未找到青柠音乐服务端（请检查地址与端口，默认 58300）」→ 连真实 NAS `192.168.5.6:58300` 探测通过并回传「用户名或密码错误」。
 
 **2.4 车机端（3–4 天）**：同 TV 项 + 方向盘媒体键（`CarKeyRouter`/`MediaKeyHandler`）、驾驶模式、通知栏/蓝牙封面、熄火断连恢复。
 
@@ -257,4 +265,5 @@ QingningMusicEcosystem/
 2. ✅ 服务端 0.3.6：拼音/首字母搜索 + `client/version` + 搜索 type/分页/total + 错误码文档（M1 的 P0）。
 3. ✅ 共享 Kotlin 模块 `qn-client` 骨架（`clients/android/qn-client`，55 项单测，CI 已接入）。
 4. ✅ GitHub Actions 基础工作流（cargo test + Python 回归 + fnOS 打包）。
-5. ✅ M2.2 TV 端接入（TV 1.8.0：`includeBuild` + `PrefsSessionStore`/`PrefsEndpointStore` + `LibraryRepository` 切到 `QnBackend`/`QnRouter` + 快照走 `LibraryCacheCodec`；按用户决定**移除飞牛 NAS 双后端**，单后端 HK1 全流程实测通过）；**下一步：平板端接入（同一套做法）→ 车机端**。
+5. ✅ M2.2 TV 端接入（TV 1.8.0 → **1.8.1**：`includeBuild` + `PrefsSessionStore`/`PrefsEndpointStore` + `LibraryRepository` 切到 `QnBackend`/`QnRouter` + 快照走 `LibraryCacheCodec`；按用户决定**移除飞牛 NAS 双后端**，单后端 HK1 全流程实测通过；1.8.1 补「断开清队列」修复）。
+6. ✅ M2.3 平板端接入（HD 1.0.4：同一套做法，`pad-app/_archive_m2/` 备份旧数据层；平板全流程实测通过）；**下一步：M2.4 车机端接入（`car-app`，额外回归方向盘媒体键与驾驶模式）**。

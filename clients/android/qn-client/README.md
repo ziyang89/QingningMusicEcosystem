@@ -21,7 +21,7 @@
 
 **下一步（M2 剩余）**：平板端 → 车机端，照抄 tv-app 1.8.0 的接入方式（见下）。
 
-### Android 接入参考（tv-app 1.8.0 已落地）
+### Android 接入参考（tv-app 1.8.1 / pad-app 1.0.4 已落地）
 
 1. `settings.gradle.kts`：`includeBuild("…/orange-music/clients/android/qn-client") { dependencySubstitution { substitute(module("com.qingning.eco:qn-client")).using(project(":")) } }`；`app/build.gradle.kts`：`implementation("com.qingning.eco:qn-client:0.1.0")`。
 2. `SessionStore` / `EndpointStore` 的 SharedPreferences 实现（参考 tv-app `data/PrefsStores.kt`）：会话表按 serverId 存 host/user/token/serverId/serverName/endpoints/currentUrl（密码不落盘），端点缓存表按 `ep:<serverId>` 存 `List<CachedEndpoint>`；旧版会话表一次性迁移。

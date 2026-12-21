@@ -3328,7 +3328,7 @@
     try {
       // 非管理员：设置页只保留「自己的账号」与「关于」，其余管理项不请求也不渲染
       const wantAdminData = !!(state.user && state.user.isAdmin);
-      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD, netS, netI] = await Promise.all([
+      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         wantAdminData ? api('/api/v1/library/stats').catch(() => state.stats) : Promise.resolve(null),
@@ -3338,44 +3338,17 @@
         wantAdminData ? api('/api/v1/users').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/cast/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/tls/status').catch(() => null) : Promise.resolve(null),
-        wantAdminData ? api('/api/v1/network/settings').catch(() => null) : Promise.resolve(null),
-        wantAdminData ? fetch('/api/v1/network').then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null), // 裸 JSON（非 code/data 包装）
       ]);
       if (seq !== state.navSeq) return;
       state.health = health;
       if (me && me.user) { state.user = me.user; applyUserChip(); }
       if (me && me.user && !!me.user.isAdmin !== wantAdminData) return loadSettings();
-      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netS, netI);
+      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
       if (seq !== state.navSeq) return;
       $('content').innerHTML = '<section class="view">' + emptyHtml('note', '设置读取失败', e.message) + '</section>';
     }
-  }
-
-  // ------------------------------------------------------------ 网络与访问（只读：局域网地址自动公布，公网地址外网登录后自动记住）
-  function netCardHtml(netS, netI) {
-    const s = netS || {};
-    const info = netI || {};
-    const eps = info.endpoints || [];
-    const lans = eps.filter((e) => e.kind === 'lan');
-    const wan = eps.find((e) => e.kind === 'wan');
-    const sid = String(info.serverId || s.serverId || '');
-    const lanHtml = lans.length
-      ? lans.map((e) => '<div class="set-ep"><span class="set-tag">局域网</span><code>' + esc(e.url) + '</code><span class="set-ep-l">' + esc(e.label || '') + '</span></div>').join('')
-      : '<span class="s">未检测到可用的局域网网卡地址</span>';
-    const wanSrc = !wan ? '' : (s.customPublicUrl ? '手动配置' : (s.learnedPublicUrl && s.learnedPublicUrl === wan.url ? '自动记住' : '启动参数'));
-    const wanHtml = wan
-      ? '<div class="set-ep"><span class="set-tag">公网</span><code>' + esc(wan.url) + '</code><span class="set-ep-l">' + esc(wanSrc) + '</span></div>'
-      : '<span class="s">尚未获知：在外网用你的 DDNS 地址（如 https://你的域名:58300）登录一次，这里会自动记住公网地址，不需要手动设置</span>';
-    const disc = (s.discover !== false) && Number(info.discoverPort) > 0;
-    return '<section class="set-card" aria-labelledby="setHNet"><div class="set-h"><h2 id="setHNet">网络与访问</h2><span class="s">地址全自动：局域网自动公布，公网地址在外网连上后自动记住，客户端自动选最快路线</span></div><div class="set-list">'
-      + '<div class="set-row"><div class="k"><b>服务端标识</b><span>稳定 ID：客户端用它确认局域网地址与公网地址是同一台服务端</span></div><div class="v"><code class="set-code" title="' + esc(sid) + '">' + esc(sid ? sid.slice(0, 12) + '…' : '—') + '</code></div></div>'
-      + '<div class="set-row"><div class="k"><b>显示名</b><span>局域网发现与多服务端切换时展示（默认主机名）</span></div><div class="v"><span class="set-name">' + esc(info.name || '') + '</span></div></div>'
-      + '<div class="set-row set-row--col"><div class="k"><b>局域网地址</b><span>自动枚举本机网卡（跳过回环、链路本地与常见虚拟网卡）；同一 Wi-Fi 下的客户端优先走这里</span></div><div class="set-eps">' + lanHtml + '</div></div>'
-      + '<div class="set-row set-row--col"><div class="k"><b>公网地址</b><span>不在这里设置：外网客户端用 DDNS 域名登录或带着登录态访问时，服务端从请求的 Host 自动记下（TLS 连接记为 https）</span></div><div class="set-eps">' + wanHtml + '</div></div>'
-      + '<div class="set-row"><div class="k"><b>局域网自动发现</b><span>' + (disc ? '已开启：在本网 UDP ' + esc(String(info.discoverPort)) + ' 端口自动应答同网段客户端' : '已关闭（UDP 发现未监听）') + '</span></div><div class="v"><span class="set-tag">' + (disc ? '已开启' : '已关闭') + '</span></div></div>'
-      + '</div></section>';
   }
 
   // ------------------------------------------------------------ HTTPS（证书上传启用；同端口 http/https 自动识别）
@@ -3436,7 +3409,7 @@
     });
   }
 
-  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netS, netI) {
+  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD) {
     const user = (me && me.user) || state.user || {};
     const isAdmin = !!user.isAdmin;
     const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
@@ -3536,7 +3509,6 @@
       + '</div></section>'
 
       + castCardHtml(castD)
-      + netCardHtml(netS, netI)
       + tlsCardHtml(tlsD);
     }
 

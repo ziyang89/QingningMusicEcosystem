@@ -167,7 +167,7 @@
 
 - **serverId**：`data/server_id`（首次启动生成的 32 位十六进制），同一份数据目录重启不变；客户端按它判断 LAN 与 WAN 是否为同一台服务端。
 - **UDP 局域网发现**：服务端监听 UDP `58309`（`--discover-port`，0 关闭；设置页 `discover=false` 时只静默应答）。客户端发送 `QN_DISCOVER_V1`（单播或 `255.255.255.255` 广播），服务端单播回 `{ qn: 1, type: "reply", ...同 /api/v1/network 字段 }`，≤1200 字节。
-- **公网地址自动学习（0.3.1）**：任何已鉴权请求（登录成功 / 有效 token，含普通用户）会把请求 `Host` 头 + 连接协议（TLS 由连接层注入 `x-qn-tls`，客户端伪造无效）作为公网端点候选写入 `data/net.json` 的 `observedUrl`。仅接受公网可见主机：排除 localhost、私网/回环/链路本地/CGNAT IP、无点主机名、`.local/.lan/.home/.internal/.arpa` 后缀；同一主机 https 不被 http 降级、已有域名不被裸 IP 覆盖；未登录请求不参与。生效顺序：手动 `publicUrl` > 启动参数 `--public-url` > `observedUrl`。设置页「网络与访问」为只读卡片（serverId、显示名、局域网地址、公网地址及来源、发现状态）。
+- **公网地址自动学习（0.3.1）**：任何已鉴权请求（登录成功 / 有效 token，含普通用户）会把请求 `Host` 头 + 连接协议（TLS 由连接层注入 `x-qn-tls`，客户端伪造无效）作为公网端点候选写入 `data/net.json` 的 `observedUrl`。仅接受公网可见主机：排除 localhost、私网/回环/链路本地/CGNAT IP、无点主机名、`.local/.lan/.home/.internal/.arpa` 后缀；同一主机 https 不被 http 降级、已有域名不被裸 IP 覆盖；未登录请求不参与。生效顺序：手动 `publicUrl` > 启动参数 `--public-url` > `observedUrl`。Web 设置页不展示网络信息（0.3.2 起移除「网络与访问」卡片），调试请看 `GET /api/v1/network`。
 - **CORS**：所有 `/api/*` 响应带 `Access-Control-Allow-Origin: *`、允许 `Authorization, Content-Type, Range, If-None-Match`、暴露 `Content-Length, Content-Range, Accept-Ranges, ETag`；`OPTIONS` 预检返回 204。跨地址请求请用 `Authorization: Bearer`（Cookie 绑定主机名，换地址会失效）。
 - **启动参数**：`--public-url`（`QN_PUBLIC_URL`）、`--server-name`（`QN_SERVER_NAME`）、`--discover-port`（`QN_DISCOVER_PORT`，默认 58309）。
 - **设置页**：管理员设置页新增「网络与访问」卡片（serverId、显示名、公网地址、局域网发现开关、当前公布地址列表）。

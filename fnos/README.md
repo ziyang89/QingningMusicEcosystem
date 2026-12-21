@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.3.1`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.3.2`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,11 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.3.2 更新记录（2026-12-21）
+
+- **去掉设置页「网络与访问」卡片**（0.3.1 的只读卡片对用户没有任何用处）：设置页不再渲染该卡片，加载设置时也不再请求 `/api/v1/network`、`/api/v1/network/settings`，相关样式一并移除。网络发现、公网地址自动学习、`/api/v1/ping`、`/api/v1/network`、UDP 发现、CORS 等服务端能力全部保留，客户端自动选路不受影响；需要排查时直接访问 `GET /api/v1/network`。
+- 测试：`.hallmark/netui_probe.mjs` 7/7（无卡片、无残留 DOM、设置页不再请求网络接口、其它设置卡片正常）；`scripts/network_test.py` 90/90；Rust 单测 18+1。
 
 ### 0.3.1 更新记录（2026-12-21）
 

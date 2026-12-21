@@ -168,7 +168,7 @@ def main():
         net = net or {}
         check("network.serverId 与 ping 一致", net.get("serverId") == sid)
         check("network.name 来自 --server-name", net.get("name") == "测试NAS", str(net.get("name")))
-        check("network.version = 0.3.1", net.get("version") == "0.3.1", str(net.get("version")))
+        check("network.version = 0.3.2", net.get("version") == "0.3.2", str(net.get("version")))
         check("network.protocol = 1", net.get("protocol") == 1)
         check("network.port = 监听端口", net.get("port") == port, str(net.get("port")))
         check("network.tls 默认 false", net.get("tls") is False)

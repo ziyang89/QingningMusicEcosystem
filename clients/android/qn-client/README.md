@@ -17,7 +17,7 @@
 | 转码策略 | `TranscodePolicy.kt` | ✅ 直放格式集合；ALAC/APE/WavPack/DSD/Musepack → `flac → mp3 320 → mp3 128` 逐级降级；`transcodeUrl()` |
 | 曲库快照 | `LibraryCache.kt`（`LibraryCacheCodec`） | ✅ 版本化 JSON 快照（`VERSION=1`）；键 = `qn:<serverId>`（端点切换不失效）；写临时文件再改名；版本 / 键 / 数量校验 |
 | 会话存储 | `SessionStore.kt` | ✅ 接口 + `InMemorySessionStore`；**Android 端用 EncryptedSharedPreferences / DataStore 实现接口**（密码永不落盘） |
-| 小爱音箱流转 | `Models.kt` / `QnBackend.kt` | ✅ `CastState / CastLive / CastPushResult / CastLast / CastStatusInfo / CastLock` 模型 + `castStatus / castLive / castPlay / castPause / castResume / castStop`（`/api/v1/cast/*`；409 占用冲突映射为 `ErrorKind.Conflict` 并原样带回占用者文案） |
+| 小爱音箱流转 | `Models.kt` / `QnBackend.kt` | ✅ `CastState / CastLive / CastPushResult / CastLast / CastStatusInfo / CastLock` 模型 + `castStatus / castLive / castPlay / castPause / castResume / castStop / castVolume`（`/api/v1/cast/*`；409 占用冲突映射为 `ErrorKind.Conflict` 并原样带回占用者文案；`castVolume` 0–100 钳制后提交并返回服务端确认值） |
 | 单元测试 | `src/test/...` | ✅ 49 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、UDP 合并、换域名、换服务端检测、端点失效重选重试、登录顺序（换服务端不误清新 token）、错误码映射、拼音 `q` 透传、媒体域名改写、小爱流转（状态/实时/推送/冲突/控制）、快照版本与键校验 |
 
 **下一步（M2 剩余）**：平板端 → 车机端，照抄 tv-app 1.8.0 的接入方式（见下）。

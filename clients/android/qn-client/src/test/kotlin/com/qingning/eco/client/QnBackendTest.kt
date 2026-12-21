@@ -83,6 +83,16 @@ class QnBackendTest {
                             )
                         }
                     }
+                    path.startsWith("/api/v1/cast/volume") -> {
+                        // 请求体必须带 volume（0–100 整数），否则 400：用来验证客户端钳制与字段名
+                        val body = request.body.clone().readUtf8()
+                        val v = Regex("\"volume\"\\s*:\\s*(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull()
+                        if (v == null || v !in 0..100) {
+                            MockResponse().setResponseCode(400).setBody("""{"code":40000,"msg":"volume 需在 0–100","data":null}""")
+                        } else {
+                            MockResponse().setBody(ok("""{"volume":$v}"""))
+                        }
+                    }
                     path.startsWith("/api/v1/cast/pause") || path.startsWith("/api/v1/cast/resume") || path.startsWith("/api/v1/cast/stop") -> MockResponse().setBody(
                         ok("""{"status":{"status":2,"playing":false,"volume":30,"audioId":"","isOurs":true,"positionMs":2500,"durationMs":6000}}"""),
                     )
@@ -330,10 +340,15 @@ class QnBackendTest {
         assertEquals(2, b.castPause().status)
         assertEquals(2, b.castResume().status)
         assertEquals(2, b.castStop().status)
+        // 音量：0–100 钳制后提交，返回服务端确认值（mock 对越界/缺字段回 400）
+        assertEquals(45, b.castVolume(45))
+        assertEquals(100, b.castVolume(150))
+        assertEquals(0, b.castVolume(-3))
         val paths = (0 until server.requestCount).map { server.takeRequest().path.orEmpty() }
         assertTrue(paths.any { it.startsWith("/api/v1/cast/pause") })
         assertTrue(paths.any { it.startsWith("/api/v1/cast/resume") })
         assertTrue(paths.any { it.startsWith("/api/v1/cast/stop") })
+        assertEquals(3, paths.count { it.startsWith("/api/v1/cast/volume") })
     }
 
     @Test

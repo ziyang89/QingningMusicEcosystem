@@ -270,6 +270,14 @@ class QnBackend(
     /** `POST /api/v1/cast/stop`：停止并释放占用（取消推送 / 管理员强制结束） */
     suspend fun castStop(): CastStatusInfo = castControl("stop")
 
+    /** `POST /api/v1/cast/volume`：设置音箱音量（0–100，钳制后提交）；返回服务端确认的音量 */
+    suspend fun castVolume(volume: Int): Int {
+        val v = volume.coerceIn(0, 100)
+        val body = buildJsonObject { put("volume", v) }
+        val data = request("POST", "/api/v1/cast/volume", body)
+        return (data["volume"] as? JsonPrimitive)?.content?.toIntOrNull()?.coerceIn(0, 100) ?: v
+    }
+
     private suspend fun castControl(op: String): CastStatusInfo {
         val data = request("POST", "/api/v1/cast/$op")
         val st = data["status"] ?: return CastStatusInfo()

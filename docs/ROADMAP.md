@@ -101,15 +101,15 @@
 
 目标：**最小改动**让现有 Kotlin 工程连上青柠服务端，功能与飞牛版对齐；保留飞牛后端可切换，降低迁移风险。
 
-**2.1 共享 Kotlin 模块 `qn-client`（Android Library，2–3 天）**
+**2.1 共享 Kotlin 模块 `qn-client`（纯 JVM Kotlin 库 `clients/android/qn-client`，2–3 天）——骨架已完成（2026-12-21，55 项单测）**
 
-- [ ] `MusicBackend` 接口（登录/曲库/歌词/收藏/历史/媒体地址/转码/封面）。
-- [ ] `QnBackend`：`/api/v1/*` 全量对接；Bearer token；媒体 URL 用虚拟域名 + OkHttp 拦截器改写（选路切换后无需重建 Track）；`transcodePlayUrl` 返回 progressive 直链。
-- [ ] `FnBackend`：现有 `FnMusicApi` 迁入，保持飞牛可用。
-- [ ] `QnRouter`：`/api/v1/ping` 并行探测（LAN 700ms / WAN 2500ms）、serverId 校验、RTT + 公网惩罚 40ms 评分、LAN 优先、30%/5ms 迟滞、10s 冷却、60s 缓存；`/api/v1/network` 展开端点；UDP 58309 发现；`ConnectivityManager` 回调 + 回前台重探；失败重试一次；按 `serverId` 持久化端点缓存（连续 2 次失败 / 30 天未用剔除）；**serverId 不匹配绝不发 token**。
-- [ ] `SessionStore`：token 按 serverId 存（EncryptedSharedPreferences/DataStore）；密码不落盘。
-- [ ] `LibraryCache`：快照 key = `backend + serverId`（不随端点切换失效）；格式版本化。
-- [ ] 单元测试：选路评分/迟滞/冷却、serverId 校验、转码档位、错误映射（JVM 单测，MockWebServer）。
+- [x] `MusicBackend` 接口（登录/曲库/搜索/歌词/收藏/历史/媒体地址/转码/封面）。
+- [x] `QnBackend`：`/api/v1/*` 全量对接；Bearer token；媒体 URL 用虚拟域名 + OkHttp 拦截器改写（选路切换后无需重建 Track）；`transcodePlayUrl` 返回 progressive 直链。
+- [x] `FnBackend`：现有 `FnMusicApi` 迁入（kotlinx.serialization），保持飞牛可用。
+- [x] `QnRouter`：`/api/v1/ping` 并行探测（LAN 700ms / WAN 2500ms）、serverId 校验、RTT + 公网惩罚 40ms 评分、LAN 优先、30%/5ms 迟滞、10s 冷却、60s 缓存；`/api/v1/network` 展开端点；UDP 58309 发现；失败重试一次；按 `serverId` 持久化端点缓存（连续 2 次失败 / 30 天未用剔除）；**serverId 不匹配绝不发 token**。（`ConnectivityManager` 回调由各端壳接入 `onNetworkChanged()`）
+- [x] `SessionStore`：接口 + `InMemorySessionStore`（token 按 serverId 存、密码不落盘）；Android 侧 SharedPreferences/DataStore 实现随 tv-app 接入时补。
+- [x] `LibraryCacheCodec`：快照 key = `backend + serverId`（不随端点切换失效）；版本化 JSON（`VERSION=1`）；临时文件写入再改名。
+- [x] 单元测试 55 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、serverId 校验、换域名/换服务端、失败重选重试、转码档位、错误映射、拼音 `q` 透传、媒体域名改写、飞牛回归、快照校验。CI 新增 `client` job。
 
 **2.2 TV 端（基准端，3–4 天）**
 
@@ -253,5 +253,5 @@ QingningMusicEcosystem/
 
 1. ✅ 建仓库 `ziyang89/QingningMusicEcosystem`，推送 0.3.5 源码，打 Release `server-v0.3.5`（附 `.fpk`）。
 2. ✅ 服务端 0.3.6：拼音/首字母搜索 + `client/version` + 搜索 type/分页/total + 错误码文档（M1 的 P0）。
-3. ⏭ 共享 Kotlin 模块 `qn-client` 设计与骨架（M2 起点；TV 原型代码可整理后迁入）。
+3. ✅ 共享 Kotlin 模块 `qn-client` 骨架（`clients/android/qn-client`，55 项单测，CI 已接入）；下一步：tv-app 接入（`includeBuild` + `MusicBackend` 切换 + Android 版 `SessionStore`/`EndpointStore`）。
 4. ✅ GitHub Actions 基础工作流（cargo test + Python 回归 + fnOS 打包）。

@@ -1,0 +1,436 @@
+package com.qingning.eco.client
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * 青柠音乐服务端（`/api/v1`）后端。
+ *
+ *  - 选路：交给 [QnRouter]（`/api/v1/ping` 并行探测、serverId 校验、评分与防抖、UDP 发现、`/api/v1/network` 端点展开）；
+ *  - 请求：`GET` 网络层失败时自动重选端点并重试一次；业务失败抛 [QnException]（见 [ErrorMapper]）；
+ *  - 媒体：`streamUri / coverUri / 转码地址` 用虚拟媒体域名，由 [QnHttp.api] 拦截器改写并附带 Bearer token；
+ *  - 转码：`/api/v1/transcode/{id}?codec=&bitrate=` progressive 直链，档位由 [TranscodePolicy] 决定。
+ */
+class QnBackend(
+    val router: QnRouter = QnRouter(),
+    raw: OkHttpClient = QnHttp.raw(),
+) : MusicBackend {
+
+    override val id: String = "qn"
+    override val label: String = "青柠音乐"
+    override val transcodeHls: Boolean = false
+
+    private val auth = AuthState()
+    private val api: OkHttpClient = QnHttp.api(auth, raw)
+
+    /** 每首曲目当前选定的转码档位；没选过默认 mp3 320 */
+    private val transcodeTiers = ConcurrentHashMap<String, TranscodeTier>()
+
+    override val host: String get() = router.baseUrl
+
+    override val isReady: Boolean get() = router.baseUrl.isNotBlank() && auth.token != null
+
+    /** 当前 token（会话持久化用） */
+    val token: String? get() = auth.token
+
+    /** 服务端标识（32 位十六进制；同一份数据目录重启不变） */
+    val serverId: String get() = router.serverId
+
+    /** 服务端显示名（青柠音乐 / 用户自定义） */
+    val serverName: String get() = router.serverName
+
+    val endpoints: List<Endpoint> get() = router.endpoints
+
+    /** 端点 / 会话变化回调（上层用它持久化 [SessionStore]；创建 [QnRouter] 时的 onPersist 也会触发） */
+    var onPersist: (() -> Unit)? = null
+
+    // ---------------------------------------------------------------- 会话
+
+    override fun normalizeHost(input: String): String = candidateBase(input)
+
+    override fun configure(host: String, token: String?) {
+        val h = normalizeHost(host)
+        if (h.isNotBlank()) router.bind(h)
+        auth.token = token
+        auth.mediaBase = router.baseUrl
+    }
+
+    override fun clearToken() {
+        auth.token = null
+    }
+
+    /** 恢复上次会话：serverId / 显示名 / 端点列表 / 上次端点 / token */
+    fun restoreSession(serverId: String, name: String, endpoints: List<Endpoint>, currentUrl: String?, token: String?) {
+        router.restore(serverId, name, endpoints, currentUrl)
+        auth.token = token
+        auth.mediaBase = router.baseUrl
+    }
+
+    // ---------------------------------------------------------------- 登录
+
+    override suspend fun login(user: String, password: String, deviceId: String): String = withContext(Dispatchers.IO) {
+        val base = router.baseUrl.ifBlank { throw QnException(ErrorKind.BadRequest, 0, 0, "请填写服务器地址") }
+        val body = buildJsonObject {
+            put("username", user)
+            put("password", password)
+            put("deviceId", deviceId)
+        }.toString().toRequestBody(JSON_TYPE)
+        val req = Request.Builder().url("$base/api/v1/auth/login").post(body).build()
+        val (status, text) = try {
+            QnHttp.raw().newCall(req).execute().use { it.code to it.body?.string().orEmpty() }
+        } catch (e: IOException) {
+            throw ErrorMapper.fromNetwork(e)
+        }
+        val env = parseObjectOrNull(text)
+            ?: throw QnException(ErrorKind.Unknown, status, 0, "登录返回异常（服务器不是青柠音乐服务端？）")
+        val code = env.int("code") ?: -1
+        if (code != 0) throw ErrorMapper.fromHttp(status, code, env.str("msg").ifBlank { "登录失败（$code）" })
+        val t = env.obj("data")?.str("token").orEmpty()
+        if (t.isBlank()) throw QnException(ErrorKind.Unknown, status, 0, "登录响应缺少 token")
+        auth.token = t
+        auth.mediaBase = base
+        // 登录成功：拉服务端信息（serverId + 全部端点），并行探测选最快端点
+        router.refreshNetwork(base)
+        router.pickBest(force = true)
+        if (router.baseUrl.isNotBlank()) auth.mediaBase = router.baseUrl
+        onPersist?.invoke()
+        t
+    }
+
+    // ---------------------------------------------------------------- 网络发现 / 选路
+
+    /** 拉取 `/api/v1/network`：serverId、显示名与全部端点 */
+    suspend fun refreshNetwork(): Boolean = router.refreshNetwork()
+
+    /** 选路（60 秒缓存；force=true 强制重探） */
+    suspend fun pickBest(force: Boolean = false): Endpoint? = router.pickBest(force)
+
+    /** 网络环境变化（Wi-Fi ↔ 蜂窝 / 回前台）：UDP 发现 + 重探 + 刷新端点 */
+    suspend fun onNetworkChanged() {
+        router.onNetworkChanged()
+        if (router.baseUrl.isNotBlank()) auth.mediaBase = router.baseUrl
+        onPersist?.invoke()
+    }
+
+    // ---------------------------------------------------------------- 曲库 / 搜索 / 歌词 / 收藏 / 历史
+
+    override suspend fun tracks(page: Int, size: Int): List<Track> {
+        val data = request("GET", "/api/v1/tracks?page=$page&size=$size&sort=createdAt,desc")
+        return parseTracks(data["list"])
+    }
+
+    /** 曲目分页（带 total；曲库首屏统计用） */
+    suspend fun tracksPage(page: Int = 1, size: Int = 500, query: String? = null): TrackPage {
+        val q = if (query.isNullOrBlank()) "" else "&q=" + enc(query.trim())
+        val data = request("GET", "/api/v1/tracks?page=$page&size=$size&sort=createdAt,desc$q")
+        return TrackPage(
+            total = data.int("total") ?: 0,
+            page = data.int("page") ?: page,
+            size = data.int("size") ?: size,
+            list = parseTracks(data["list"]),
+        )
+    }
+
+    override suspend fun search(query: String, type: String, page: Int, size: Int): SearchResult {
+        val q = query.trim()
+        if (q.isEmpty()) return SearchResult()
+        val kind = type.trim().ifEmpty { "all" }
+        val data = request("GET", "/api/v1/search?q=${enc(q)}&type=${enc(kind)}&page=$page&size=$size")
+        val total = data.obj("total")
+        return SearchResult(
+            tracks = parseTracks(data["tracks"]),
+            albums = parseAlbums(data["albums"]),
+            artists = parseArtists(data["artists"]),
+            total = SearchTotal(
+                tracks = total?.int("tracks") ?: 0,
+                albums = total?.int("albums") ?: 0,
+                artists = total?.int("artists") ?: 0,
+            ),
+        )
+    }
+
+    suspend fun albums(page: Int = 1, size: Int = 100): List<Album> {
+        val data = request("GET", "/api/v1/albums?page=$page&size=$size")
+        return parseAlbums(data["list"])
+    }
+
+    suspend fun artists(): List<Artist> {
+        val arr = requestArray("GET", "/api/v1/artists")
+        return parseArtists(arr)
+    }
+
+    override suspend fun lyric(trackId: String): String? {
+        if (trackId.isBlank()) return null
+        val data = runCatching { request("GET", "/api/v1/lyrics/${enc(trackId)}") }.getOrNull() ?: return null
+        return data.str("content").takeIf { it.isNotBlank() }
+    }
+
+    override suspend fun favoriteIds(): Set<String> {
+        val out = LinkedHashSet<String>()
+        var page = 1
+        while (page <= 20) {
+            val data = request("GET", "/api/v1/favorites?page=$page&size=500")
+            val arr = data.arr("list") ?: break
+            if (arr.isEmpty()) break
+            for (item in arr) {
+                val id = (item as? JsonObject)?.str("id").orEmpty()
+                if (id.isNotBlank()) out.add(id)
+            }
+            val total = data.int("total") ?: 0
+            if (out.size >= total || arr.size < 500) break
+            page++
+        }
+        return out
+    }
+
+    override suspend fun setFavorite(trackId: String, on: Boolean): Boolean {
+        if (trackId.isBlank()) return false
+        if (on) {
+            request("POST", "/api/v1/favorites/${enc(trackId)}", buildJsonObject { })
+        } else {
+            request("DELETE", "/api/v1/favorites/${enc(trackId)}")
+        }
+        return true
+    }
+
+    override suspend fun playHistory(size: Int): List<Track> {
+        val data = request("GET", "/api/v1/history?limit=$size")
+        return parseTracks(data["list"])
+    }
+
+    /** 记录一次播放（服务端按用户去重并保留最近） */
+    suspend fun addHistory(trackId: String) {
+        if (trackId.isBlank()) return
+        request("POST", "/api/v1/history/${enc(trackId)}", buildJsonObject { })
+    }
+
+    // ---------------------------------------------------------------- 媒体地址 / 转码
+
+    override fun streamUrl(id: String): String = QnHttp.mediaUrl("/api/v1/stream/$id")
+
+    override fun coverUrl(coverId: String, size: Int): String? {
+        val id = coverId.trim()
+        if (id.isBlank() || id.equals("null", ignoreCase = true)) return null
+        return QnHttp.mediaUrl("/api/v1/cover/$id?size=$size")
+    }
+
+    override suspend fun prepareTranscode(trackId: String, codec: String, bitrate: Int): String? {
+        if (trackId.isBlank()) return null
+        transcodeTiers[trackId] = TranscodePolicy.sanitize(codec, bitrate)
+        return transcodePlayUrl(trackId)
+    }
+
+    override fun transcodePlayUrl(trackId: String): String? {
+        if (trackId.isBlank()) return null
+        val tier = transcodeTiers[trackId] ?: TranscodeTier("mp3", 320)
+        return TranscodePolicy.transcodeUrl(trackId, tier)
+    }
+
+    /** progressive 直链无服务端会话：心跳 / 退出都是空操作（退出时清掉档位） */
+    override suspend fun transcodeHeartbeat(trackId: String): Boolean = true
+
+    override suspend fun transcodeQuit(trackId: String): Boolean {
+        transcodeTiers.remove(trackId)
+        return true
+    }
+
+    // ---------------------------------------------------------------- 请求层
+
+    /** 发请求拿 `data` 对象（业务失败抛 [QnException]）；GET 网络层失败自动重选端点并重试一次 */
+    private suspend fun request(
+        method: String,
+        path: String,
+        body: JsonObject? = null,
+        allowRetry: Boolean = true,
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val base = router.baseUrl.ifBlank { throw QnException(ErrorKind.Network, 0, 0, "未连接服务器") }
+        val b = Request.Builder().url(base.trimEnd('/') + path)
+        auth.token?.let { b.header("Authorization", "Bearer $it") }
+        when (method) {
+            "POST" -> b.post((body ?: buildJsonObject { }).toString().toRequestBody(JSON_TYPE))
+            "PUT" -> b.put((body ?: buildJsonObject { }).toString().toRequestBody(JSON_TYPE))
+            "DELETE" -> b.delete()
+            else -> b.get()
+        }
+        val status: Int
+        val text: String
+        try {
+            api.newCall(b.build()).execute().use {
+                status = it.code
+                text = it.body?.string().orEmpty()
+            }
+        } catch (e: IOException) {
+            router.onRequestFailure(base)
+            if (allowRetry && method == "GET" && router.repickOnFailure()) return@withContext request(method, path, body, false)
+            throw ErrorMapper.fromNetwork(e)
+        }
+        val env = parseObjectOrNull(text)
+        if (env == null) {
+            if (status >= 500) {
+                router.onRequestFailure(base)
+                if (allowRetry && method == "GET" && router.repickOnFailure()) return@withContext request(method, path, body, false)
+            }
+            throw ErrorMapper.fromHttp(status, null, "响应解析失败（HTTP $status）")
+        }
+        val code = env.int("code") ?: -1
+        if (code != 0) throw ErrorMapper.fromHttp(status, code, env.str("msg"))
+        if (status in 200..299) router.onRequestSuccess(base)
+        env.obj("data") ?: buildJsonObject { }
+    }
+
+    /** `data` 直接是数组的接口（如 `/api/v1/artists`） */
+    private suspend fun requestArray(method: String, path: String): JsonArray = withContext(Dispatchers.IO) {
+        val base = router.baseUrl.ifBlank { throw QnException(ErrorKind.Network, 0, 0, "未连接服务器") }
+        val b = Request.Builder().url(base.trimEnd('/') + path)
+        auth.token?.let { b.header("Authorization", "Bearer $it") }
+        val (status, text) = try {
+            api.newCall(b.build()).execute().use { it.code to it.body?.string().orEmpty() }
+        } catch (e: IOException) {
+            router.onRequestFailure(base)
+            throw ErrorMapper.fromNetwork(e)
+        }
+        val env = parseObjectOrNull(text) ?: throw ErrorMapper.fromHttp(status, null, "响应解析失败（HTTP $status）")
+        val code = env.int("code") ?: -1
+        if (code != 0) throw ErrorMapper.fromHttp(status, code, env.str("msg"))
+        if (status in 200..299) router.onRequestSuccess(base)
+        env.arr("data") ?: JsonArray(emptyList())
+    }
+
+    // ---------------------------------------------------------------- 解析
+
+    private fun parseTracks(el: kotlinx.serialization.json.JsonElement?): List<Track> {
+        val arr = el as? JsonArray ?: return emptyList()
+        val out = ArrayList<Track>(arr.size)
+        for (item in arr) {
+            val o = item as? JsonObject ?: continue
+            runCatching { parseTrack(o) }.getOrNull()?.let { out.add(it) }
+        }
+        return out
+    }
+
+    private fun parseTrack(o: JsonObject): Track {
+        val id = o.str("id")
+        val codec = o.str("codec").lowercase()
+        val fmt = o.str("format").uppercase().ifBlank { codec.uppercase() }
+        val bitDepth = o.int("bitDepth") ?: 0
+        val coverId = o.strNonBlank("coverId")
+        val rawCover = o.str("coverUri").takeIf { it.isNotBlank() }
+        val rawStream = o.str("streamUri").takeIf { it.isNotBlank() }
+        return Track(
+            id = id,
+            title = o.str("title").ifBlank { "未知曲目" },
+            artist = o.str("artist").ifBlank { "未知歌手" },
+            album = o.str("album").ifBlank { "未知专辑" },
+            albumId = o.str("albumId"),
+            durationMs = o.long("durationMs") ?: 0L,
+            palette = paletteOf(id),
+            coverUri = rawCover?.let { QnHttp.mediaUrl(it) } ?: coverId.takeIf { it.isNotBlank() }?.let { coverUrl(it, 320) },
+            streamUri = rawStream?.let { QnHttp.mediaUrl(it) } ?: streamUrl(id),
+            format = if (bitDepth > 0) "$fmt ${bitDepth}bit" else fmt,
+            genre = o.str("genre"),
+            codec = codec,
+            bitrateBps = o.int("bitrateBps") ?: 0,
+            sampleRateHz = o.int("sampleRateHz") ?: 0,
+            channels = o.int("channels") ?: 0,
+            bitDepth = bitDepth,
+            sizeBytes = o.long("sizeBytes") ?: 0L,
+            trackNo = o.int("trackNo") ?: 0,
+            year = o.int("year") ?: 0,
+            createdAt = o.long("createdAt") ?: 0L,
+            isFavorite = o.bool("isFavorite") ?: false,
+        )
+    }
+
+    private fun parseAlbums(el: kotlinx.serialization.json.JsonElement?): List<Album> {
+        val arr = el as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { item ->
+            val o = item as? JsonObject ?: return@mapNotNull null
+            val coverId = o.strNonBlank("coverId")
+            val rawCover = o.str("coverUri").takeIf { it.isNotBlank() }
+            Album(
+                id = o.str("id"),
+                name = o.str("name"),
+                artist = o.str("artist"),
+                artistId = o.strNonBlank("artistId").takeIf { it.isNotBlank() },
+                year = o.int("year") ?: 0,
+                coverId = coverId.takeIf { it.isNotBlank() },
+                coverUri = rawCover?.let { QnHttp.mediaUrl(it) } ?: coverId.takeIf { it.isNotBlank() }?.let { coverUrl(it, 480) },
+                trackCount = o.int("trackCount") ?: 0,
+                durationMs = o.long("durationMs") ?: 0L,
+            )
+        }
+    }
+
+    private fun parseArtists(el: kotlinx.serialization.json.JsonElement?): List<Artist> {
+        val arr = el as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { item ->
+            val o = item as? JsonObject ?: return@mapNotNull null
+            val avatarId = o.strNonBlank("avatarId")
+            val rawAvatar = o.str("avatarUri").takeIf { it.isNotBlank() }
+            Artist(
+                id = o.str("id"),
+                name = o.str("name"),
+                trackCount = o.int("trackCount") ?: 0,
+                albumCount = o.int("albumCount") ?: 0,
+                avatarId = avatarId.takeIf { it.isNotBlank() },
+                avatarUri = rawAvatar?.let { QnHttp.mediaUrl(it) } ?: avatarId.takeIf { it.isNotBlank() }?.let { coverUrl(it, 480) },
+            )
+        }
+    }
+
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    companion object {
+        private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        /**
+         * 用户输入 → 青柠服务端候选基地址：缺协议默认 http（服务端同端口同时认 HTTP/HTTPS），
+         * 缺端口默认 58300。
+         */
+        fun candidateBase(input: String): String {
+            var h = input.trim().trimEnd('/')
+            if (h.isEmpty()) return ""
+            if (!h.startsWith("http://") && !h.startsWith("https://")) h = "http://$h"
+            val scheme = h.substringBefore("://")
+            val rest = h.substringAfter("://")
+            if (rest.isEmpty()) return ""
+            val authority = rest.substringBefore('/')
+            if (authority.isEmpty()) return ""
+            val hasPort = if (authority.startsWith("[")) authority.contains("]:") else authority.contains(':')
+            return if (hasPort) "$scheme://$authority" else "$scheme://$authority:58300"
+        }
+
+        /** 探测该地址是不是青柠音乐服务端（`GET /api/v1/health` → code=0 且 data.name=qingning-music） */
+        suspend fun probeHealth(base: String): Boolean = withContext(Dispatchers.IO) {
+            if (base.isBlank()) return@withContext false
+            val client = QnHttp.raw().newBuilder()
+                .callTimeout(2500, TimeUnit.MILLISECONDS)
+                .connectTimeout(2500, TimeUnit.MILLISECONDS)
+                .readTimeout(2500, TimeUnit.MILLISECONDS)
+                .build()
+            try {
+                val req = Request.Builder().url("${base.trimEnd('/')}/api/v1/health").get().build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use false
+                    val j = parseObjectOrNull(res.body?.string()) ?: return@use false
+                    j.int("code") == 0 && j.obj("data")?.str("name") == "qingning-music"
+                }
+            } catch (e: Exception) {
+                false
+            }
+        }
+    }
+}

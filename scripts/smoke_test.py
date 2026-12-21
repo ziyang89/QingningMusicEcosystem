@@ -164,7 +164,8 @@ def main():
 
     print("== 播放历史")
     http(base, "POST", "/api/v1/history/" + t_flac["id"], token)
-    time.sleep(0.05)
+    # played_at 以秒为粒度：两次播放必须落在不同秒，否则同一秒内排序不确定（CI 上偶发失败）
+    time.sleep(1.1)
     http(base, "POST", "/api/v1/history/" + t_mp3["id"], token)
     st, _, j = http(base, "GET", "/api/v1/history?limit=10", token)
     hist = j["data"]["list"]

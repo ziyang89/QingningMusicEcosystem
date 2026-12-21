@@ -1299,3 +1299,4 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .set-ep{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .set-ep code{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; color:var(--fg); word-break:break-all; }
 .set-ep-l{ font-size:11px; color:var(--fg-mute); }
+.set-name{ font-size:13px; color:var(--fg); }

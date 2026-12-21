@@ -96,6 +96,8 @@ impl FromRequestParts<AppState> for AuthUser {
                 let _ = state.db.call(|c| {
                     c.execute("UPDATE sessions SET last_seen_at = ?1 WHERE token = ?2", rusqlite::params![now, token])
                 });
+                // 已登录的有效请求：顺手学习公网地址（外网用 DDNS 域名访问时记下 Host，无需用户设置）
+                crate::network::observe_request(state, &parts.headers);
                 Ok(AuthUser { user_id, username, is_admin: is_admin != 0 })
             }
             None => Err(AppError::unauthorized("登录已失效，请重新登录")),

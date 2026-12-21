@@ -5,6 +5,14 @@
 
 ---
 
+## 0. 设计原则：全自动，不交给用户设置
+
+- 设置页的「网络与访问」只是**只读状态卡片**（serverId、显示名、局域网地址、公网地址、发现开关状态），没有输入框/保存按钮，用户不需要填任何地址。
+- **局域网地址**：服务端每次启动自动枚举本机网卡得出，无需配置。
+- **公网地址**：**外网客户端用 DDNS 域名连上并登录（或带着有效登录态访问）时自动学会**——正常用户在外网肯定第一时间输入自己绑定的 DDNS 地址（如 `https://nas.zhutihome.cn:58300`），服务端从该请求的 `Host` 头就知道域名+端口，从连接是否 TLS 就知道 http/https，记到 `data/net.json` 的 `observedUrl`，之后 `/api/v1/network` 与 UDP 应答里都会带上这个公网端点。
+- 所以只需要用户在外网**成功连上一次**：这一次之后，这台服务端的「局域网地址 + 公网地址」都对所有客户端（Web / 安卓 / 车机 / TV）可见，客户端按第 2 节自动选路。只在内网用过、从没用域名从外网连过时，公网地址为空也无妨——用户本来就在内网。
+- 手动配置（`--public-url` 启动参数、`PUT /api/v1/network/settings`）仍然保留为**高级覆盖**（反向代理改写 Host、永远不从外网回连、需要固定公布某地址等场景），界面上不展示。
+
 ## 1. 服务端提供的东西
 
 | 能力 | 位置 | 说明 |
@@ -12,8 +20,9 @@
 | `serverId` | `data/server_id`（首次启动生成，32 位十六进制） | 服务端的稳定身份。重装应用只要保留数据目录就不变；客户端用它确认「LAN 地址」和「WAN 地址」背后是同一台服务端，也用于多服务端切换 |
 | `GET /api/v1/ping` | 免登录，响应约 76 字节 | `{ ok, serverId, ts }`，`Cache-Control: no-store`。**只用来测往返时延 + 核对 serverId**，不查库不读盘 |
 | `GET /api/v1/network` | 免登录，`no-store` | `{ serverId, name, version, protocol, tls, port, discoverPort, endpoints[], ping, features[], ts }`；`endpoints` 里 **LAN 在前、WAN 在后**，客户端连上任一地址即可拿到全部地址 |
-| `PUT /api/v1/network/settings` | 管理员 | 设置显示名 `name`、公网地址 `publicUrl`（`http(s)://host[:port]`，空串=回落到启动参数）、`discover` 开关；写入 `data/net.json` 立即生效 |
-| `GET /api/v1/network/settings` | 登录 | 当前生效值 + 自定义值 + 默认值 |
+| 公网地址自动学习 | `data/net.json` 的 `observedUrl` | 任何**已通过鉴权**的请求（登录成功 / 带有效 token），取其 `Host` 头 + 连接协议（TLS→`https`，否则 `http`）：仅当主机是公网可见的（排除 localhost、私网/回环/CGNAT/链路本地 IP、无点主机名、`.local/.lan/.home/.internal` 等后缀），记为该服务端的公网端点。同一主机已学到 https 不会被明文访问降级为 http；已有域名端点时不被裸 IP 覆盖；未登录请求不参与（防公网扫描器伪造 Host） |
+| `PUT /api/v1/network/settings` | 管理员 | 高级覆盖（界面不暴露）：显示名 `name`、手动公网地址 `publicUrl`（优先于自动学习值；空串=回落启动参数→学习值）、`discover` 开关；写入 `data/net.json` 立即生效 |
+| `GET /api/v1/network/settings` | 登录 | 当前生效值 + 自定义值 + 默认值 + `learnedPublicUrl`（自动学到的公网地址） |
 | UDP 局域网发现 | 默认 UDP `58309`（`--discover-port`，0=关） | 向该端口发 `QN_DISCOVER_V1`（可单播指定 IP，也可 `255.255.255.255` 广播），服务端单播回 JSON：`{ qn:1, type:"reply", serverId, name, version, port, endpoints, ts }`，≤1200 字节 |
 | CORS | `/api/*` | `Access-Control-Allow-Origin: *`，允许 `Authorization, Content-Type, Range, If-None-Match`，暴露 `ETag/Content-Length/Content-Range/Accept-Ranges`，`OPTIONS` 预检直接 204（Web 端跨地址回退用） |
 
@@ -49,11 +58,11 @@ EOF
 
 ### 2.1 候选地址的来源（去重后逐个探测）
 
-1. **用户手输**的地址（首次配置：IP、域名或扫码/局域网发现选中的服务端）。
+1. **用户手输**的地址（只需一次：外网首次输入 DDNS 地址，或局域网输入 IP；之后不用再输）。
 2. **上次成功**的端点（`lastGood`，持久化）。
 3. **UDP 局域网发现**：向 `255.255.255.255:58309`（以及本机网段广播地址）发 `QN_DISCOVER_V1`，收集 0.8 秒内所有应答；`serverId` 相同者加入候选。拿到 `discoverPort` 后下一次也可定向单播。
 4. **端点展开**：对任一已知可用地址请求 `GET /api/v1/network`，把返回的 `endpoints` 全部加入候选（连过 WAN 就能学到 LAN 地址，反之亦然）。
-5. `endpoints` 里的 `wan` 地址来自管理员在设置页填写的公网地址。
+5. `endpoints` 里的 `wan` 地址 = 手动覆盖 > 启动参数 > **自动学习**（外网 DDNS 登录时服务端从 Host 记下的那个）。
 
 ### 2.2 探测（并行，不串行）
 
@@ -128,12 +137,21 @@ suspend fun probe(ep: Endpoint, expectServerId: String): Probe? {
 
 ---
 
+### 2.8 自动学习的完整闭环（推荐流程）
+
+1. 用户在外网首次打开 `https://nas.zhutihome.cn:58300/`（自己绑定的 DDNS 地址）→ 登录 → 这次带有效凭证的请求让服务端把 `https://nas.zhutihome.cn:58300` 记成公网端点。
+2. 之后该服务端的所有客户端（包括只在内网用 `http://192.168.5.6:58300` 连过一次、从 `/api/v1/network` 读到公网端点的客户端）都同时知道 LAN 与 WAN 两个端点，按 2.2–2.4 自动选路。
+3. 新装客户端：在家 → UDP 发现或手输一次 `192.168.5.6`（之后自动）；在外 → 手输一次 DDNS 域名（之后自动）。**永远只需要一次连接信息**。
+4. 换了 DDNS 域名 / 临时用公网 IP 访问过：以最近一次已登录访问的公网主机为准（域名不会被裸 IP 覆盖，https 不会被 http 降级）。
+
+> 边界：服务端只有在**被外网用域名成功连上并鉴权**之后才知道自己的公网地址。若端口映射/防火墙有问题导致外网从来没连上过，`/api/v1/network` 只有局域网端点，需先排查外网可达性；这种情况无法靠服务端「猜」出自己的 DDNS 域名。
+
 ## 3. 场景推演
 
 | 场景 | 探测结果 | 选择 |
 | --- | --- | --- |
 | 手机在家 Wi-Fi，NAS 局域网正常 | LAN 3 ms ✓，WAN 通过 DDNS 也能通（可能 30 ms+） | LAN |
-| 手机在外用蜂窝 | LAN 700 ms 超时，WAN ✓（IPv6 直连 / 端口映射） | WAN |
+| 手机在外用蜂窝 | LAN 700 ms 超时，WAN ✓（IPv6 直连 / 端口映射；该公网地址来自此前外网登录时服务端自动学习） | WAN |
 | 从家出门，Wi-Fi 断开切蜂窝 | 网络回调 → 重探：LAN 失败，WAN ✓ | 切 WAN（当前端点失效，立即切，不受冷却期限制） |
 | 回家连上 Wi-Fi | 网络回调 → 重探：LAN ✓ 且为 wan→lan 升级 | 切回 LAN |
 | NAS 的 IPv6 在局域网不可达（部分路由器不发前缀） | IPv4 LAN ✓，IPv6 LAN ✗ | IPv4 LAN |
@@ -153,4 +171,6 @@ suspend fun probe(ep: Endpoint, expectServerId: String): Probe? {
 - Android 客户端选路模块（P4 按第 2 节实现，可直接移植 2.7 的伪代码）。
 - mDNS（`_qingning._tcp.local`）：目前用 UDP 广播替代，Android 上广播监听比 NsdManager 更可控；需要时可再加一层。
 - Web 端运行时跨地址回退：服务端 CORS 已就绪、token 已在 localStorage，但页面自身从哪个地址加载就固定在那个源；页面加载后若该地址失联，可按第 2 节用 `fetch(其他端点 + /api/v1/ping)` 探测并切换（尚未在前端接线）。
-- `/api/v1/network` 对未登录请求也返回局域网 IP：如需收紧可改为仅对私网来源或已登录请求返回端点明细。
+- `/api/v1/network` 对未登录请求也返回局域网 IP 与已学到的公网域名：如需收紧可改为仅对私网来源或已登录请求返回端点明细。
+- 「网络与访问」设置页已改为只读卡片（0.3.1）；`PUT /api/v1/network/settings` 只作为高级覆盖保留。
+- 自动学习目前记「最近一次已登录访问的公网主机」这一个值，不做多域名轮询。

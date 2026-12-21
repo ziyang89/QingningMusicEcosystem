@@ -37,11 +37,14 @@ pub struct NetSettings {
     /// 是否开启 UDP 局域网发现
     #[serde(default = "default_true")]
     pub discover: bool,
+    /// 自动学习到的公网地址：外网客户端用 DDNS 域名登录/带凭证访问时从 Host 头记录（无需用户设置）
+    #[serde(default)]
+    pub observed_url: String,
 }
 
 impl Default for NetSettings {
     fn default() -> Self {
-        Self { name: String::new(), public_url: String::new(), discover: true }
+        Self { name: String::new(), public_url: String::new(), discover: true, observed_url: String::new() }
     }
 }
 
@@ -142,6 +145,64 @@ pub fn normalize_public_url(raw: &str) -> Result<String, String> {
     Ok(s)
 }
 
+fn clean_host_port(raw: &str) -> Option<String> {
+    let h = raw.trim().to_ascii_lowercase();
+    if h.is_empty() || h.len() > 260 {
+        return None;
+    }
+    if !h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']')) {
+        return None;
+    }
+    Some(h)
+}
+
+fn host_without_port(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    host.split(':').next().unwrap_or(host)
+}
+
+fn host_is_ip_literal(host: &str) -> bool {
+    let hp = host_without_port(host);
+    hp.parse::<Ipv4Addr>().is_ok() || hp.parse::<Ipv6Addr>().is_ok()
+}
+
+/// 是否像一个「公网可见」的主机名/IP（可安全地作为公网端点记住）
+fn is_public_host(host: &str) -> bool {
+    let hp = host_without_port(host);
+    if hp.is_empty() || !hp.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':')) {
+        return false;
+    }
+    if let Ok(ip) = hp.parse::<Ipv4Addr>() {
+        let o = ip.octets();
+        let cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+        return !(ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast() || cgnat);
+    }
+    if let Ok(ip) = hp.parse::<Ipv6Addr>() {
+        let seg = ip.segments();
+        let ula = (seg[0] & 0xfe00) == 0xfc00;
+        let link_local = (seg[0] & 0xffc0) == 0xfe80;
+        return !(ip.is_loopback() || ula || link_local || ip.is_unspecified() || ip.is_multicast());
+    }
+    // 域名：必须带点，且排除本地/保留后缀
+    if !hp.contains('.') {
+        return false;
+    }
+    const LOCAL_SUFFIXES: &[&str] = &[".local", ".localhost", ".localdomain", ".lan", ".home", ".internal", ".arpa"];
+    !LOCAL_SUFFIXES.iter().any(|sfx| hp.ends_with(sfx))
+}
+
+/// 从请求里学习公网地址（Host 头 + 连接是否 TLS）。仅应在请求已通过鉴权（登录成功 / 有效会话）时调用，
+/// 避免公网扫描器用伪造 Host 污染；`x-qn-tls` 由连接层写入（客户端无法伪造）。
+pub fn observe_request(st: &AppState, headers: &axum::http::HeaderMap) {
+    let Some(host) = headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()) else {
+        return;
+    };
+    let tls = headers.get("x-qn-tls").and_then(|v| v.to_str().ok()) == Some("1");
+    st.net.learn_host(&st.data_dir, host, tls);
+}
+
 impl NetState {
     pub fn new(data_dir: &Path, port: u16, cfg_name: Option<&str>, cfg_public_url: Option<&str>, discover_port: u16) -> Self {
         let settings = load_settings(data_dir);
@@ -174,14 +235,52 @@ impl NetState {
         self.default_name.clone()
     }
 
+    /// 生效的公网地址：手动/启动参数配置优先，否则用自动学习到的（外网登录时从 Host 头记下）
     pub fn public_url(&self) -> String {
         let s = self.settings();
         let u = s.public_url.trim().trim_end_matches('/');
-        if u.is_empty() {
-            self.default_public_url.clone()
-        } else {
-            u.to_string()
+        if !u.is_empty() {
+            return u.to_string();
         }
+        if !self.default_public_url.is_empty() {
+            return self.default_public_url.clone();
+        }
+        s.observed_url.trim().trim_end_matches('/').to_string()
+    }
+
+    /// 自动学习公网地址：外网客户端用 DDNS 域名登录（或带有效凭证访问）时，把 Host 头 + 当前连接协议记为公网端点。
+    /// 只接受看起来是公网的主机（排除 localhost、私网/回环/链路本地 IP、.local/.lan 等本地后缀），且持久化到 net.json。
+    pub fn learn_host(&self, data_dir: &Path, host: &str, is_tls: bool) {
+        let Some(h) = clean_host_port(host) else { return };
+        if !is_public_host(&h) {
+            return;
+        }
+        let scheme = if is_tls { "https" } else { "http" };
+        let url = format!("{scheme}://{h}");
+        let mut s = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+        if s.observed_url == url {
+            return;
+        }
+        // 同一主机已学到 https 时，不因再次的明文访问降级回 http
+        if let Some(old_h) = s.observed_url.strip_prefix("https://") {
+            if old_h == h && !is_tls {
+                return;
+            }
+        }
+        // 已有域名端点时，不被裸 IP（如 IPv6 临时地址 / 公网 IP）覆盖
+        if !s.observed_url.is_empty() && host_is_ip_literal(&h) {
+            let old_host = host_without_port(s.observed_url.split_once("://").map(|(_, r)| r).unwrap_or(""));
+            if !host_is_ip_literal(old_host) {
+                return;
+            }
+        }
+        let old = std::mem::replace(&mut s.observed_url, url.clone());
+        if let Err(e) = save_settings(data_dir, &s) {
+            tracing::debug!("学习公网地址写入失败：{e}");
+            s.observed_url = old;
+            return;
+        }
+        tracing::info!("已自动记住公网地址：{}（来自已登录客户端的 Host，无需手动设置）", url);
     }
 
     pub fn discover_enabled(&self) -> bool {
@@ -411,6 +510,55 @@ mod tests {
         assert_eq!(normalize_public_url("").unwrap(), "");
         assert!(normalize_public_url("https://nas.example.com/path").is_err());
         assert!(normalize_public_url("not a url").is_err());
+    }
+
+    #[test]
+    fn public_host_filter() {
+        assert!(is_public_host("nas.zhutihome.cn:58300"));
+        assert!(is_public_host("8.8.8.8:58300"));
+        assert!(is_public_host("[2409:8a34::1]:58300"));
+        assert!(!is_public_host("192.168.5.6:58300"));
+        assert!(!is_public_host("10.0.0.2:58300"));
+        assert!(!is_public_host("172.16.1.9:58300"));
+        assert!(!is_public_host("127.0.0.1:58300"));
+        assert!(!is_public_host("100.64.1.2:58300"));
+        assert!(!is_public_host("localhost:58300"));
+        assert!(!is_public_host("nas.local:58300"));
+        assert!(!is_public_host("nas:58300"));
+        assert!(!is_public_host("[fe80::1]:58300"));
+        assert!(!is_public_host("[fd00::1]:58300"));
+        assert!(!is_public_host("nas.zhutihome.cn/evil"));
+    }
+
+    #[test]
+    fn learn_host_rules() {
+        let dir = std::env::temp_dir().join(format!("qn_net_learn_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let net = NetState::new(&dir, 58300, Some("测试"), None, 0);
+        // 私网 / localhost / 本地后缀不收
+        net.learn_host(&dir, "192.168.5.6:58300", false);
+        net.learn_host(&dir, "localhost:58300", false);
+        net.learn_host(&dir, "nas.local:58300", false);
+        assert_eq!(net.settings().observed_url, "");
+        // 外网域名 + https 被记住，并进入 endpoints（无手动公网地址时生效）
+        net.learn_host(&dir, "nas.zhutihome.cn:58300", true);
+        assert_eq!(net.settings().observed_url, "https://nas.zhutihome.cn:58300");
+        assert_eq!(net.public_url(), "https://nas.zhutihome.cn:58300");
+        assert!(net.endpoints().iter().any(|e| e.kind == "wan" && e.url == "https://nas.zhutihome.cn:58300"));
+        // 同一主机明文再来不降级为 http
+        net.learn_host(&dir, "nas.zhutihome.cn:58300", false);
+        assert_eq!(net.settings().observed_url, "https://nas.zhutihome.cn:58300");
+        // 已有域名时不被裸 IP 覆盖；另一域名可以更新
+        net.learn_host(&dir, "8.8.8.8:58300", true);
+        net.learn_host(&dir, "[2409:8a34::1]:58300", true);
+        assert_eq!(net.settings().observed_url, "https://nas.zhutihome.cn:58300");
+        net.learn_host(&dir, "music.example.com:58300", false);
+        assert_eq!(net.settings().observed_url, "http://music.example.com:58300");
+        // 持久化：同一数据目录再建 NetState 仍记得
+        let again = NetState::new(&dir, 58300, Some("测试"), None, 0);
+        assert_eq!(again.settings().observed_url, "http://music.example.com:58300");
+        assert_eq!(again.public_url(), "http://music.example.com:58300");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -116,6 +116,7 @@ fn net_settings_json(st: &AppState) -> JsonValue {
         "publicUrl": st.net.public_url(),
         "customPublicUrl": s.public_url,
         "defaultPublicUrl": st.net.default_public_url,
+        "learnedPublicUrl": s.observed_url,
         "discover": s.discover,
         "discoverPort": if st.net.discover_enabled() { st.net.discover_port } else { 0 },
         "serverId": st.net.server_id,
@@ -252,7 +253,7 @@ struct LoginReq {
     device_id: String,
 }
 
-async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> AppResult<Response> {
+async fn login(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<LoginReq>) -> AppResult<Response> {
     let username = req.username.trim().to_string();
     if username.is_empty() || req.password.is_empty() {
         return Err(AppError::bad_request("请输入用户名和密码"));
@@ -314,6 +315,8 @@ async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> AppResu
             params![token, id, device, now],
         )
     })?;
+    // 登录成功即带有效身份：从本次请求的 Host 学习公网地址
+    crate::network::observe_request(&st, &headers);
     let cookie = format!("qn_token={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000");
     let display = effective_display_name(&display_name, &uname);
     let mut resp = ok(json!({

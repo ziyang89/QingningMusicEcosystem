@@ -11,6 +11,7 @@
 默认二进制：server/target/debug/qingning-music.exe（Windows）或 server/target/debug/qingning-music
 """
 import argparse
+import http.client as httpclient
 import json
 import os
 import shutil
@@ -167,7 +168,7 @@ def main():
         net = net or {}
         check("network.serverId 与 ping 一致", net.get("serverId") == sid)
         check("network.name 来自 --server-name", net.get("name") == "测试NAS", str(net.get("name")))
-        check("network.version = 0.3.0", net.get("version") == "0.3.0", str(net.get("version")))
+        check("network.version = 0.3.1", net.get("version") == "0.3.1", str(net.get("version")))
         check("network.protocol = 1", net.get("protocol") == 1)
         check("network.port = 监听端口", net.get("port") == port, str(net.get("port")))
         check("network.tls 默认 false", net.get("tls") is False)
@@ -288,6 +289,83 @@ def main():
         tok2 = ((login3 or {}).get("data") or {}).get("token", "")
         st, _, me2 = http(base, "GET", "/api/v1/me", token=tok2)
         check("重启后原账号可登录", st == 200 and tok2 != "")
+
+        # ---------------- 公网地址自动学习（外网 DDNS 登录 → Host 记下） ----------------
+        print("== 公网地址自动学习（外网用 DDNS 域名登录 → 服务端自动记住 Host） ==")
+
+        def raw_req(method, path, host, token=None, body=None, extra=None):
+            c = httpclient.HTTPConnection("127.0.0.1", port, timeout=6)
+            headers = {"Host": host}
+            headers.update(extra or {})
+            data = None
+            if token:
+                headers["Authorization"] = "Bearer " + token
+            if body is not None:
+                data = json.dumps(body).encode("utf-8")
+                headers["Content-Type"] = "application/json"
+            c.request(method, path, body=data, headers=headers)
+            r = c.getresponse()
+            b = r.read()
+            c.close()
+            try:
+                j = json.loads(b.decode("utf-8"))
+            except Exception:
+                j = None
+            return r.status, j
+
+        st, _, _ = http(base, "PUT", "/api/v1/network/settings", token=tok2, body={"publicUrl": ""})
+        check("先清掉手动公网地址", st == 200)
+        st, _, n0 = http(base, "GET", "/api/v1/network")
+        check("清掉手动公网地址后暂无公网端点", all(e["kind"] != "wan" for e in n0["endpoints"]), str(n0["endpoints"]))
+        raw_req("GET", "/api/v1/network", "nas.zhutihome.cn:58300")
+        raw_req("GET", "/api/v1/ping", "nas.zhutihome.cn:58300")
+        st, _, g0 = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        check("未登录请求的 Host 不被记住", (g0["data"].get("learnedPublicUrl") or "") == "" and (g0["data"].get("publicUrl") or "") == "", str(g0["data"]))
+        st, _ = raw_req("GET", "/api/v1/me", "nas.zhutihome.cn:58300", token=tok2)
+        check("已登录请求（Host=DDNS 域名）成功", st == 200, str(st))
+        st, _, g1 = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        check("学习为 http://nas.zhutihome.cn:58300（明文连接）", g1["data"].get("learnedPublicUrl") == "http://nas.zhutihome.cn:58300", str(g1["data"]))
+        st, _, n1 = http(base, "GET", "/api/v1/network")
+        w1 = [e for e in n1["endpoints"] if e["kind"] == "wan"]
+        check("/api/v1/network 出现自动学习的公网端点", bool(w1) and w1[0]["url"] == "http://nas.zhutihome.cn:58300" and w1[0]["id"] == "wan:nas.zhutihome.cn:58300", str(w1))
+        check("端点顺序仍为 LAN 在前 WAN 在后", n1["endpoints"][-1]["kind"] == "wan")
+
+        # 客户端伪造 x-qn-tls 不能把明文连接伪装成 https
+        raw_req("GET", "/api/v1/me", "spoof.example.com:58300", token=tok2, extra={"x-qn-tls": "1"})
+        st, _, gs = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        check("伪造 x-qn-tls 头无效，仍按明文记为 http", gs["data"].get("learnedPublicUrl") == "http://spoof.example.com:58300", str(gs["data"].get("learnedPublicUrl")))
+
+        # 私网 / 本地 / 裸 IP 不覆盖已学到的域名
+        for h in ["192.168.5.6:58300", "10.1.2.3:58300", "127.0.0.1:58300", "localhost:58300", "nas.local:58300", "8.8.8.8:58300", "[fe80::1]:58300"]:
+            raw_req("GET", "/api/v1/me", h, token=tok2)
+        st, _, g2 = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        check("私网/本地/裸 IP 的 Host 不覆盖已学到的域名", g2["data"].get("learnedPublicUrl") == "http://spoof.example.com:58300", str(g2["data"].get("learnedPublicUrl")))
+
+        # 普通用户带新 DDNS 域名访问也可更新
+        st, _ = raw_req("GET", "/api/v1/me", "music.example.com:58300", token=bob_tok)
+        check("普通用户已登录请求也参与学习", st == 200, str(st))
+        st, _, g3 = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        check("学习到新域名 music.example.com", g3["data"].get("learnedPublicUrl") == "http://music.example.com:58300", str(g3["data"].get("learnedPublicUrl")))
+
+        # 手动配置优先于学习值；清除后回到学习值
+        http(base, "PUT", "/api/v1/network/settings", token=tok2, body={"publicUrl": "https://manual.example.com:58300"})
+        st, _, n2 = http(base, "GET", "/api/v1/network")
+        check("手动公网地址优先于自动学习", [e["url"] for e in n2["endpoints"] if e["kind"] == "wan"] == ["https://manual.example.com:58300"], str(n2["endpoints"]))
+        http(base, "PUT", "/api/v1/network/settings", token=tok2, body={"publicUrl": ""})
+        st, _, n3 = http(base, "GET", "/api/v1/network")
+        check("清空手动后回落到自动学习的公网地址", [e["url"] for e in n3["endpoints"] if e["kind"] == "wan"] == ["http://music.example.com:58300"], str(n3["endpoints"]))
+
+        # 重启后学习值保留
+        srv.stop()
+        srv3 = Server(a.bin, data_dir, port, disc_port)
+        check("重启（验证学习持久化）", srv3.start())
+        srv = srv3
+        st, _, n4 = http(base, "GET", "/api/v1/network")
+        check("重启后自动学习到的公网端点保留", any(e["kind"] == "wan" and e["url"] == "http://music.example.com:58300" for e in n4["endpoints"]), str(n4["endpoints"]))
+        st, _, g4 = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        check("重启后 learnedPublicUrl 保留", st == 200 and g4["data"].get("learnedPublicUrl") == "http://music.example.com:58300", f"{st} {g4}")
+        st, _, n5 = http(base, "GET", "/api/v1/network")
+        check("重启后仍只有端点列表无重复", len([e for e in n5["endpoints"] if e["kind"] == "wan"]) == 1)
     finally:
         srv.stop()
         shutil.rmtree(data_dir, ignore_errors=True)

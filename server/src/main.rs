@@ -368,7 +368,7 @@ async fn handle_conn(stream: tokio::net::TcpStream, app: Router) {
             match acceptor.accept(stream).await {
                 Ok(tls_stream) => {
                     let io = hyper_util::rt::TokioIo::new(tls_stream);
-                    serve_io(io, app).await;
+                    serve_io(io, app, true).await;
                 }
                 Err(e) => tracing::debug!("TLS 握手失败：{e}"),
             }
@@ -376,10 +376,10 @@ async fn handle_conn(stream: tokio::net::TcpStream, app: Router) {
         }
     }
     let io = hyper_util::rt::TokioIo::new(stream);
-    serve_io(io, app).await;
+    serve_io(io, app, false).await;
 }
 
-async fn serve_io<I>(io: I, app: Router)
+async fn serve_io<I>(io: I, app: Router, is_tls: bool)
 where
     I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
 {
@@ -387,7 +387,12 @@ where
     let svc = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
         let app = app.clone();
         async move {
-            let req = req.map(axum::body::Body::new);
+            let mut req = req.map(axum::body::Body::new);
+            // 连接层事实：是否 TLS。先清掉客户端可能伪造的同名头，再按真实连接写入（网络发现据此学习 https 公网地址）
+            req.headers_mut().remove("x-qn-tls");
+            if is_tls {
+                req.headers_mut().insert("x-qn-tls", HeaderValue::from_static("1"));
+            }
             app.oneshot(req).await
         }
     });

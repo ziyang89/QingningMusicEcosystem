@@ -3353,58 +3353,29 @@
     }
   }
 
-  // ------------------------------------------------------------ 网络与访问（局域网/公网多地址，客户端按 /api/v1/ping 自动选路）
+  // ------------------------------------------------------------ 网络与访问（只读：局域网地址自动公布，公网地址外网登录后自动记住）
   function netCardHtml(netS, netI) {
     const s = netS || {};
     const info = netI || {};
-    const eps = (info.endpoints || []);
-    const epHtml = eps.length
-      ? eps.map((e) => '<div class="set-ep"><span class="set-tag">' + (e.kind === 'lan' ? '局域网' : '公网') + '</span><code>' + esc(e.url) + '</code><span class="set-ep-l">' + esc(e.label || '') + '</span></div>').join('')
-      : '<span class="s">暂未检测到可用地址：未找到局域网网卡，也没有填写公网地址</span>';
+    const eps = info.endpoints || [];
+    const lans = eps.filter((e) => e.kind === 'lan');
+    const wan = eps.find((e) => e.kind === 'wan');
     const sid = String(info.serverId || s.serverId || '');
-    const pubPh = s.defaultPublicUrl || 'https://nas.zhutihome.cn:58300';
-    return '<section class="set-card" aria-labelledby="setHNet"><div class="set-h"><h2 id="setHNet">网络与访问</h2><span class="s">同一台服务端同时公布局域网与公网地址，客户端自动选最快路线</span></div><div class="set-list">'
+    const lanHtml = lans.length
+      ? lans.map((e) => '<div class="set-ep"><span class="set-tag">局域网</span><code>' + esc(e.url) + '</code><span class="set-ep-l">' + esc(e.label || '') + '</span></div>').join('')
+      : '<span class="s">未检测到可用的局域网网卡地址</span>';
+    const wanSrc = !wan ? '' : (s.customPublicUrl ? '手动配置' : (s.learnedPublicUrl && s.learnedPublicUrl === wan.url ? '自动记住' : '启动参数'));
+    const wanHtml = wan
+      ? '<div class="set-ep"><span class="set-tag">公网</span><code>' + esc(wan.url) + '</code><span class="set-ep-l">' + esc(wanSrc) + '</span></div>'
+      : '<span class="s">尚未获知：在外网用你的 DDNS 地址（如 https://你的域名:58300）登录一次，这里会自动记住公网地址，不需要手动设置</span>';
+    const disc = (s.discover !== false) && Number(info.discoverPort) > 0;
+    return '<section class="set-card" aria-labelledby="setHNet"><div class="set-h"><h2 id="setHNet">网络与访问</h2><span class="s">地址全自动：局域网自动公布，公网地址在外网连上后自动记住，客户端自动选最快路线</span></div><div class="set-list">'
       + '<div class="set-row"><div class="k"><b>服务端标识</b><span>稳定 ID：客户端用它确认局域网地址与公网地址是同一台服务端</span></div><div class="v"><code class="set-code" title="' + esc(sid) + '">' + esc(sid ? sid.slice(0, 12) + '…' : '—') + '</code></div></div>'
-      + '<div class="set-row set-row--col"><div class="k"><b>显示名</b><span>局域网发现与多服务端切换时展示；留空使用主机名「' + esc(s.defaultName || '') + '」</span></div>'
-      + '<div class="cast-form"><input id="netName" class="set-input" type="text" maxlength="40" placeholder="' + esc(s.defaultName || '') + '" value="' + esc(s.customName || '') + '" aria-label="服务端显示名" autocomplete="off">'
-      + '<button type="button" class="set-btn" id="netSave"><span>保存网络设置</span></button></div></div>'
-      + '<div class="set-row set-row--col"><div class="k"><b>公网地址</b><span>外网访问地址：DDNS 域名 + 映射端口，例如 <code>https://nas.zhutihome.cn:58300</code>；留空则只公布局域网地址' + (s.defaultPublicUrl ? '（当前默认 ' + esc(s.defaultPublicUrl) + '）' : '') + '</span></div>'
-      + '<div class="cast-form"><input id="netPublic" class="set-input" type="text" placeholder="' + esc(pubPh) + '" value="' + esc(s.customPublicUrl || '') + '" aria-label="公网地址" autocomplete="off" spellcheck="false"></div></div>'
-      + '<div class="set-row"><div class="k"><b>局域网自动发现</b><span>开启后在本网 UDP ' + esc(String(info.discoverPort || 58309)) + ' 端口应答发现请求（QN_DISCOVER_V1）；关闭后客户端只能手动输入地址</span></div>'
-      + '<div class="v"><button type="button" class="sw" id="netDiscover" role="switch" aria-checked="' + (s.discover !== false ? 'true' : 'false') + '" aria-label="局域网自动发现"></button></div></div>'
-      + '<div class="set-row set-row--col"><div class="k"><b>当前公布地址</b><span>客户端连上任一地址即可从 /api/v1/network 拿到全部地址，并用 /api/v1/ping 测速选路</span></div><div class="set-eps">' + epHtml + '</div></div>'
+      + '<div class="set-row"><div class="k"><b>显示名</b><span>局域网发现与多服务端切换时展示（默认主机名）</span></div><div class="v"><span class="set-name">' + esc(info.name || '') + '</span></div></div>'
+      + '<div class="set-row set-row--col"><div class="k"><b>局域网地址</b><span>自动枚举本机网卡（跳过回环、链路本地与常见虚拟网卡）；同一 Wi-Fi 下的客户端优先走这里</span></div><div class="set-eps">' + lanHtml + '</div></div>'
+      + '<div class="set-row set-row--col"><div class="k"><b>公网地址</b><span>不在这里设置：外网客户端用 DDNS 域名登录或带着登录态访问时，服务端从请求的 Host 自动记下（TLS 连接记为 https）</span></div><div class="set-eps">' + wanHtml + '</div></div>'
+      + '<div class="set-row"><div class="k"><b>局域网自动发现</b><span>' + (disc ? '已开启：在本网 UDP ' + esc(String(info.discoverPort)) + ' 端口自动应答同网段客户端' : '已关闭（UDP 发现未监听）') + '</span></div><div class="v"><span class="set-tag">' + (disc ? '已开启' : '已关闭') + '</span></div></div>'
       + '</div></section>';
-  }
-  function initNetSettings() {
-    const save = $('netSave');
-    if (!save) return;
-    save.addEventListener('click', async () => {
-      const nameEl = $('netName');
-      const pubEl = $('netPublic');
-      save.disabled = true;
-      try {
-        const d = await api('/api/v1/network/settings', { method: 'PUT', body: { name: (nameEl && nameEl.value || '').trim(), publicUrl: (pubEl && pubEl.value || '').trim() } });
-        toast('已保存网络设置' + (d.publicUrl ? '：公网地址 ' + d.publicUrl : ''));
-        await loadSettings();
-      } catch (e) {
-        toast('保存失败：' + e.message);
-        if (save.isConnected) save.disabled = false;
-      }
-    });
-    const sw = $('netDiscover');
-    if (sw) sw.addEventListener('click', async () => {
-      const next = sw.getAttribute('aria-checked') !== 'true';
-      sw.disabled = true;
-      try {
-        const d = await api('/api/v1/network/settings', { method: 'PUT', body: { discover: next } });
-        sw.setAttribute('aria-checked', String(d.discover !== false));
-        toast(d.discover !== false ? '已开启局域网自动发现' : '已关闭局域网自动发现');
-        await loadSettings();
-      } catch (e) {
-        toast('操作失败：' + e.message);
-        if (sw.isConnected) sw.disabled = false;
-      }
-    });
   }
 
   // ------------------------------------------------------------ HTTPS（证书上传启用；同端口 http/https 自动识别）
@@ -3756,7 +3727,6 @@
     const ss = $('setScanStop');
     if (ss) ss.addEventListener('click', cancelScan);
     initCastSettings(castD);
-    initNetSettings();
     initTlsSettings();
     const om = $('setOnlineMeta');
     if (om) om.addEventListener('click', async () => {

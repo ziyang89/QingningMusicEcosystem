@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.3.0`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.3.1`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,13 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.3.1 更新记录（2026-12-21）
+
+- **网络地址全自动，不再交给用户设置**：设置页「网络与访问」改为**只读状态卡片**（serverId、显示名、局域网地址、公网地址、局域网发现状态），去掉显示名/公网地址输入框、保存按钮和发现开关。
+- **公网地址自动学习**：任何已登录（有效 token / 登录成功）的请求，服务端从 `Host` 头 + 连接协议（TLS→https）识别并记住公网地址（写 `data/net.json` 的 `observedUrl`，`/api/v1/network` 与 UDP 发现应答、`GET /api/v1/network/settings` 的 `learnedPublicUrl` 都带出）。外网客户端用 DDNS 域名成功连上一次（登录一次）即永久记住，之后所有客户端都能同时看到 LAN + 公网端点并自动选路。
+- 学习规则（防污染）：未登录请求不参与；只接受公网可见主机（排除 localhost、私网/回环/链路本地/CGNAT IP、无点主机名、`.local/.lan/.home/.internal/.arpa`）；同一域名已学到 https 不会被明文访问降级；已有域名端点时不被裸 IP 覆盖；`x-qn-tls` 由连接层写入并覆盖客户端伪造值。手动 `PUT /api/v1/network/settings` 与 `--public-url` 仍保留为高级覆盖（优先级最高，界面不展示）。
+- 测试：`scripts/network_test.py` 90 项（新增自动学习 17 项：未登录不学、已登录学习、伪造 TLS 头无效、私网/裸 IP 不覆盖、普通用户可更新、手动优先、重启保留）、`.hallmark/netui_probe.mjs` 17 项（只读卡片无控件 + 模拟 DDNS 登录学习 + 重开设置页显示「自动记住」）、Rust 单测 18+1。
 
 ### 0.3.0 更新记录（2026-12-21）
 

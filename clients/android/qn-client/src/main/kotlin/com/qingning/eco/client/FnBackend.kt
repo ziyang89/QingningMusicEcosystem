@@ -38,8 +38,10 @@ class FnBackend(
     override var host: String = ""
         private set
 
+    /** 当前 token（`Cookie: music-token=<token>`；封面 / 播放器 / 缓存下载等非 API 通道附加鉴权用） */
     @Volatile
-    private var token: String? = null
+    var token: String? = null
+        private set
 
     override val isReady: Boolean get() = host.isNotBlank() && token != null
 

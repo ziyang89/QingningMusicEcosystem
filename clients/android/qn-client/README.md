@@ -20,7 +20,16 @@
 | 会话存储 | `SessionStore.kt` | ✅ 接口 + `InMemorySessionStore`；**Android 端用 EncryptedSharedPreferences / DataStore 实现接口**（密码永不落盘） |
 | 单元测试 | `src/test/...` | ✅ 55 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、UDP 合并、换域名、换服务端检测、端点失效重选重试、错误码映射、拼音 `q` 透传、媒体域名改写、飞牛接口回归、快照版本与键校验 |
 
-**下一步（M2 剩余）**：在 tv-app 里用 `includeBuild` 接入本模块，把 `LibraryRepository / PlaybackBridge / TvViewModel / ConnectScreen` 切到 `MusicBackend`（`QnBackend` + `FnBackend`），实现 Android 版 `SessionStore` / `EndpointStore`（SharedPreferences）与 `ConnectivityManager` 回调 → 平板 → 车机。
+**下一步（M2 剩余）**：平板端 → 车机端，照抄 tv-app 1.8.0 的接入方式（见下）。
+
+### Android 接入参考（tv-app 1.8.0 已落地）
+
+1. `settings.gradle.kts`：`includeBuild("…/orange-music/clients/android/qn-client") { dependencySubstitution { substitute(module("com.qingning.eco:qn-client")).using(project(":")) } }`；`app/build.gradle.kts`：`implementation("com.qingning.eco:qn-client:0.1.0")`。
+2. `SessionStore` / `EndpointStore` 的 SharedPreferences 实现（参考 tv-app `data/PrefsStores.kt`）：会话表按 serverId 存 host/user/token/serverId/serverName/endpoints/currentUrl（密码不落盘），端点缓存表按 `ep:<serverId>` 存 `List<CachedEndpoint>`；旧版会话表一次性迁移。
+3. `QnRouter(store = PrefsEndpointStore(ctx), onPersist = { 写回会话 }, onServerChanged = { qn.clearToken() })` → `QnBackend(router)`；`FnBackend()` 同进程并存；`backend: MusicBackend` 按保存的 `record.backend` 或 `probeHealth(candidateBase(input))` 选择。
+4. 媒体通道（ExoPlayer OkHttpDataSource / Coil / 下载缓存）共用一个拦截器客户端：`MEDIA_HOST` 改写为 `qn.host`，青柠加 `Authorization: Bearer <qn.token>`、飞牛加 `Cookie: music-token=<fn.token>`。
+5. 曲库快照用 `LibraryCacheCodec`（键 `LibraryCacheCodec.keyOf(backendId, serverId, host)`），保存 / 清理时顺手删旧文件。
+6. `ConnectivityManager.NetworkCallback.onAvailable` 与 `Activity.onStart` 调 `qn.onNetworkChanged()`（后台协程，不阻塞）。
 
 ## 设计要点
 

@@ -162,12 +162,12 @@
 | --- | --- | --- | --- |
 | GET | `/api/v1/ping` | 公开 | 极简探针，`Cache-Control: no-store` → `{ ok: true, serverId, ts }`（约 76 字节）。客户端用它测往返时延并核对 serverId；带 CORS `*` |
 | GET | `/api/v1/network` | 公开 | `{ serverId, name, version, protocol: 1, tls, port, discoverPort, endpoints: [{ id, kind: "lan"\|"wan", url, label }], ping: "/api/v1/ping", features, ts }`。`endpoints` 为 LAN 端点在前、公网端点在后；`discoverPort=0` 表示发现关闭 |
-| GET | `/api/v1/network/settings` | 登录 | `{ name, customName, defaultName, publicUrl, customPublicUrl, defaultPublicUrl, learnedPublicUrl, discover, discoverPort, serverId }` |
+| GET | `/api/v1/network/settings` | 登录 | `{ name, customName, defaultName, publicUrl, customPublicUrl, defaultPublicUrl, learnedPublicUrl, learnedSeenAt, learnedHistory, discover, discoverPort, serverId }`；`learnedHistory` 为最近成功连接过的公网地址（最新在前、最多 5 条，仅登录可见） |
 | PUT | `/api/v1/network/settings` | 管理员 | 高级覆盖（界面不暴露）：body `{ name?, publicUrl?, discover? }`：显示名（≤40 字）、手动公网地址（`http(s)://host[:port]`，自动去尾斜杠/补协议，空串=回落到启动参数→自动学习值，带路径 400）、局域网发现开关；写 `data/net.json` 立即生效 |
 
 - **serverId**：`data/server_id`（首次启动生成的 32 位十六进制），同一份数据目录重启不变；客户端按它判断 LAN 与 WAN 是否为同一台服务端。
 - **UDP 局域网发现**：服务端监听 UDP `58309`（`--discover-port`，0 关闭；设置页 `discover=false` 时只静默应答）。客户端发送 `QN_DISCOVER_V1`（单播或 `255.255.255.255` 广播），服务端单播回 `{ qn: 1, type: "reply", ...同 /api/v1/network 字段 }`，≤1200 字节。
-- **公网地址自动学习（0.3.1）**：任何已鉴权请求（登录成功 / 有效 token，含普通用户）会把请求 `Host` 头 + 连接协议（TLS 由连接层注入 `x-qn-tls`，客户端伪造无效）作为公网端点候选写入 `data/net.json` 的 `observedUrl`。仅接受公网可见主机：排除 localhost、私网/回环/链路本地/CGNAT IP、无点主机名、`.local/.lan/.home/.internal/.arpa` 后缀；同一主机 https 不被 http 降级、已有域名不被裸 IP 覆盖；未登录请求不参与。生效顺序：手动 `publicUrl` > 启动参数 `--public-url` > `observedUrl`。Web 设置页不展示网络信息（0.3.2 起移除「网络与访问」卡片），调试请看 `GET /api/v1/network`。
+- **公网地址自动学习（0.3.1，0.3.3 增强换域名）**：任何已鉴权请求（登录成功 / 有效 token，含普通用户，含带 token 的 `/api/v1/network`）会把请求 `Host` 头 + 连接协议（TLS 由连接层注入 `x-qn-tls`，客户端伪造无效）作为公网端点候选写入 `data/net.json` 的 `observedUrl`；`observedSeenAt` 为最近一次确认可连通的时间（同一地址重复访问写盘节流 5 分钟）；换域名时新地址立即成为 `observedUrl`，旧地址进入 `observedHistory`（最新在前、去重、最多 5 条，不对外公布）。仅接受公网可见主机：排除 localhost、私网/回环/链路本地/CGNAT IP、无点主机名、`.local/.lan/.home/.internal/.arpa` 后缀；同一主机 https 不被 http 降级、已有域名不被裸 IP 覆盖；未登录请求不参与。生效顺序：手动 `publicUrl` > `--public-url` > `observedUrl`。Web 设置页不展示网络信息（0.3.2 起移除「网络与访问」卡片），调试请看 `GET /api/v1/network`（公开返回不含历史）。
 - **CORS**：所有 `/api/*` 响应带 `Access-Control-Allow-Origin: *`、允许 `Authorization, Content-Type, Range, If-None-Match`、暴露 `Content-Length, Content-Range, Accept-Ranges, ETag`；`OPTIONS` 预检返回 204。跨地址请求请用 `Authorization: Bearer`（Cookie 绑定主机名，换地址会失效）。
 - **启动参数**：`--public-url`（`QN_PUBLIC_URL`）、`--server-name`（`QN_SERVER_NAME`）、`--discover-port`（`QN_DISCOVER_PORT`，默认 58309）。
 - **设置页**：管理员设置页新增「网络与访问」卡片（serverId、显示名、公网地址、局域网发现开关、当前公布地址列表）。

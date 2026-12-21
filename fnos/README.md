@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.3.2`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.3.3`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,13 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.3.3 更新记录（2026-12-21）
+
+- **换域名 / 旧域名到期对策：始终记住最近可正常连接的网址**。用户在域名到期、换 DDNS 服务商等情况下换域名后，首次用新域名成功访问并登录（或带有效 token 访问任意接口，含带 token 的 `/api/v1/network`）时：`observedUrl` 立即替换为新域名（`https`/`http` 按实际连接协议），`/api/v1/network` 与 UDP 发现应答里的公网端点随之变为新域名，所有客户端下次刷新即切到新地址。
+- 新增 `data/net.json` 字段：`observedSeenAt`（最近一次确认该地址可连通的时间戳，同一地址重复访问写盘节流 5 分钟）、`observedHistory`（最近成功连接过的公网地址历史，最新在前、去重、最多 5 条）。旧域名不再作为端点公布，历史只在登录后的 `GET /api/v1/network/settings`（`learnedSeenAt` / `learnedHistory`）可见，公开接口与页面均不暴露。
+- 行为边界：过渡期内两个域名都能连时以「最近一次成功连通的地址」为准；旧域名被他人抢注时客户端应在发 token 前校验 `/api/v1/ping` 的 `serverId`（已写入 `docs/NETWORK.md` §2.9 客户端约定：端点缓存 lastOkAt、连续失败/30 天未成功剔除、以服务端端点列表为准刷新、serverId 不匹配一律不发凭证并删除端点）。
+- 测试：`scripts/network_test.py` 103 项（新增换域名 13 项：新域名立即生效、旧域名退历史且不再公布、历史去重/上限 5、带 token 访问 network 学习、未登录不覆盖、切回以最新连通为准、重启保留）；Rust 单测 18+1；`.hallmark/netui_probe.mjs` 7/7。
 
 ### 0.3.2 更新记录（2026-12-21）
 

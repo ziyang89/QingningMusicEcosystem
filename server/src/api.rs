@@ -102,8 +102,20 @@ async fn ping(State(st): State<AppState>) -> Response {
 }
 
 /// 网络信息（无需登录）：serverId、显示名、版本、全部可用端点（LAN 在前，公网在后）。
-/// 客户端只要连上任意一个已知地址，就能从这里拿到这台服务端的其余地址
-async fn network_info(State(st): State<AppState>) -> Response {
+/// 客户端只要连上任意一个已知地址，就能从这里拿到这台服务端的其余地址。
+/// 若请求带了有效登录凭证（Bearer / Cookie / ?token=），同样参与公网地址学习/刷新
+async fn network_info(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(tok) = token_from_headers(&headers, None) {
+        let ok = st
+            .db
+            .call(|c| c.query_row("SELECT 1 FROM sessions WHERE token = ?1", [&tok], |r| r.get::<_, i64>(0)).optional())
+            .ok()
+            .flatten()
+            .is_some();
+        if ok {
+            crate::network::observe_request(&st, &headers);
+        }
+    }
     no_store(Json(st.net.info_json()).into_response())
 }
 
@@ -117,6 +129,8 @@ fn net_settings_json(st: &AppState) -> JsonValue {
         "customPublicUrl": s.public_url,
         "defaultPublicUrl": st.net.default_public_url,
         "learnedPublicUrl": s.observed_url,
+        "learnedSeenAt": s.observed_seen_at,
+        "learnedHistory": s.observed_history,
         "discover": s.discover,
         "discoverPort": if st.net.discover_enabled() { st.net.discover_port } else { 0 },
         "serverId": st.net.server_id,

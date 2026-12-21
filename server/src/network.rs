@@ -40,13 +40,31 @@ pub struct NetSettings {
     /// 自动学习到的公网地址：外网客户端用 DDNS 域名登录/带凭证访问时从 Host 头记录（无需用户设置）
     #[serde(default)]
     pub observed_url: String,
+    /// 最近一次确认该公网地址可正常连接的时间（毫秒时间戳；已登录请求每次刷新，写盘节流 5 分钟）
+    #[serde(default)]
+    pub observed_seen_at: u64,
+    /// 最近成功连接过的公网地址历史（最新的在前，最多 5 条；换域名/域名到期后旧域名自动退位，仍留作排查）
+    #[serde(default)]
+    pub observed_history: Vec<String>,
 }
 
 impl Default for NetSettings {
     fn default() -> Self {
-        Self { name: String::new(), public_url: String::new(), discover: true, observed_url: String::new() }
+        Self {
+            name: String::new(),
+            public_url: String::new(),
+            discover: true,
+            observed_url: String::new(),
+            observed_seen_at: 0,
+            observed_history: Vec::new(),
+        }
     }
 }
+
+/// 公网地址历史最多保留条数
+const OBSERVED_HISTORY_MAX: usize = 5;
+/// observed_seen_at 写盘节流间隔（同一地址的已登录请求不必每次都写文件）
+const OBSERVED_TOUCH_MS: u64 = 300_000;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -257,8 +275,18 @@ impl NetState {
         }
         let scheme = if is_tls { "https" } else { "http" };
         let url = format!("{scheme}://{h}");
+        let now = now_ms();
         let mut s = self.settings.lock().unwrap_or_else(|e| e.into_inner());
         if s.observed_url == url {
+            // 同一地址再次被已登录客户端成功访问：刷新「最近可正常连接」时间（写盘节流）
+            if now.saturating_sub(s.observed_seen_at) >= OBSERVED_TOUCH_MS || s.observed_seen_at == 0 {
+                let old_at = s.observed_seen_at;
+                s.observed_seen_at = now;
+                if let Err(e) = save_settings(data_dir, &s) {
+                    tracing::debug!("刷新公网地址时间失败：{e}");
+                    s.observed_seen_at = old_at;
+                }
+            }
             return;
         }
         // 同一主机已学到 https 时，不因再次的明文访问降级回 http
@@ -274,13 +302,25 @@ impl NetState {
                 return;
             }
         }
-        let old = std::mem::replace(&mut s.observed_url, url.clone());
+        // 换域名（旧域名到期 / 换 DDNS 服务）：最新连上的地址立即生效，旧地址退到历史里（最多 5 条）
+        let prev_url = s.observed_url.clone();
+        let prev_at = s.observed_seen_at;
+        let prev_hist = s.observed_history.clone();
+        if !prev_url.is_empty() {
+            s.observed_history.retain(|x| x != &prev_url && x != &url);
+            s.observed_history.insert(0, prev_url.clone());
+            s.observed_history.truncate(OBSERVED_HISTORY_MAX);
+        }
+        s.observed_url = url.clone();
+        s.observed_seen_at = now;
         if let Err(e) = save_settings(data_dir, &s) {
             tracing::debug!("学习公网地址写入失败：{e}");
-            s.observed_url = old;
+            s.observed_url = prev_url;
+            s.observed_seen_at = prev_at;
+            s.observed_history = prev_hist;
             return;
         }
-        tracing::info!("已自动记住公网地址：{}（来自已登录客户端的 Host，无需手动设置）", url);
+        tracing::info!("已自动记住公网地址：{}（来自已登录客户端的 Host，无需手动设置；旧地址保留在历史中）", url);
     }
 
     pub fn discover_enabled(&self) -> bool {
@@ -554,10 +594,42 @@ mod tests {
         assert_eq!(net.settings().observed_url, "https://nas.zhutihome.cn:58300");
         net.learn_host(&dir, "music.example.com:58300", false);
         assert_eq!(net.settings().observed_url, "http://music.example.com:58300");
-        // 持久化：同一数据目录再建 NetState 仍记得
+        // 换域名（旧域名到期）：最新连上的地址生效，旧地址进历史（最新在前、去重）
+        net.learn_host(&dir, "new-ddns.example.org:58300", true);
+        {
+            let s = net.settings();
+            assert_eq!(s.observed_url, "https://new-ddns.example.org:58300");
+            assert!(s.observed_seen_at > 0);
+            assert_eq!(
+                s.observed_history,
+                vec![
+                    "http://music.example.com:58300".to_string(),
+                    "https://nas.zhutihome.cn:58300".to_string(),
+                ]
+            );
+        }
+        assert!(net.endpoints().iter().any(|e| e.kind == "wan" && e.url == "https://new-ddns.example.org:58300"));
+        assert!(!net.endpoints().iter().any(|e| e.kind == "wan" && e.url.contains("music.example.com")), "旧域名不再作为端点公布");
+        // 切回旧域名：最新地址跟着变，历史去重且不重复
+        net.learn_host(&dir, "music.example.com:58300", true);
+        {
+            let s = net.settings();
+            assert_eq!(s.observed_url, "https://music.example.com:58300");
+            assert_eq!(s.observed_history[0], "https://new-ddns.example.org:58300");
+            assert_eq!(s.observed_history.iter().filter(|x| x.contains("music.example.com")).count(), 1);
+        }
+        // 历史最多 5 条
+        for i in 0..7 {
+            net.learn_host(&dir, &format!("d{i}.example.net:58300"), true);
+        }
+        assert_eq!(net.settings().observed_history.len(), OBSERVED_HISTORY_MAX);
+        // 持久化：同一数据目录再建 NetState 仍记得最新地址/时间/历史
         let again = NetState::new(&dir, 58300, Some("测试"), None, 0);
-        assert_eq!(again.settings().observed_url, "http://music.example.com:58300");
-        assert_eq!(again.public_url(), "http://music.example.com:58300");
+        let g = again.settings();
+        assert_eq!(g.observed_url, "https://d6.example.net:58300");
+        assert!(g.observed_seen_at > 0);
+        assert_eq!(g.observed_history.len(), OBSERVED_HISTORY_MAX);
+        assert_eq!(again.public_url(), "https://d6.example.net:58300");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

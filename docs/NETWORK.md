@@ -20,7 +20,7 @@
 | `serverId` | `data/server_id`（首次启动生成，32 位十六进制） | 服务端的稳定身份。重装应用只要保留数据目录就不变；客户端用它确认「LAN 地址」和「WAN 地址」背后是同一台服务端，也用于多服务端切换 |
 | `GET /api/v1/ping` | 免登录，响应约 76 字节 | `{ ok, serverId, ts }`，`Cache-Control: no-store`。**只用来测往返时延 + 核对 serverId**，不查库不读盘 |
 | `GET /api/v1/network` | 免登录，`no-store` | `{ serverId, name, version, protocol, tls, port, discoverPort, endpoints[], ping, features[], ts }`；`endpoints` 里 **LAN 在前、WAN 在后**，客户端连上任一地址即可拿到全部地址 |
-| 公网地址自动学习 | `data/net.json` 的 `observedUrl` | 任何**已通过鉴权**的请求（登录成功 / 带有效 token），取其 `Host` 头 + 连接协议（TLS→`https`，否则 `http`）：仅当主机是公网可见的（排除 localhost、私网/回环/CGNAT/链路本地 IP、无点主机名、`.local/.lan/.home/.internal` 等后缀），记为该服务端的公网端点。同一主机已学到 https 不会被明文访问降级为 http；已有域名端点时不被裸 IP 覆盖；未登录请求不参与（防公网扫描器伪造 Host） |
+| 公网地址自动学习 | `data/net.json` 的 `observedUrl` / `observedSeenAt` / `observedHistory` | 任何**已通过鉴权**的请求（登录成功 / 带有效 token，含带 token 的 `/api/v1/network`），取其 `Host` 头 + 连接协议（TLS→`https`，否则 `http`）：仅当主机是公网可见的（排除 localhost、私网/回环/CGNAT/链路本地 IP、无点主机名、`.local/.lan/.home/.internal` 等后缀），记为该服务端**最新的**公网端点。**换域名时新地址立即生效，旧地址退入 `observedHistory`（最新在前、去重、最多 5 条）不再作为端点公布**；`observedSeenAt` 记录最近一次确认可连通的时间（同一地址重复访问时写盘节流 5 分钟）。同一主机已学到 https 不会被明文访问降级为 http；已有域名端点时不被裸 IP 覆盖；未登录请求不参与（防公网扫描器伪造 Host） |
 | `PUT /api/v1/network/settings` | 管理员 | 高级覆盖（界面不暴露）：显示名 `name`、手动公网地址 `publicUrl`（优先于自动学习值；空串=回落启动参数→学习值）、`discover` 开关；写入 `data/net.json` 立即生效 |
 | `GET /api/v1/network/settings` | 登录 | 当前生效值 + 自定义值 + 默认值 + `learnedPublicUrl`（自动学到的公网地址） |
 | UDP 局域网发现 | 默认 UDP `58309`（`--discover-port`，0=关） | 向该端口发 `QN_DISCOVER_V1`（可单播指定 IP，也可 `255.255.255.255` 广播），服务端单播回 JSON：`{ qn:1, type:"reply", serverId, name, version, port, endpoints, ts }`，≤1200 字节 |
@@ -146,6 +146,22 @@ suspend fun probe(ep: Endpoint, expectServerId: String): Probe? {
 
 > 边界：服务端只有在**被外网用域名成功连上并鉴权**之后才知道自己的公网地址。若端口映射/防火墙有问题导致外网从来没连上过，`/api/v1/network` 只有局域网端点，需先排查外网可达性；这种情况无法靠服务端「猜」出自己的 DDNS 域名。
 
+### 2.9 域名更换 / 旧域名到期（保持「最近可正常连接的网址」最新）
+
+**服务端（已实现）**
+
+- 用户换了 DDNS 域名（旧域名到期、换服务商、换二级域名）：第一次用新域名成功访问并登录（或带着有效 token 访问）时，`Host` 是新域名 → `observedUrl` **立即替换为新域名**，旧域名退入 `observedHistory`（最多 5 条，只留档不再公布）；`/api/v1/network`、UDP 发现应答里的 `wan` 端点随之变成新域名，所有客户端下次拉取/连接即切到新地址。
+- 两个域名同时可用（过渡期）时以**最近一次成功连通的地址**为准；每次已鉴权访问都会刷新 `observedSeenAt`，「最近可正常连接」始终是最新事实。
+- 历史与时间只在登录后的 `GET /api/v1/network/settings` 里返回（`learnedHistory` / `learnedSeenAt`），公开接口只给当前最新的端点，不广播过期域名。
+
+**客户端约定（P4 Android 照此实现）**
+
+1. 每个 `serverId` 持久化端点缓存：`[{ url, kind, lastOkAt, failCount }]`。每次 `/api/v1/ping` 成功（serverId 一致）刷新 `lastOkAt`、清零 `failCount`；失败累加，连续 2 次失败或超过 30 天未成功即从缓存剔除（「保持最新」）。
+2. 每次连接成功后拉 `GET /api/v1/network`，**以服务端返回的端点列表为准**刷新 WAN 端点：服务端已换成新域名时，旧域名端点自然被替换；本地缓存的旧域名不会因为「曾经能用」而长期保留。
+3. 旧域名过期（DNS 解析失败 / 连接超时 / 证书错误）→ 该候选探测失败，按 2.4 自动切到其他候选（LAN 或缓存里仍有效的地址）；用户重新输入新域名后一次登录成功即恢复，并把新域名并入缓存。
+4. **安全**：探测 `/api/v1/ping` 返回的 `serverId` 不匹配时，**绝不能**把 Bearer token 发给该地址，并立即从缓存删除该端点——旧域名到期后被他人抢注时，客户端不会把登录凭证送给抢注者（HTTPS 证书报错也会拦住；LAN 的 http 端点同样靠 serverId 校验）。
+5. 端点缓存只是加速与兜底：任何一次 `/api/v1/network` 成功返回后都以服务端为准，本地不保留不在服务端列表里的 WAN 地址。
+
 ## 3. 场景推演
 
 | 场景 | 探测结果 | 选择 |
@@ -157,6 +173,7 @@ suspend fun probe(ep: Endpoint, expectServerId: String): Probe? {
 | NAS 的 IPv6 在局域网不可达（部分路由器不发前缀） | IPv4 LAN ✓，IPv6 LAN ✗ | IPv4 LAN |
 | 连到别人家 Wi-Fi，对方也有青柠音乐 | 发现应答的 serverId 不同 / 未配置 → 不作为候选 | 自己的 WAN |
 | 公网端口映射挂了，人在外面 | LAN 超时，WAN 超时 | 报「无法连接」，提示检查地址/DNS；保留上次配置不丢 |
+| 旧域名到期，换新 DDNS 域名 | 新域名首次登录成功 → 服务端立刻换到新域名并留档旧域名；客户端以 `/api/v1/network` 为准剔除旧域名 | 新域名；若旧域名被抢注，ping 的 serverId 不匹配 → 拒绝且不发 token |
 
 ## 4. 安全与限制
 
@@ -173,4 +190,4 @@ suspend fun probe(ep: Endpoint, expectServerId: String): Probe? {
 - Web 端运行时跨地址回退：服务端 CORS 已就绪、token 已在 localStorage，但页面自身从哪个地址加载就固定在那个源；页面加载后若该地址失联，可按第 2 节用 `fetch(其他端点 + /api/v1/ping)` 探测并切换（尚未在前端接线）。
 - `/api/v1/network` 对未登录请求也返回局域网 IP 与已学到的公网域名：如需收紧可改为仅对私网来源或已登录请求返回端点明细。
 - 设置页不提供网络卡片（0.3.2 起移除）；`PUT /api/v1/network/settings` 只作为高级覆盖保留。
-- 自动学习目前记「最近一次已登录访问的公网主机」这一个值，不做多域名轮询。
+- 自动学习对外只公布「最近一次已登录/已鉴权访问成功的公网地址」一个值；历史（最多 5 条）只在需要登录的 `/api/v1/network/settings` 里可见，方便排查换域名过程。

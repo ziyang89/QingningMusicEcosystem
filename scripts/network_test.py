@@ -168,7 +168,7 @@ def main():
         net = net or {}
         check("network.serverId 与 ping 一致", net.get("serverId") == sid)
         check("network.name 来自 --server-name", net.get("name") == "测试NAS", str(net.get("name")))
-        check("network.version = 0.3.2", net.get("version") == "0.3.2", str(net.get("version")))
+        check("network.version = 0.3.3", net.get("version") == "0.3.3", str(net.get("version")))
         check("network.protocol = 1", net.get("protocol") == 1)
         check("network.port = 监听端口", net.get("port") == port, str(net.get("port")))
         check("network.tls 默认 false", net.get("tls") is False)
@@ -366,6 +366,50 @@ def main():
         check("重启后 learnedPublicUrl 保留", st == 200 and g4["data"].get("learnedPublicUrl") == "http://music.example.com:58300", f"{st} {g4}")
         st, _, n5 = http(base, "GET", "/api/v1/network")
         check("重启后仍只有端点列表无重复", len([e for e in n5["endpoints"] if e["kind"] == "wan"]) == 1)
+
+        # ---------------- 域名更换 / 旧域名到期：记住最近可正常连接的网址 ----------------
+        print("== 域名更换 / 旧域名到期：最新可连接地址生效、旧地址退位留档 ==")
+        st, _ = raw_req("GET", "/api/v1/me", "newddns.example.org:58300", token=tok2)
+        check("新域名（已登录）请求成功", st == 200, str(st))
+        st, _, g5 = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        d5 = g5["data"]
+        check("最新公网地址立即切到新域名", d5.get("learnedPublicUrl") == "http://newddns.example.org:58300" and d5.get("publicUrl") == "http://newddns.example.org:58300", d5)
+        check("旧域名退到历史（最新在前）", (d5.get("learnedHistory") or [None])[0] == "http://music.example.com:58300", d5.get("learnedHistory"))
+        check("记录最近连通时间 learnedSeenAt > 0", isinstance(d5.get("learnedSeenAt"), int) and d5["learnedSeenAt"] > 0, d5.get("learnedSeenAt"))
+        st, _, n6 = http(base, "GET", "/api/v1/network")
+        check("端点只公布最新域名（旧域名不再出现）", [e["url"] for e in n6["endpoints"] if e["kind"] == "wan"] == ["http://newddns.example.org:58300"], n6["endpoints"])
+        check("公开 /api/v1/network 不暴露历史列表", "learnedHistory" not in n6 and "observedHistory" not in n6)
+
+        # 带 token 访问 /api/v1/network 也参与学习
+        raw_req("GET", "/api/v1/network", "api-ddns.example.org:58300", token=tok2)
+        st, _, g6 = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        check("带 token 访问 /api/v1/network 的 Host 也被学习", g6["data"].get("learnedPublicUrl") == "http://api-ddns.example.org:58300", g6["data"].get("learnedPublicUrl"))
+        raw_req("GET", "/api/v1/network", "anon.example.org:58300", None)
+        st, _, g7 = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        check("未登录 /api/v1/network 不覆盖已学地址", g7["data"].get("learnedPublicUrl") == "http://api-ddns.example.org:58300", g7["data"].get("learnedPublicUrl"))
+
+        # 以最近一次成功连接为准：再通过 newddns 连通 → 最新回到 newddns，历史去重最新在前
+        raw_req("GET", "/api/v1/me", "newddns.example.org:58300", token=tok2)
+        st, _, g8 = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        d8 = g8["data"]
+        check("再次通过某域名连通后最新地址随之更新", d8.get("learnedPublicUrl") == "http://newddns.example.org:58300", d8.get("learnedPublicUrl"))
+        hist = d8.get("learnedHistory") or []
+        check("历史去重、最新在前、最多 5 条", bool(hist) and hist[0] == "http://api-ddns.example.org:58300" and len(hist) == len(set(hist)) and len(hist) <= 5, hist)
+
+        # 重启后最新地址/历史/时间保留
+        srv.stop()
+        srv4 = Server(a.bin, data_dir, port, disc_port)
+        check("重启（验证换域名记录持久化）", srv4.start())
+        srv = srv4
+        st, _, g9 = http(base, "GET", "/api/v1/network/settings", token=tok2)
+        d9 = g9["data"]
+        check(
+            "重启后最新域名/历史/时间保留",
+            d9.get("learnedPublicUrl") == "http://newddns.example.org:58300" and (d9.get("learnedHistory") or [None])[0] == "http://api-ddns.example.org:58300" and d9.get("learnedSeenAt", 0) > 0,
+            d9,
+        )
+        st, _, n7 = http(base, "GET", "/api/v1/network")
+        check("重启后端点仍只公布最新域名", [e["url"] for e in n7["endpoints"] if e["kind"] == "wan"] == ["http://newddns.example.org:58300"], n7["endpoints"])
     finally:
         srv.stop()
         shutil.rmtree(data_dir, ignore_errors=True)

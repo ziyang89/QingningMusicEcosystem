@@ -107,3 +107,83 @@ fun paletteOf(key: String): Int {
     val h = key.hashCode()
     return ((h % 8) + 8) % 8
 }
+
+// ---------------------------------------------------------------- 小爱音箱流转（服务端代理米家音箱）
+
+/** 小爱音箱占用锁（`/api/v1/cast/status` 的 castLock）：同一时间只允许一个用户推流 */
+@Serializable
+data class CastLock(
+    val busy: Boolean = false,
+    val mine: Boolean = false,
+    val name: String = "",
+    val sinceMs: Long = 0L,
+    val canForce: Boolean = false,
+)
+
+/** 最近一次流转记录（lastCast） */
+@Serializable
+data class CastLast(
+    val trackId: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val format: String = "",
+    val token: String = "",
+    val url: String = "",
+    /** 推流时间（毫秒时间戳） */
+    val startedAt: Long = 0L,
+    val durationMs: Long = 0L,
+    /** 暂停时音箱不听话已停流（恢复由服务端按 pausedMs 重推续播片段） */
+    val halted: Boolean = false,
+    val softPaused: Boolean = false,
+    val pausedMs: Long = 0L,
+    val offsetMs: Long = 0L,
+)
+
+/** 音箱实时播放状态（status 0 停 / 1 播 / 2 暂停 / 3 空闲） */
+@Serializable
+data class CastStatusInfo(
+    val status: Int = 0,
+    val playing: Boolean = false,
+    val volume: Int = -1,
+    val audioId: String = "",
+    val isOurs: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+)
+
+/** `GET /api/v1/cast/status`：本地快照（不访问小米云端） */
+@Serializable
+data class CastState(
+    val configured: Boolean = false,
+    val loggedIn: Boolean = false,
+    val loginMode: String = "",
+    val account: String = "",
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val deviceModel: String = "",
+    val volumeFloor: Int = 12,
+    val castBaseOverride: String = "",
+    val castBase: String = "",
+    val lastCast: CastLast? = null,
+    val status: CastStatusInfo? = null,
+    val castLock: CastLock = CastLock(),
+)
+
+/** `GET /api/v1/cast/live`：实时探测音箱 */
+@Serializable
+data class CastLive(
+    val status: CastStatusInfo = CastStatusInfo(),
+    val lastCast: CastLast? = null,
+)
+
+/** `POST /api/v1/cast/play` 的返回 */
+@Serializable
+data class CastPushResult(
+    val ok: Boolean = false,
+    val url: String = "",
+    val format: String = "",
+    val transcode: Boolean = false,
+    val deviceName: String = "",
+    val lastCast: CastLast? = null,
+    val status: CastStatusInfo? = null,
+)

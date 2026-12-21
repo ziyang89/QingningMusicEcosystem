@@ -17,11 +17,12 @@
 | 转码策略 | `TranscodePolicy.kt` | ✅ 直放格式集合；ALAC/APE/WavPack/DSD/Musepack → `flac → mp3 320 → mp3 128` 逐级降级；`transcodeUrl()` |
 | 曲库快照 | `LibraryCache.kt`（`LibraryCacheCodec`） | ✅ 版本化 JSON 快照（`VERSION=1`）；键 = `qn:<serverId>`（端点切换不失效）；写临时文件再改名；版本 / 键 / 数量校验 |
 | 会话存储 | `SessionStore.kt` | ✅ 接口 + `InMemorySessionStore`；**Android 端用 EncryptedSharedPreferences / DataStore 实现接口**（密码永不落盘） |
-| 单元测试 | `src/test/...` | ✅ 48 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、UDP 合并、换域名、换服务端检测、端点失效重选重试、登录顺序（换服务端不误清 token）、错误码映射、拼音 `q` 透传、媒体域名改写、快照版本与键校验 |
+| 小爱音箱流转 | `Models.kt` / `QnBackend.kt` | ✅ `CastState / CastLive / CastPushResult / CastLast / CastStatusInfo / CastLock` 模型 + `castStatus / castLive / castPlay / castPause / castResume / castStop`（`/api/v1/cast/*`；409 占用冲突映射为 `ErrorKind.Conflict` 并原样带回占用者文案） |
+| 单元测试 | `src/test/...` | ✅ 49 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、UDP 合并、换域名、换服务端检测、端点失效重选重试、登录顺序（换服务端不误清新 token）、错误码映射、拼音 `q` 透传、媒体域名改写、小爱流转（状态/实时/推送/冲突/控制）、快照版本与键校验 |
 
 **下一步（M2 剩余）**：平板端 → 车机端，照抄 tv-app 1.8.0 的接入方式（见下）。
 
-### Android 接入参考（tv-app 1.8.1 / pad-app 1.0.4 已落地）
+### Android 接入参考（tv-app 1.8.1 / pad-app 1.0.5 已落地）
 
 1. `settings.gradle.kts`：`includeBuild("…/orange-music/clients/android/qn-client") { dependencySubstitution { substitute(module("com.qingning.eco:qn-client")).using(project(":")) } }`；`app/build.gradle.kts`：`implementation("com.qingning.eco:qn-client:0.1.0")`。
 2. `SessionStore` / `EndpointStore` 的 SharedPreferences 实现（参考 tv-app `data/PrefsStores.kt`）：会话表按 serverId 存 host/user/token/serverId/serverName/endpoints/currentUrl（密码不落盘），端点缓存表按 `ep:<serverId>` 存 `List<CachedEndpoint>`；旧版会话表一次性迁移。
@@ -60,7 +61,7 @@ clients/android/qn-client/
 
 ```bash
 cd clients/android/qn-client
-./gradlew test          # 48 项 JVM 单测（MockWebServer，不需要 Android SDK / 模拟器）
+./gradlew test          # 49 项 JVM 单测（MockWebServer，不需要 Android SDK / 模拟器）
 ./gradlew build         # 编译 + 打包 jar
 ```
 

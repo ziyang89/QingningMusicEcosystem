@@ -245,6 +245,37 @@ class QnBackend(
         return true
     }
 
+    // ---------------------------------------------------------------- 小爱音箱流转（服务端代理米家音箱）
+
+    /** `GET /api/v1/cast/status`：本地快照（小米账号 / 音箱 / 占用锁 / 最近流转；不访问小米云端） */
+    suspend fun castStatus(): CastState =
+        QnJson.decodeFromJsonElement(CastState.serializer(), request("GET", "/api/v1/cast/status"))
+
+    /** `GET /api/v1/cast/live`：实时探测音箱（流转模式下约 1 秒一次；占用者调用同时续占用心跳） */
+    suspend fun castLive(): CastLive =
+        QnJson.decodeFromJsonElement(CastLive.serializer(), request("GET", "/api/v1/cast/live"))
+
+    /** `POST /api/v1/cast/play`：把曲库里的某首推给小爱音箱（被其他用户占用 → 409 Conflict） */
+    suspend fun castPlay(trackId: String): CastPushResult {
+        val body = buildJsonObject { put("trackId", trackId) }
+        return QnJson.decodeFromJsonElement(CastPushResult.serializer(), request("POST", "/api/v1/cast/play", body))
+    }
+
+    /** `POST /api/v1/cast/pause`：暂停音箱 */
+    suspend fun castPause(): CastStatusInfo = castControl("pause")
+
+    /** `POST /api/v1/cast/resume`：继续播放（服务端会按暂停位置重推续播片段） */
+    suspend fun castResume(): CastStatusInfo = castControl("resume")
+
+    /** `POST /api/v1/cast/stop`：停止并释放占用（取消推送 / 管理员强制结束） */
+    suspend fun castStop(): CastStatusInfo = castControl("stop")
+
+    private suspend fun castControl(op: String): CastStatusInfo {
+        val data = request("POST", "/api/v1/cast/$op")
+        val st = data["status"] ?: return CastStatusInfo()
+        return QnJson.decodeFromJsonElement(CastStatusInfo.serializer(), st)
+    }
+
     // ---------------------------------------------------------------- 请求层
 
     /** 发请求拿 `data` 对象（业务失败抛 [QnException]）；GET 网络层失败自动重选端点并重试一次 */

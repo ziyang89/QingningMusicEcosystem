@@ -16,7 +16,7 @@
 | 飞牛包 `fnos/` | ✅ | `com.qingning.music` x86_64 `.fpk`（musl 静态二进制，开发者证书签名），数据目录 `qingningmusic` |
 | 文档 | ✅ | `docs/API.md`（接口契约）、`docs/NETWORK.md`（客户端选路规范与伪代码）、`fnos/README.md`（逐版本更新记录） |
 | 测试 | ✅ | Rust 单测 18+1；`smoke_test.py` 51、`accounts_test.py` 53、`network_test.py` 103；流转接口 160、界面 70、占用锁 13、设置页探针 7 |
-| 客户端 | ⏳ 进行中 | **TV 1.8.1 / 平板 1.0.4 已接入 `qn-client`**（单后端 = 青柠服务端，多地址选路 + 端点缓存；已移除飞牛 NAS 双后端；`dist/FnMusicTV-1.8.1-release.apk`、`dist/FnMusicHD-1.0.4-release.apk`，HK1 Box 与平板实测通过）；车机 0.9.x 仍是旧版飞牛单后端，待按同一套方式接入 |
+| 客户端 | ⏳ 进行中 | **TV 1.8.1 / 平板 1.0.5 已接入 `qn-client`**（单后端 = 青柠服务端，多地址选路 + 端点缓存；已移除飞牛 NAS 双后端；平板 1.0.5 新增**小爱音箱流转**；`dist/FnMusicTV-1.8.1-release.apk`、`dist/FnMusicHD-1.0.5-release.apk`，HK1 Box 与平板实测通过）；车机 0.9.x 仍是旧版飞牛单后端，待按同一套方式接入 |
 
 **明确不做**：HLS 转码会话（客户端统一走 `/api/v1/transcode/{id}` progressive 直链 + `Range` 原始流）；不依赖 Cookie（统一 `Authorization: Bearer`，媒体由客户端拦截器/`?token=` 附带）。
 
@@ -101,7 +101,7 @@
 
 目标：**最小改动**让现有 Kotlin 工程连上青柠服务端并功能对齐。**决策（2026-12-21）：移除飞牛 NAS 后端，只保留青柠服务端单后端**（代码更简单、少一套维护面）。
 
-**2.1 共享 Kotlin 模块 `qn-client`（纯 JVM Kotlin 库 `clients/android/qn-client`，2–3 天）——已完成（2026-12-21，48 项单测，单后端）**
+**2.1 共享 Kotlin 模块 `qn-client`（纯 JVM Kotlin 库 `clients/android/qn-client`，2–3 天）——已完成（2026-12-21，49 项单测，单后端，含小爱流转接口）**
 
 - [x] `MusicBackend` 接口（登录/曲库/搜索/歌词/收藏/历史/媒体地址/转码/封面）。
 - [x] `QnBackend`：`/api/v1/*` 全量对接；Bearer token；媒体 URL 用虚拟域名 + OkHttp 拦截器改写（选路切换后无需重建 Track）；`transcodePlayUrl` 返回 progressive 直链。
@@ -109,7 +109,7 @@
 - [x] `QnRouter`：`/api/v1/ping` 并行探测（LAN 700ms / WAN 2500ms）、serverId 校验、RTT + 公网惩罚 40ms 评分、LAN 优先、30%/5ms 迟滞、10s 冷却、60s 缓存；`/api/v1/network` 展开端点；UDP 58309 发现；失败重试一次；按 `serverId` 持久化端点缓存（连续 2 次失败 / 30 天未用剔除）；**serverId 不匹配绝不发 token**。（`ConnectivityManager` 回调由各端壳接入 `onNetworkChanged()`）
 - [x] `SessionStore`：接口 + `InMemorySessionStore`（token 按 serverId 存、密码不落盘）；Android 侧 SharedPreferences/DataStore 实现随 tv-app 接入时补。
 - [x] `LibraryCacheCodec`：快照 key = `qn:<serverId>`（不随端点切换失效）；版本化 JSON（`VERSION=1`）；临时文件写入再改名。
-- [x] 单元测试 48 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、serverId 校验、换域名/换服务端、失败重选重试、登录顺序（换服务端不误清新 token）、转码档位、错误映射、拼音 `q` 透传、媒体域名改写、快照校验。CI 新增 `client` job。
+- [x] 单元测试 49 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、serverId 校验、换域名/换服务端、失败重选重试、登录顺序（换服务端不误清新 token）、转码档位、错误映射、拼音 `q` 透传、媒体域名改写、小爱流转（状态/实时/推送/冲突/控制）、快照校验。CI 新增 `client` job。
 
 **2.2 TV 端（基准端，3–4 天）——已完成（2026-12-21，TV 1.8.0，`includeBuild` 接入 `qn-client`，单后端）**
 
@@ -121,7 +121,7 @@
 
 **接入要点（平板 / 车机照抄）**：`settings.gradle.kts` `includeBuild` + `dependencySubstitution` → `PrefsSessionStore` / `PrefsEndpointStore`（SharedPreferences，按 `serverId` 分键）→ `QnRouter(onPersist, onServerChanged)` + `QnBackend`（单后端）→ 媒体客户端拦截器读 `LibraryRepository.mediaBase` / `authToken` → `ConnectivityManager` 回调与 `onStart` 调 `onNetworkChanged()` → 曲库快照用 `LibraryCacheCodec`。
 
-**2.3 平板端（2–3 天）——已完成（2026-12-21，HD 1.0.4，`includeBuild` 接入 `qn-client`，单后端）**
+**2.3 平板端（2–3 天）——已完成（2026-12-21，HD 1.0.4 接入 → 1.0.5 新增小爱音箱流转）**
 
 - [x] Gradle：`settings.gradle.kts` `includeBuild("../orange-music/clients/android/qn-client")` + `dependencySubstitution`；`app/build.gradle.kts` 加 `com.qingning.eco:qn-client:0.1.0`。
 - [x] 会话 / 端点存储：`data/PrefsStores.kt`（`PrefsSessionStore` 表 `qn_session` + `PrefsEndpointStore` 表 `qn_endpoints` 按 `ep:<serverId>` 分键）；旧版 `fncar` 表是飞牛会话，不迁移（首次从连接页登录青柠服务端）。
@@ -129,6 +129,9 @@
 - [x] 媒体通道：`Net.insecureClient` 拦截器改为读 `LibraryRepository.mediaBase` / `authToken`（虚拟域名改写 + Bearer）；`PlaybackBridge` 转码地址改 `LibraryRepository.transcodePlayUrl(t.id)`，去掉 HLS MIME 与 10 秒心跳（progressive 无会话）。
 - [x] 生命周期：`FnHdApp` 注册 `ConnectivityManager.NetworkCallback`、`MainActivity.onStart` 调 `LibraryRepository.onNetworkChanged()`。
 - [x] 文案：连接页「连接青柠音乐」（58300 / 支持 http+https）、设置页显示服务端名 + `局域网直连` / `公网连接`、首页「DONGGUA 已连接」；`disconnect()` 增加 `PlaybackBridge.stopAndClear()`（断开即停播清队列，避免重连接回报错状态的旧队列；**TV 1.8.1 同步补上此修复**）。
+- [x] **小爱音箱流转（1.0.5）**：左栏标签行（歌手 / 格式之后）与播放页选项胶囊行（整行居中）各加一个「流转到小爱」胶囊（流转中显示「小爱播放中 / 小爱已暂停」，薄荷色）；点击打开流转弹层（目标音箱 / 型号 / 当前曲 / 推送到小爱音箱 · 当前曲目 / 取消推送 · 回到本机播放 / 占用者提示 / 未绑定引导）；流转模式本机静音，播放/暂停/上下首/进度都走服务端 `/api/v1/cast/*` 与小爱音箱同步（约 1 秒轮询 `/cast/live`，位置锚定 + 本地时钟推进，自然播完按播放模式自动推下一首，音箱播别的内容 / 被管理员结束 / 连接失败自动退回本机续播；流转时进度条不支持拖动，给 Toast 提示并回弹）；`qn-client` 新增 `CastState / CastLive / CastPushResult / CastLast / CastStatusInfo / CastLock` 模型与 `castStatus / castLive / castPlay / castPause / castResume / castStop`（49 项单测）；`disconnect()` 顺手取消推送释放占用。
+- [x] 顺带修复：① 断开连接后重连会接回报错状态的旧队列 → `PlaybackBridge.stopAndClear()`（TV 1.8.1 同步）；② 重建队列时第 0 首（如 ALAC）先报错会劫持当前曲 → 刚下发切歌指令 800ms 内忽略非当前项的报错；③ 三端播放服务数据源改 `DefaultDataSource.Factory(this, OkHttpDataSource.Factory(...))`——此前直接用 OkHttpDataSource 不认 `file://`，自动缓存命中的曲目播放失败再降级转码（顺带暴露）。
+- [x] 小爱流转联调（模拟小米云端 `mock_xiaomi.mjs` + 3 首 90 秒长曲）：打开弹层（客厅小爱 L17A）→ 推送成功（本机暂停、音箱 status=1 位置推进、胶囊「小爱播放中」）→ 暂停（音箱 status=2 位置冻结、胶囊「小爱已暂停」）→ 继续 → 下一首（推新曲）→ 90 秒自然播完自动推下一首 → 播放页胶囊行居中与弹层「正在播放」→ 取消推送（音箱停流、本机从音箱当前进度续播 17.3s→20.0s）→ 流转中拖进度条提示「小爱音箱播放时暂不支持拖动进度」并回弹。
 - [x] 回归（平板 `fa705e3e`，Android 13，本机 dev server + `adb reverse`，2026-12-21 深夜）：全新安装停在连接页 → 手输 `127.0.0.1:58300` / admin / test1234 登录 → 首页「DONGGUA 已连接 · 6 首」+ 自动开播 → ALAC 自动降级 progressive 转码（flac/320）播放 → 设置页「DONGGUA · http://127.0.0.1:58300 · admin · 已连接 · 局域网直连 · 版本 1.0.4」→ 断开（token 清空、快照删除、回连接页且地址账号预填）→ 错密码提示「用户名或密码错误」→ 正确密码重连后新队列正常播放 → 冷重启恢复会话 + 快照 0ms → 输入非青柠端口 5667 提示「未找到青柠音乐服务端（请检查地址与端口，默认 58300）」→ 连真实 NAS `192.168.5.6:58300` 探测通过并回传「用户名或密码错误」。
 
 **2.4 车机端（3–4 天）**：同 TV 项 + 方向盘媒体键（`CarKeyRouter`/`MediaKeyHandler`）、驾驶模式、通知栏/蓝牙封面、熄火断连恢复。
@@ -197,11 +200,20 @@ QingningMusicEcosystem/
 - TV 端先做（测试设备 HK1 Box / 平板在手，迭代最快）；随后平板（横屏/沉浸歌词）；车机（方向盘键、驾驶模式、车机通知）。
 - 验收：启动到首屏（有快照）< 1.5s；5000 首全量刷新 < 3s；PSS 不高于旧版 +10%；端点切换 < 1s；无 JNI/NDK 崩溃（集成 crash 捕获到本地日志）；杀进程恢复队列与进度。
 
+### 小爱音箱流转（跨端能力，2026-12-21 定）
+
+> **用户决策：未来小爱音箱流转主要做平板端、手机端、Windows 桌面端**；TV 端与车机端不做（或后置）。
+
+- **平板端**：✅ 已落地（HD 1.0.5）：左栏标签行 + 播放页选项胶囊行两个入口；流转弹层推送 / 取消 / 占用提示；流转模式本机静音，播放控制与进度跟音箱同步、自动续播。
+- **手机端（M4）**：竖屏播放页 / 迷你播放条入口 + 底部弹层，交互与平板一致；复用 `qn-client`（Android）`castStatus / castLive / castPlay / castPause / castResume / castStop`。
+- **Windows 端（M5）**：播放页 / 迷你播放条 / 托盘菜单入口 + 弹层；`qn-core` 提供同一组 `cast_*` 封装（Rust），界面复用同一套交互。
+- **服务端**：绑定小米账号与选择音箱仍在网页端「设置 → 小爱音箱」完成（管理操作仅管理员）；客户端只做推送与控制（占用锁 `/cast/status`、实时 `/cast/live`、`/cast/play|pause|resume|stop`）。
+
 ### M4 手机端（5–8 天）
 
 - 竖屏 Compose：底部导航（首页 / 音乐库 / 搜索 / 我的）+ 迷你播放条 + 全屏播放页（封面旋转、歌词、队列、音质信息）。
 - 连接：手输地址 + 局域网自动发现（UDP 58309）+ 扫码（扫描服务端 Web 端/桌面端展示的二维码，或直接输入 `http://ip:58300`）。
-- 能力：曲库/专辑/艺术家/搜索/收藏/历史/歌单（若 M1 完成）、后台播放（MediaSession + 通知栏）、蓝牙/耳机按键、离线缓存（可选开关）、小爱流转控制。
+- 能力：曲库/专辑/艺术家/搜索/收藏/历史/歌单（若 M1 完成）、后台播放（MediaSession + 通知栏）、蓝牙/耳机按键、离线缓存（可选开关）、**小爱音箱流转（重点端，与平板同一套交互与 `qn-client` 接口）**。
 - 复用 `qn-core` + `ui-core`；与 TV/平板/车机同账号数据同步（服务端为准）。
 
 ### M5 Windows 端（8–12 天）
@@ -220,6 +232,7 @@ QingningMusicEcosystem/
 - 系统集成：系统托盘、全局快捷键/媒体键（SMTC）、窗口最小化到托盘、单实例、开机自启（可选）、通知。
 - 打包：`jpackage` 生成 MSI（用户要求：**一律 MSI 正式安装版，不要便携版**）；自动更新走 GitHub Release（下载 MSI 校验 SHA-256 后静默升级或提示）。
 - 功能对齐 TV 端 + 桌面特性（大库表格视图、多选队列、拖拽排序队列、全局搜索）。
+- **小爱音箱流转（重点端）**：播放页 / 迷你播放条 / 托盘菜单均可「流转到小爱音箱」；`qn-core` 暴露 `cast_*`，与平板端交互一致（推送、暂停/继续、上下首、自动续播、取消回到本机）。
 
 ### M6 收尾与 1.0（3–5 天）
 
@@ -266,4 +279,5 @@ QingningMusicEcosystem/
 3. ✅ 共享 Kotlin 模块 `qn-client` 骨架（`clients/android/qn-client`，55 项单测，CI 已接入）。
 4. ✅ GitHub Actions 基础工作流（cargo test + Python 回归 + fnOS 打包）。
 5. ✅ M2.2 TV 端接入（TV 1.8.0 → **1.8.1**：`includeBuild` + `PrefsSessionStore`/`PrefsEndpointStore` + `LibraryRepository` 切到 `QnBackend`/`QnRouter` + 快照走 `LibraryCacheCodec`；按用户决定**移除飞牛 NAS 双后端**，单后端 HK1 全流程实测通过；1.8.1 补「断开清队列」修复）。
-6. ✅ M2.3 平板端接入（HD 1.0.4：同一套做法，`pad-app/_archive_m2/` 备份旧数据层；平板全流程实测通过）；**下一步：M2.4 车机端接入（`car-app`，额外回归方向盘媒体键与驾驶模式）**。
+6. ✅ M2.3 平板端接入（HD 1.0.4：同一套做法，`pad-app/_archive_m2/` 备份旧数据层；平板全流程实测通过）。
+7. ✅ 平板端 1.0.5：**小爱音箱流转**（左栏 + 播放页两处入口，播放页胶囊行居中）；`qn-client` 新增 `cast*` 接口（49 项单测）；顺带修复断开清队列、重建队列误报第 0 首、本地缓存文件数据源三处问题（TV 1.8.1 同步前两处）。**下一步：M2.4 车机端接入（`car-app`，额外回归方向盘媒体键与驾驶模式）**。

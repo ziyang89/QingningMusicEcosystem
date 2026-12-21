@@ -67,6 +67,25 @@ class QnBackendTest {
                         path.endsWith("/e500") -> MockResponse().setResponseCode(500).setBody("<html>oops</html>")
                         else -> MockResponse().setBody(ok("""{"ok":true}"""))
                     }
+                    path.startsWith("/api/v1/cast/status") -> MockResponse().setBody(
+                        ok("""{"configured":true,"loggedIn":true,"loginMode":"qr","account":"138****00","deviceId":"d1","deviceName":"客厅小爱","deviceModel":"L17A","volumeFloor":1,"castBaseOverride":"","castBase":"http://192.168.5.6:58300","lastCast":null,"status":null,"castLock":{"busy":false,"mine":false,"name":"","sinceMs":0,"canForce":false}}"""),
+                    )
+                    path.startsWith("/api/v1/cast/live") -> MockResponse().setBody(
+                        ok("""{"status":{"status":1,"playing":true,"volume":30,"audioId":"a1","isOurs":true,"positionMs":1500,"durationMs":6000},"lastCast":{"trackId":"t1","title":"晴天","artist":"周杰伦","format":"flac","token":"casttok","url":"http://h/api/v1/cast/audio/casttok","startedAt":1797860000000,"durationMs":6000}}"""),
+                    )
+                    path.startsWith("/api/v1/cast/play") -> {
+                        val body = request.body.clone().readUtf8()
+                        if (body.contains("t-busy")) {
+                            MockResponse().setResponseCode(409).setBody("""{"code":40900,"msg":"小爱音箱正由「小明」推送中，等对方结束推送后再试","data":null}""")
+                        } else {
+                            MockResponse().setBody(
+                                ok("""{"ok":true,"url":"http://h/api/v1/cast/audio/casttok","format":"flac","transcode":true,"deviceName":"客厅小爱","lastCast":{"trackId":"t1","title":"晴天","artist":"周杰伦","format":"flac","token":"casttok","url":"http://h/api/v1/cast/audio/casttok","startedAt":1797860000000,"durationMs":6000},"status":{"status":1,"playing":true,"volume":30,"audioId":"a1","isOurs":true,"positionMs":0,"durationMs":6000}}"""),
+                            )
+                        }
+                    }
+                    path.startsWith("/api/v1/cast/pause") || path.startsWith("/api/v1/cast/resume") || path.startsWith("/api/v1/cast/stop") -> MockResponse().setBody(
+                        ok("""{"status":{"status":2,"playing":false,"volume":30,"audioId":"","isOurs":true,"positionMs":2500,"durationMs":6000}}"""),
+                    )
                     path.startsWith("/api/v1/history") -> MockResponse().setBody(ok("""{"list":[$trackJson]}"""))
                     path.startsWith("/api/v1/artists") -> MockResponse().setBody(ok("""[{"id":"a1","name":"周杰伦","trackCount":100,"albumCount":14,"avatarId":"av1"}]"""))
                     path.startsWith("/api/v1/albums") -> MockResponse().setBody(ok("""{"total":1,"page":1,"size":100,"list":[{"id":"al1","name":"叶惠美","artist":"周杰伦","year":2003,"trackCount":10,"durationMs":400000}]}"""))
@@ -274,6 +293,47 @@ class QnBackendTest {
         b.onNetworkChanged()
         assertTrue(persisted > 0)
         assertFalse(b.endpoints.isEmpty())
+    }
+
+    @Test
+    fun cast_statusLivePushAndControl() = runBlocking {
+        val b = newBackend()
+        b.restoreSession(sid, "NAS", listOf(Endpoint("lan:1", "lan", url())), url(), "tok123")
+        // 快照：账号已登录、已选音箱、未被占用
+        val st = b.castStatus()
+        assertTrue(st.loggedIn)
+        assertEquals("客厅小爱", st.deviceName)
+        assertEquals("L17A", st.deviceModel)
+        assertFalse(st.castLock.busy)
+        // 实时探测：在播我们推的流，带 lastCast
+        val live = b.castLive()
+        assertTrue(live.status.playing && live.status.isOurs)
+        assertEquals(1500L, live.status.positionMs)
+        assertEquals("casttok", live.lastCast?.token)
+        // 推送：返回 lastCast / transcode / deviceName
+        val push = b.castPlay("t1")
+        assertTrue(push.ok)
+        assertTrue(push.transcode)
+        assertEquals("flac", push.format)
+        assertEquals("客厅小爱", push.deviceName)
+        assertEquals("casttok", push.lastCast?.token)
+        // 被其他用户占用：409 → Conflict，消息原样带回
+        try {
+            b.castPlay("t-busy")
+            fail("应当抛出冲突")
+        } catch (e: QnException) {
+            assertEquals(ErrorKind.Conflict, e.kind)
+            assertEquals(409, e.httpStatus)
+            assertTrue(e.message.orEmpty().contains("小明"))
+        }
+        // 暂停 / 继续 / 停止
+        assertEquals(2, b.castPause().status)
+        assertEquals(2, b.castResume().status)
+        assertEquals(2, b.castStop().status)
+        val paths = (0 until server.requestCount).map { server.takeRequest().path.orEmpty() }
+        assertTrue(paths.any { it.startsWith("/api/v1/cast/pause") })
+        assertTrue(paths.any { it.startsWith("/api/v1/cast/resume") })
+        assertTrue(paths.any { it.startsWith("/api/v1/cast/stop") })
     }
 
     @Test

@@ -1,19 +1,37 @@
-# 青柠音乐（服务端 + Web 端）
+# 青柠音乐生态版 · QingNing Music Ecosystem
 
-> 独立音乐服务端：自建曲库 + Web 端 + 小爱音箱流转 + 网络自动发现，面向飞牛 fnOS 打包为 `.fpk`，后续接入青柠音乐 4 端客户端。
-> **与车机/TV/平板客户端工程完全隔离**：不改动 `car-app / tv-app / tv-app-legacy / pad-app / github-publish` 任何文件，不共用版本号、数据库、端口与发布包。
+[![License: CC BY-SA 4.0](https://img.shields.io/badge/License-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
+[![Server](https://img.shields.io/badge/server-v0.3.5-2ea043)](../../releases)
+[![Platform](https://img.shields.io/badge/platform-fnOS%20%7C%20Web%20%7C%20Android%20%7C%20Windows-3DDC84)](docs/ROADMAP.md)
 
-- 当前版本：**0.3.4**（版本号在 `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 两处同步）
+> **青柠音乐生态版**是「青柠音乐」的独立演进分支：把自建音乐库做成**一个服务端 + 多端客户端**的完整生态。
+> 服务端（Rust）负责曲库、歌词/封面补全、转码、账号与小爱音箱流转；Web 端已内置；TV / 平板 / 车机 / 手机 / Windows 客户端按路线图逐步接入。
+>
+> 与原来的「青柠音乐」（连接飞牛 NAS 的本地播放器客户端，仓库 [`ziyang89/QingningMusic`](https://github.com/ziyang89/QingningMusic)）区分：本仓库是**独立服务端 + 生态版客户端**，不共用版本号与发布包。
+
+- 当前版本：**0.3.5**（版本号在 `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 两处同步）
 - 技术栈：**Rust**（Axum + Tokio + rusqlite/SQLite WAL + Lofty + ffmpeg 子进程 + rustls）+ 原生 JS Web 端（`web/` 编译时嵌入二进制，无构建步骤）
-- 飞牛应用包：`com.qingning.music`，产物 `dist/com.qingning.music_<ver>_x86.fpk`（已 gitignore）
-- 逐版本更新记录见 [`fnos/README.md`](fnos/README.md)；接口契约见 [`docs/API.md`](docs/API.md)；网络发现与客户端选路规范见 [`docs/NETWORK.md`](docs/NETWORK.md)
+- 飞牛应用包：`com.qingning.music`，产物 `dist/com.qingning.music_<ver>_x86.fpk`
+- 文档：[`docs/API.md`](docs/API.md) 接口契约 · [`docs/NETWORK.md`](docs/NETWORK.md) 网络发现与客户端选路规范 · [`docs/ROADMAP.md`](docs/ROADMAP.md) 多端路线图与实施计划 · [`fnos/README.md`](fnos/README.md) 逐版本更新记录
+
+## 路线图一览
+
+| 阶段 | 内容 | 状态 |
+| --- | --- | --- |
+| M0 | 新仓库上线、Release、CI | 进行中 |
+| M1 | 服务端补齐（拼音搜索、客户端版本检查、歌单/进度同步等） | 待开始 |
+| M2 | 现成 TV / 平板 / 车机三端接入青柠服务端（共享 Kotlin 模块 `qn-client`，双后端可切换） | 待开始 |
+| M3 | **Rust 核心 `qn-core` + Kotlin Compose 界面**重做三端 | 待开始 |
+| M4 | Android 手机端 | 待开始 |
+| M5 | Windows 桌面端（MSI 正式安装版） | 待开始 |
+| M6 | 跨端同步与 1.0 发布 | 待开始 |
+
+详细任务拆解、验收标准与风险见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
 ## 目录
 
 ```
-orange-music/
 ├─ server/                 Rust 服务端（单二进制 qingning-music）
-│  ├─ Cargo.toml
 │  └─ src/                 main / config / db / models / auth / library / cover / online / tidy
 │                          api / error / state / network / tls / xiaomi
 ├─ web/                    Web 端（index.html / style.css / app.js + fonts/ 自托管字体）
@@ -29,17 +47,15 @@ orange-music/
 │  ├─ make-covers.mjs      渲染测试封面；make-fnos-icons.mjs 渲染飞牛图标
 │  └─ shoot.mjs            多视口截图自检
 ├─ fnos/                   飞牛 fnOS 应用包工程（qingningmusic/ + README.md 部署与更新记录）
-├─ docs/                   API.md / NETWORK.md
-├─ dist/                   打包产物（gitignore）
-├─ testdata/               测试曲库（gitignore）
-└─ .toolchain/             便携 mingw-w64 gcc + zig + fnpack（Windows 编译/打包用，gitignore）
+├─ docs/                   API.md / NETWORK.md / ROADMAP.md
+└─ LICENSE                 CC BY-SA 4.0（官方全文）
 ```
 
 ## 功能概览
 
 - **曲库**：扫描入库（Lofty 标签 + ffprobe 兜底）、标签整理（`tidy.rs`）、内嵌/目录封面、按内容去重封面与懒生成缩略图、稳定 ID（改名/搬家保留收藏与历史）、缺失对账、运行中增删音乐目录并自动重扫。
 - **播放与浏览**：Web 端三栏布局（导航 + 主舞台 + 右栏正在播放）、Bento 首页、全部歌曲/专辑/艺术家/收藏/最近播放/搜索、全屏播放页（黑胶 + 滚动歌词 + 队列/信息抽屉）、列表/单曲/随机模式、`Ctrl K` 搜索、媒体快捷键。
-- **流媒体与转码**：`/api/v1/stream/{id}` 支持 Range；`/api/v1/transcode/{id}` ffmpeg 管道转码（mp3/flac/aac/opus）。
+- **流媒体与转码**：`/api/v1/stream/{id}` 支持 Range；`/api/v1/transcode/{id}` ffmpeg 管道转码（mp3/flac/aac/opus），全局并发上限 2 个 ffmpeg。
 - **歌词 / 封面 / 头像在线补全**：QQ 音乐 + 网易云公开接口，按需 + 后台批量，带匹配打分与缓存（`online_meta` 记录已确认缺失，不重复请求）；可在设置里关闭。
 - **多账号**：最高权限管理员（最早创建账号）> 管理员 > 普通用户；收藏与播放历史按账号隔离；昵称/头像自定义；登录失败限流；会话 180 天过期 + 每账号最多 20 个。
 - **小爱音箱流转**（`xiaomi.rs`）：小米账号密码登录（图形验证码/二次验证）与米家扫码登录、passToken 续期、Mina UBus 推流/暂停/继续/停止/音量；流转时本机静音但状态同步，播完自动续播；多用户占用锁（管理员可强制结束）；不同型号静音下限与暂停/恢复容错；ALAC/APE/WAV 自动转 FLAC、其余转 MP3 缓存。
@@ -49,18 +65,18 @@ orange-music/
 
 ## 运行（开发）
 
-环境：Windows + Git Bash；Rust（GNU 工具链）+ `orange-music/.toolchain/mingw64`；`ffmpeg`/`ffprobe` 在 PATH；Python 3（测试用）。
+环境：Windows + Git Bash；Rust（GNU 工具链）+ 便携 mingw gcc；`ffmpeg`/`ffprobe` 在 PATH；Python 3（测试用）。
 
 ```bash
-source orange-music/scripts/env.sh
-bash orange-music/scripts/make-fixtures.sh          # 生成测试曲库 testdata/music
-bash orange-music/scripts/dev-run.sh                # 开发实例：127.0.0.1:58300，admin / test1234，数据在 devdata/
+source scripts/env.sh
+bash scripts/make-fixtures.sh          # 生成测试曲库 testdata/music
+bash scripts/dev-run.sh                # 开发实例：127.0.0.1:58300，admin / test1234，数据在 devdata/
 ```
 
 手动启动：
 
 ```bash
-cd orange-music/server && cargo build --release
+cd server && cargo build --release
 ./target/release/qingning-music.exe \
   --bind "[::]:58300" --data-dir ../devdata --music-dirs ../testdata/music \
   --admin-user admin --admin-password test1234 --scan-on-start
@@ -90,10 +106,11 @@ cd orange-music/server && cargo build --release
 python scripts/accounts_test.py        # 自带服务端进程（58312），账号与权限回归
 python scripts/network_test.py         # 自带服务端进程，网络发现/自动学习/换域名
 python scripts/smoke_test.py --base http://127.0.0.1:58300 --music testdata/music --user admin --password test1234
-# 小爱流转（模拟小米云端，位于 .hallmark/castmock/）：mock_xiaomi.mjs + cast_test.py / ui_test.mjs / ui_lock_test.mjs
 ```
 
-## 许可 / 隔离
+## 许可
 
-- 本项目为独立工程，未决定开源方式；`xiaomi.rs` 协议实现参考 `ziyang89/xiaoai-jukebox`（CC BY-SA 4.0），复用需保留署名并以同协议共享。
-- 严禁在本项目完成前修改青柠音乐车机/TV/平板客户端工程与发布物。
+- 源代码以 **CC BY-SA 4.0**（知识共享 署名-相同方式共享 4.0 国际，允许商用）发布，详见 [LICENSE](LICENSE)。
+- 使用、修改、分发本项目代码须保留原作者署名「青柠音乐生态版 / ziyang89」，并注明「基于青柠音乐生态版（作者 ziyang89）修改」，衍生作品须以相同协议发布。
+- `server/src/xiaomi.rs` 的小爱音箱协议实现参考 [`ziyang89/xiaoai-jukebox`](https://github.com/ziyang89/xiaoai-jukebox)（CC BY-SA 4.0），保留其署名并以同协议共享。
+- 本项目为个人开源项目，与 QQ 音乐、网易云音乐、小米、飞牛等任何公司或产品无关联；相关商标归各自权利人所有。

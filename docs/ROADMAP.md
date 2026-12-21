@@ -1,0 +1,257 @@
+# 青柠音乐生态版 · 路线图与实施计划
+
+> 更新：2026-12-21 · 适用版本：服务端 0.3.5 起
+> 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态：
+> 先让现成的 TV / 平板 / 车机三端连上新服务端并功能对齐，再用 **Rust 核心 + Kotlin 界面**重做三端，
+> 最后补齐手机端与 Windows 端。
+
+---
+
+## 0. 现状基线（已完成，v0.3.5）
+
+| 模块 | 状态 | 关键能力 |
+| --- | --- | --- |
+| 服务端 `server/`（Rust / axum） | ✅ 0.3.5 | 曲库扫描（Lofty + ffprobe 兜底）、标签整理、稳定 ID、搬家/缺失对账、目录热增删；曲目/专辑/艺术家/搜索/收藏/历史/歌词/封面/转码（mp3/flac/aac/opus）/封面缩略图；多账号与权限（最高管理员/管理员/普通用户）、登录限流、会话节流与清理；歌词/封面/头像在线补全（QQ 音乐 / 网易云）；HTTPS 同端口（HTTP/HTTPS 自动识别、证书上传热生效）；小爱音箱流转（密码 + 米家扫码登录、播放/暂停/继续/音量同步、占用锁、暂停容错）；网络发现（`serverId`、`/api/v1/ping`、`/api/v1/network`、UDP 58309、CORS、公网地址自动学习/换域名） |
+| Web 端 `web/` | ✅ | 三栏布局、Bento 首页、全部歌曲/专辑/艺术家/收藏/最近播放/搜索、全屏播放页（歌词/队列/信息）、列表/单曲/随机、流转弹层、设置页（账号/播放/曲库/补全/小爱/HTTPS） |
+| 飞牛包 `fnos/` | ✅ | `com.qingning.music` x86_64 `.fpk`（musl 静态二进制，开发者证书签名），数据目录 `qingningmusic` |
+| 文档 | ✅ | `docs/API.md`（接口契约）、`docs/NETWORK.md`（客户端选路规范与伪代码）、`fnos/README.md`（逐版本更新记录） |
+| 测试 | ✅ | Rust 单测 18+1；`smoke_test.py` 51、`accounts_test.py` 53、`network_test.py` 103；流转接口 160、界面 70、占用锁 13、设置页探针 7 |
+| 客户端 | ⏳ 待改造 | 现有车机 0.9.x / TV 1.7.x / 平板 1.0.x 仍是**飞牛 NAS 单后端**；`tv-app` 已有一版双后端原型（未提交，先搁置） |
+
+**明确不做**：HLS 转码会话（客户端统一走 `/api/v1/transcode/{id}` progressive 直链 + `Range` 原始流）；不依赖 Cookie（统一 `Authorization: Bearer`，媒体由客户端拦截器/`?token=` 附带）。
+
+---
+
+## 1. 目标形态
+
+```
+                        ┌────────────────────────────────────────────┐
+                        │  青柠音乐服务端（Rust，已有） 58300 端口     │
+                        │  HTTP API v1 · Bearer · 选路 · 转码 · 流转   │
+                        └───────────────▲────────────────────────────┘
+                                        │  HTTP(S) /api/v1/* + 媒体流
+        ┌───────────────┬───────────────┼───────────────┬───────────────┐
+        │               │               │               │               │
+   TV 端(Android)  平板端(Android)  车机端(Android)  手机端(Android)  Windows 端
+   ┌──────────────────────────────────────────────┐   ┌──────────────┐
+   │  Kotlin / Compose 界面（各端适配布局与按键）   │   │ Kotlin/Compose│
+   ├──────────────────────────────────────────────┤   │  Desktop 界面 │
+   │  Rust 核心 qn-core（UniFFI）                  │   │  + qn-core    │
+   │  选路/发现/API/缓存/队列状态/推荐/LRC/流转控制 │   │  (JNA/UniFFI) │
+   ├──────────────────────────────────────────────┤   └──────────────┘
+   │  Media3 / ExoPlayer（解码与输出，Kotlin）      │
+   └──────────────────────────────────────────────┘
+```
+
+- **一套核心**：`qn-core`（Rust）负责所有与服务端交互和与界面无关的逻辑；Android 与 Windows 共用同一份 crate。
+- **界面分层**：`ui-core`（Compose 共享组件与设计系统）+ 各端壳（TV 遥控器焦点、平板横屏、车机方向盘/驾驶模式、手机竖屏、桌面窗口）。
+- **媒体播放留在平台侧**：Android 用 Media3/ExoPlayer（直链 + progressive 转码 + 本地缓存）；Windows 的播放引擎在 M5 单独选型（见 §5）。
+- **服务端与客户端解耦**：API v1 契约 + `docs/NETWORK.md` 选路规范是唯一接口面；服务端版本与客户端版本独立。
+
+---
+
+## 2. 阶段总览
+
+| 阶段 | 目标 | 主要交付 | 验收标准 | 预估 |
+| --- | --- | --- | --- | --- |
+| **M0 发布基线** | 新仓库上线、可复现构建 | GitHub `QingningMusicEcosystem`、LICENSE/NOTICE、CI、Release v0.3.5 | 克隆后按 README 可编译/测试通过；Release 附件可下载安装 | 0.5 天 |
+| **M1 服务端补齐** | 补齐客户端需要的接口 | 拼音/首字母搜索、客户端版本检查、歌单（P1）、播放进度同步（P1）、限流加固 | 新接口有测试与文档；旧测试全过 | 3–5 天 |
+| **M2 现成三端改造** | 现有 TV/平板/车机连上青柠服务端，功能对齐 | 共享 Kotlin 模块 `qn-client`；三端接入双后端（青柠 + 飞牛可切换） | 三端验收清单全过；旧飞牛 NAS 仍可连 | 8–12 天 |
+| **M3 Rust 核心 + Kotlin 界面重做** | 三端换新架构（同一 Rust core + 共享 Compose UI） | `qn-core` + UniFFI、`ui-core`、TV/平板/车机新端 | 性能/内存不低于旧版；核心单测覆盖 ≥80%；灰度切换无回退 | 15–22 天 |
+| **M4 手机端** | 新增 Android 手机客户端 | 竖屏 Compose 应用（复用 core + ui-core） | 连接/播放/歌词/收藏/流转/后台播放验收通过 | 5–8 天 |
+| **M5 Windows 端** | 新增 Windows 桌面客户端 | MSI 正式安装包（Rust core + Kotlin 界面） | 局域网/外网连接、播放、歌词、托盘/媒体键、自动更新 | 8–12 天 |
+| **M6 收尾 1.0** | 跨端一致性与发布 | 统一更新检查、跨端同步、文档、1.0.0 发布 | 各端版本矩阵发布完成，回滚预案可用 | 3–5 天 |
+
+> 合计约 **43–65 人日**（单人节奏约 2–3 个月；M1 与 M2 可并行）。
+
+---
+
+## 3. 各阶段任务拆解
+
+### M0 发布基线（立即做）
+
+- [x] 新 GitHub 仓库 `ziyang89/QingningMusicEcosystem`（青柠音乐生态版），与 `ziyang89/QingningMusic`（原青柠音乐客户端）区分。
+- [x] `README.md` 重写为生态版定位；`LICENSE`（CC BY-SA 4.0 官方全文）；`NOTICE.md`（品牌、版权、第三方署名：`xiaomi.rs` 参考 `ziyang89/xiaoai-jukebox`）。
+- [x] `docs/ROADMAP.md`（本文件）。
+- [ ] GitHub Actions：`cargo test` + `smoke_test.py`（Linux runner 跑服务端）+ 可选 `build-fnos.sh` 产物上传。
+- [ ] Release 规范：服务端 `server-vX.Y.Z`（附 `.fpk`）、Android `android-vX.Y.Z`（附 APK）、Windows `windows-vX.Y.Z`（附 MSI）；`releases/latest` 仅用于服务端更新检查，客户端更新走各自 tag。
+
+### M1 服务端补齐（3–5 天）
+
+**P0（客户端必需）**
+
+1. **中文拼音 / 首字母搜索**：`GET /api/v1/search`、`/api/v1/tracks` 增加 `q` 支持拼音全拼与首字母（如 `zhoujielun` / `zjl`）；实现方式：入库时生成 `title_py` / `artist_py` / `album_py`（全拼 + 首字母，空格分隔）存表，`LIKE` 匹配；旧库启动时后台回填；不引入 FTS5 分词复杂度。
+2. **客户端版本检查**：`GET /api/v1/client/version?platform=tv|pad|car|phone|windows&channel=release` → `{ version, versionCode, url, notes, mandatory }`（从 `data/clients.json` 读，可热更新）；配合 GitHub Release 附件下载。
+3. **搜索接口扩展**：`type=tracks|albums|artists|all`、`page/size`；`/api/v1/tracks?sort=plays,desc` 已有，补 `sort=title,asc` 按拼音排序（可选）。
+4. **错误码文档补齐**：`42900`（限流）、`50100`（转码未启用）、`40900`（占用冲突）；客户端错误映射表写进 `docs/API.md`。
+
+**P1（体验增强，可与 M2 并行）**
+
+5. **歌单**：`GET/POST/PUT/DELETE /api/v1/playlists`、`/playlists/{id}/tracks`（按账号隔离，含「稍后播放」队列）。
+6. **播放进度同步**：`PUT /api/v1/progress/{trackId}`（positionMs、updatedAt）+ `GET /api/v1/progress`（最近 N 首），支持跨端续播；客户端本地仍优先。
+7. **推荐接口（可选）**：`GET /api/v1/recommend?limit=30`（按收藏 + 播放次数 + 时间衰减），客户端离线时仍用本地算法兜底。
+8. **用户自助改密**：`POST /api/v1/me/password`（旧密码 + 新密码）。
+
+**P2（运维与安全）**
+
+9. 登录/搜索限流（按 IP + 账号）；媒体令牌短期签名（`?token=` 仍可用，增加 `exp` 可选）。
+10. 压测：5000 首库 + 10 并发播放/搜索；SQLite WAL 写放大检查。
+
+### M2 现成三端改造（8–12 天）
+
+目标：**最小改动**让现有 Kotlin 工程连上青柠服务端，功能与飞牛版对齐；保留飞牛后端可切换，降低迁移风险。
+
+**2.1 共享 Kotlin 模块 `qn-client`（Android Library，2–3 天）**
+
+- [ ] `MusicBackend` 接口（登录/曲库/歌词/收藏/历史/媒体地址/转码/封面）。
+- [ ] `QnBackend`：`/api/v1/*` 全量对接；Bearer token；媒体 URL 用虚拟域名 + OkHttp 拦截器改写（选路切换后无需重建 Track）；`transcodePlayUrl` 返回 progressive 直链。
+- [ ] `FnBackend`：现有 `FnMusicApi` 迁入，保持飞牛可用。
+- [ ] `QnRouter`：`/api/v1/ping` 并行探测（LAN 700ms / WAN 2500ms）、serverId 校验、RTT + 公网惩罚 40ms 评分、LAN 优先、30%/5ms 迟滞、10s 冷却、60s 缓存；`/api/v1/network` 展开端点；UDP 58309 发现；`ConnectivityManager` 回调 + 回前台重探；失败重试一次；按 `serverId` 持久化端点缓存（连续 2 次失败 / 30 天未用剔除）；**serverId 不匹配绝不发 token**。
+- [ ] `SessionStore`：token 按 serverId 存（EncryptedSharedPreferences/DataStore）；密码不落盘。
+- [ ] `LibraryCache`：快照 key = `backend + serverId`（不随端点切换失效）；格式版本化。
+- [ ] 单元测试：选路评分/迟滞/冷却、serverId 校验、转码档位、错误映射（JVM 单测，MockWebServer）。
+
+**2.2 TV 端（基准端，3–4 天）**
+
+- [ ] 连接页：地址自动识别后端（`GET /api/v1/health` → 青柠；否则飞牛 5667）；扫码登录页文案通用化；记住上次地址/账号。
+- [ ] 首页/音乐库/搜索/播放页/歌词/收藏/历史/队列：走 `qn-client`；首页服务端名动态（青柠音乐 / 飞牛 NAS）。
+- [ ] 播放：原始流直连；ALAC/DSD 与报错曲目自动降级 progressive 转码（flac → mp3 320 → mp3 128）；断网/切换端点后续播（Range）。
+- [ ] 设置页：当前服务端、当前端点（LAN/WAN）、断开连接；调试信息可复制。
+- [ ] 回归：遥控器焦点与滚动、返回键、HK1 Box（Android 9 / armv7）与平板实测。
+
+**2.3 平板端（2–3 天）**：同 TV 项 + 横屏大屏布局/沉浸歌词/手势返回回归。
+
+**2.4 车机端（3–4 天）**：同 TV 项 + 方向盘媒体键（`CarKeyRouter`/`MediaKeyHandler`）、驾驶模式、通知栏/蓝牙封面、熄火断连恢复。
+
+**统一验收清单（三端逐项打勾）**
+
+1. 手输局域网地址 `192.168.x.x:58300` 登录成功；外网 DDNS 地址 `https://域名:58300` 登录成功。
+2. 登录后 `/api/v1/network` 返回的 LAN/WAN 端点自动进入候选；在家走 LAN、在外走 WAN；Wi-Fi 切换蜂窝后 2 秒内切到可用端点，播放不中断（≤1 次重试）。
+3. 曲库 5000 首首屏 < 1.5s（有快照）/ 冷启动拉全量 < 3s；封面、歌词、专辑/艺术家分组正确。
+4. 收藏/取消收藏、播放历史、推荐与飞牛版一致。
+5. 直链播放 FLAC/MP3/AAC；ALAC/DSD 自动转码；拖动进度、切歌、单曲/列表/随机、播完续播。
+6. 旧域名过期/被抢注：ping serverId 不匹配 → 不发送 token 并剔除端点。
+7. 旧飞牛 NAS 仍能连接（切换后端或自动识别）；数据目录/收藏/历史不混。
+8. 无新增崩溃；内存 PSS 不高于旧版 +10%。
+
+### M3 Rust 核心 + Kotlin 界面重做（15–22 天）
+
+**3.1 工程结构（Monorepo 建议）**
+
+```
+QingningMusicEcosystem/
+├─ server/                 Rust 服务端（已有）
+├─ web/                    服务端内嵌 Web 端（已有）
+├─ core/                   Rust workspace（新增）
+│  ├─ qn-core/             纯逻辑库（无平台依赖，可跑 cargo test）
+│  └─ qn-core-ffi/         UniFFI 导出层（cdylib + Kotlin 绑定生成）
+├─ clients/
+│  ├─ android/
+│  │  ├─ ui-core/          Compose 共享组件/主题/歌词/封面/队列（Kotlin）
+│  │  ├─ tv/  pad/  car/  phone/   各端壳（布局、焦点、按键）
+│  ├─ windows/             Compose Desktop 壳（M5）
+├─ docs/  fnos/  scripts/
+```
+
+**3.2 `qn-core` 职责（Rust，2–3 天打底 + 迭代）**
+
+- HTTP 客户端（reqwest + rustls，自签容忍可配置）、Bearer 注入、超时/重试/取消。
+- 选路与发现：把 `docs/NETWORK.md` §2 的算法从 Kotlin 原样移植（与 `server/src/network.rs` 共享端点模型定义）；UDP 发现；serverId 缓存与安全规则。
+- 模型：Track / Album / Artist / Playlist / Lyric / User / ServerInfo；分页与增量刷新。
+- 缓存：内存索引 + 磁盘快照（版本化二进制/JSON），媒体缓存索引（交给平台侧实现文件读写回调）。
+- 队列状态机：列表/单曲/随机、上一首/下一首、播完续播、随机种子、恢复会话；纯逻辑、可单测。
+- 推荐算法：把 Kotlin 版 `Recommender` 迁入（按收藏/播放/时间衰减），输出 id 列表。
+- 歌词：LRC 解析（含逐字标签兼容）、时间轴定位（当前行/进度）。
+- 转码策略：格式 → 档位（flac→mp3 320→mp3 128）；服务端能力探测（`/api/v1/health` 的 `transcode`）。
+- 小爱流转：`/api/v1/cast/*` 封装（状态/占用锁/推送/暂停/继续/音量）—— 手机/TV/车机/平板均可控制。
+- 事件：曲库变化、端点切换、播放状态（供 UI 订阅）。
+
+**3.3 `qn-core-ffi` 边界原则（2 天）**
+
+- 粗粒度接口：`login()`、`load_library_page()`、`search()`、`lyric()`、`set_favorite()`、`recommend()`、`queue_next()`、`cast_status()` 等；一次调用返回整块数据，避免逐字段跨语言调用。
+- 异步：UniFFI `async fn` → Kotlin `suspend`；取消通过 `CancellationToken`。
+- 错误：统一 `CoreError { Network, Auth, Server, NotFound, Busy, Cancelled }`；Kotlin 侧映射成用户文案。
+- 凭证：token 由 Kotlin 侧 `SessionStore`（Android Keystore 加密）持久化，通过 `configure(token)` 注入 core；core 不直接落盘 token。
+- 生成与构建：`uniffi-bindgen` 生成 Kotlin；`cargo ndk` 编 `arm64-v8a`、`armeabi-v7a`、`x86_64`；Gradle 自定义任务串联；CI 缓存 cargo 与 NDK。
+- 包体预算：3 个 ABI 的 `.so` 合计 ≤ 6MB（release + strip + LTO）；老电视包只带 `armeabi-v7a`。
+
+**3.4 `ui-core` 共享界面（3–4 天）**
+
+- 设计令牌（沿用 `Tokens.kt` 深梅夜色 + 品牌猩红 + 柔光玻璃 + 薄荷绿状态）。
+- 共享组件：封面（Coil）、歌词滚动（7 行大字/逐行高亮）、播放控制条、队列抽屉、歌曲信息面板、搜索框、空态/加载/错误态、设置卡片。
+- 平台抽象：`PlatformActions`（返回键、媒体键、Toast、文件缓存目录、网络状态回调）由各端实现。
+
+**3.5 各端切换（TV → 平板 → 车机，6–8 天）**
+
+- 每端新建 `v2` 模块（与旧版并存，独立 applicationId 后缀 `.v2` 先灰度）→ 双跑对比（功能清单 + 性能 + 内存）→ 达标后替换正式包名，旧版保留一个版本周期可回滚。
+- TV 端先做（测试设备 HK1 Box / 平板在手，迭代最快）；随后平板（横屏/沉浸歌词）；车机（方向盘键、驾驶模式、车机通知）。
+- 验收：启动到首屏（有快照）< 1.5s；5000 首全量刷新 < 3s；PSS 不高于旧版 +10%；端点切换 < 1s；无 JNI/NDK 崩溃（集成 crash 捕获到本地日志）；杀进程恢复队列与进度。
+
+### M4 手机端（5–8 天）
+
+- 竖屏 Compose：底部导航（首页 / 音乐库 / 搜索 / 我的）+ 迷你播放条 + 全屏播放页（封面旋转、歌词、队列、音质信息）。
+- 连接：手输地址 + 局域网自动发现（UDP 58309）+ 扫码（扫描服务端 Web 端/桌面端展示的二维码，或直接输入 `http://ip:58300`）。
+- 能力：曲库/专辑/艺术家/搜索/收藏/历史/歌单（若 M1 完成）、后台播放（MediaSession + 通知栏）、蓝牙/耳机按键、离线缓存（可选开关）、小爱流转控制。
+- 复用 `qn-core` + `ui-core`；与 TV/平板/车机同账号数据同步（服务端为准）。
+
+### M5 Windows 端（8–12 天）
+
+**方案对比（决策点）**
+
+| 方案 | 核心 | 界面 | 优点 | 缺点 |
+| --- | --- | --- | --- | --- |
+| **A. Compose Multiplatform Desktop + qn-core（推荐）** | Rust `qn-core`（UniFFI C ABI + JNA） | Kotlin Compose 复用 `ui-core` | 与 Android 同构，核心/界面组件最大复用；一套设计系统 | Compose Desktop 打包体积较大（~80–120MB）；需处理 JNA 与线程模型 |
+| B. Tauri 2 | Rust 后端（直接依赖 `qn-core`） | Web 前端（可复用 `web/` 思路） | 体积小、Rust 原生集成 | 与 Android 界面/组件不共享；WebView2 依赖系统版本 |
+| C. 纯 Rust GUI（egui/Slint） | Rust | Rust | 单一语言、体积小 | 界面生态弱、与 Kotlin 设计系统脱节，不符合「Kotlin 界面」目标 |
+
+**推荐 A**（与「Rust 核心 + Kotlin 界面」一致；B 作为备选）。
+
+- 播放引擎选型（M5 首先验证）：① Rust `symphonia` 解码 + `cpal` 输出（放进 `qn-core` 可选 feature）；② Kotlin 侧 `VLCJ`/`JavaFX Media`。目标：FLAC/MP3/AAC/ALAC/APE/DSD 兼容与 `Range` 流式；倾向 ①，与核心同语言、易测试。
+- 系统集成：系统托盘、全局快捷键/媒体键（SMTC）、窗口最小化到托盘、单实例、开机自启（可选）、通知。
+- 打包：`jpackage` 生成 MSI（用户要求：**一律 MSI 正式安装版，不要便携版**）；自动更新走 GitHub Release（下载 MSI 校验 SHA-256 后静默升级或提示）。
+- 功能对齐 TV 端 + 桌面特性（大库表格视图、多选队列、拖拽排序队列、全局搜索）。
+
+### M6 收尾与 1.0（3–5 天）
+
+- 跨端：收藏/历史/歌单/进度同步（服务端为准，冲突按 `updatedAt` 后写胜出）；多服务端切换界面；离线模式提示。
+- 更新：服务端 `/api/v1/client/version` + 各端内置更新器（Android 走 APK 下载安装，Windows 走 MSI）。
+- 文档：用户手册（连接、局域网/外网、常见问题）、开发文档（core FFI 接口、构建）、API 变更记录。
+- 发布：服务端 1.0.0、Android 各端 2.0.0、Windows 1.0.0；GitHub Release 矩阵与回滚说明。
+
+---
+
+## 4. 横切工程规范
+
+| 项 | 约定 |
+| --- | --- |
+| 版本号 | 服务端 `server/Cargo.toml` + `fnos/qingningmusic/manifest` 同步；Android 各端 `versionCode` 递增；Windows 语义化版本 |
+| 分支/提交 | `main` 始终可构建；功能分支合并前跑全量测试；提交信息「版本：摘要」 |
+| CI | GitHub Actions：`cargo test`、Python 回归（Linux 起服务端）、Android `assembleRelease`、Windows `jpackage`（可选）、Release 上传 |
+| 测试矩阵 | 服务端：单测 + 4 个 Python 回归；Android：JVM 单测 + HK1 Box（Android 9 / armv7 / 1080p）+ 平板 + 车机模拟器；Windows：Win11 x64 |
+| 性能预算 | 首屏 < 1.5s（快照）/ 冷启动 < 3s；内存 PSS ≤ 旧版 +10%；选路切换 < 1s；APK 增量 ≤ 5MB |
+| 安全 | 密码不落盘；token 进 Keystore；仅信任用户输入的地址（自签容忍）；serverId 校验前不发 token；日志脱敏 |
+| 许可 | 代码 **CC BY-SA 4.0**（署名「青柠音乐生态版 / ziyang89」，注明与「青柠音乐」的关系）；`xiaomi.rs` 协议实现参考 `ziyang89/xiaoai-jukebox`（CC BY-SA 4.0）保留署名；衍生作品同协议 |
+| 品牌 | 仓库名 `QingningMusicEcosystem`（青柠音乐生态版）；包名服务端 `com.qingning.music` 不变；Android 客户端包名沿用 `com.qingning.*` 或新 `com.qingning.eco.*`（M3 决策） |
+
+---
+
+## 5. 风险与应对
+
+| 风险 | 影响 | 概率 | 应对 |
+| --- | --- | --- | --- |
+| Rust 核心跨 Android 多 ABI 构建/崩溃排查成本 | 中 | 中 | 先做 TV 单端；CI 固化 NDK 版本；panic hook + 本地崩溃日志；保留旧 Kotlin 实现可回滚 |
+| FFI 边界设计不当导致频繁跨语言调用 | 中 | 中 | 粗粒度批量接口；性能基线测试；核心内部完成分页/合并 |
+| 车机/老电视硬件碎片化（Android 5/6、armv7） | 中 | 高 | `minSdk 21`；armeabi-v7a 单独包；HK1/小米电视实测；功能降级开关 |
+| 转码 progressive 无法拖动（`Accept-Ranges: none`） | 低 | 中 | 仅降级曲目走转码；转码流从当前进度 `start=` 重启；无损直连不受影响 |
+| 外网访问依赖用户 DDNS/端口映射 | 中 | 中 | 已有自动学习公网地址 + 换域名对策；客户端选路失败给出可操作提示 |
+| Windows 播放引擎格式兼容（APE/DSD） | 低 | 中 | 服务端转码兜底（progressive）+ 播放引擎选型先做 PoC |
+| 范围膨胀（每端都要新功能） | 中 | 高 | 以「验收清单」为准；非清单需求进 backlog，不阻塞里程碑 |
+
+---
+
+## 6. 下一步（本周立即执行）
+
+1. ✅ 建仓库 `ziyang89/QingningMusicEcosystem`，推送 0.3.5 源码，打 Release `server-v0.3.5`（附 `.fpk`）。
+2. ⏭ 服务端 0.3.6：拼音/首字母搜索 + `client/version` + 错误码文档（M1 的 P0）。
+3. ⏭ 共享 Kotlin 模块 `qn-client` 设计与骨架（M2 起点；TV 原型代码可整理后迁入）。
+4. ⏭ GitHub Actions 基础工作流（cargo test + Python 回归）。

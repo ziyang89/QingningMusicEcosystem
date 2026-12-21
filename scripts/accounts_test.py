@@ -1,7 +1,8 @@
 import subprocess, time, json, urllib.request, urllib.error, os, shutil, sys
 ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
-EXE=os.path.join(ROOT,'server','target','release','qingning-music.exe')
+EXE=os.path.join(ROOT,'server','target','release','qingning-music.exe' if os.name=='nt' else 'qingning-music')
+os.makedirs('.hallmark', exist_ok=True)
 dd='.hallmark/acctdata'
 if os.path.isdir(dd): shutil.rmtree(dd)
 port=58312; base=f'http://127.0.0.1:{port}'

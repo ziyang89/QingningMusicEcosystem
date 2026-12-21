@@ -6,8 +6,24 @@
 
 ## 0. 约定
 
-- 响应统一信封：`{ "code": 0, "msg": "ok", "data": <payload> }`；失败时 `code != 0` 且 HTTP 状态码为 400/401/403/404/416/500。
-- 错误码：`40000` 参数错误 · `40100` 未登录/登录失效 · `40300` 无权限 · `40400` 不存在 · `50000` 内部错误。
+- 响应统一信封：`{ "code": 0, "msg": "ok", "data": <payload> }`；失败时 `code != 0` 且 HTTP 状态码为 400/401/403/404/409/416/429/500/501/502/503。
+- **错误码与客户端处理（0.3.6 补全）**：
+
+| HTTP | `code` | 含义 | 典型场景 | 客户端建议处理 |
+| --- | --- | --- | --- | --- |
+| 400 | `40000` | 参数错误 | 缺字段、格式非法、校验不过 | 提示 `msg`，不重试 |
+| 401 | `40100` | 未登录 / 登录失效 | 无 token、token 过期或被重置/注销 | 清除本地 token，回登录页 |
+| 403 | `40300` | 无权限 | 普通用户调管理员接口、非占用者控制音箱 | 提示 `msg`（必要时隐藏入口） |
+| 404 | `40400` | 不存在 | 曲目/专辑/艺术家/歌词对象不存在 | 刷新列表，提示 `msg` |
+| 409 | `40900` | 冲突 / 占用 | 小爱音箱正被其他用户占用（`/cast/play`） | 提示占用者昵称，禁用推送按钮 |
+| 416 | —（非信封） | Range 越界 | `Range: bytes=…` 超出文件大小 | 去掉 Range 重新请求整文件 |
+| 429 | `42900` | 请求过于频繁 | 登录失败次数过多（`msg` 含剩余秒数） | 倒计时后重试 |
+| 500 | `50000` | 内部错误 | 数据库 / IO 异常 | 提示 `msg`，可稍后重试 |
+| 501 | `50100` | 未实现 / 未启用 | 服务端未启用转码（`/transcode`） | 回退原始流或提示不支持 |
+| 502 | `50200` | 上游错误 | 小米账号 / 小爱云端 / 音箱调用失败 | 提示 `msg`，允许重试 |
+| 503 | `50300` | 服务繁忙 | 转码并发已满（同时最多 2 个 ffmpeg） | 稍后重试或等待当前任务结束 |
+| —（网络层） | — | 连不上 / 超时 | 端点不可达、TLS 失败 | 走 `docs/NETWORK.md` 选路回退到其它端点 |
+
 - 鉴权三选一（`AuthUser` 提取器）：
   1. `Authorization: Bearer <token>`
   2. `Cookie: qn_token=<token>`（登录响应自动 `Set-Cookie`，`HttpOnly; SameSite=Lax; Max-Age=1年`）
@@ -20,6 +36,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/v1/health` | 公开。`{ name, version, time, musicDirs, transcode, onlineMeta }`（`onlineMeta` = 是否开启歌词/封面在线补全；`musicDirs` 仅登录后返回，未登录为空数组） |
+| GET | `/api/v1/client/version` | **公开（0.3.6）**。`?platform=tv\|pad\|car\|phone\|windows&channel=release` → `{ platform, channel, available, version, versionCode, url, notes, mandatory }`。每次请求实时读取 `data_dir/clients.json`（改完即生效，无需重启）：结构为 `{ "<platform>": { "<channel>": { version, versionCode, url, notes, mandatory } } }`，`channel` 省略为 `release`，找不到指定渠道时回落到该平台的 `release`；文件不存在/损坏/无该平台时返回 `available=false` 与空字段（200，不报错）；缺 `platform` 返回 400（`40000`）。响应 `Cache-Control: no-store` |
 | GET | `/api/v1/tls/status` | 登录 | HTTPS 状态 → `{ enabled, certPath, keyPath, certExists, keyExists }` |
 | PUT | `/api/v1/tls` | 管理员 | body `{ cert: "<PEM 证书链>", key: "<PEM 私钥>" }`：校验证书与私钥匹配后写入 data 目录 `cert.pem` / `key.pem` 并立即启用 HTTPS（热生效，无需重启）→ `{ enabled: true }`；内容无效 400 |
 | DELETE | `/api/v1/tls` | 管理员 | 关闭 HTTPS 并删除保存的证书与私钥 → `{ enabled: false }`（仅提供 HTTP） |
@@ -32,6 +49,19 @@
 | POST | `/api/v1/users/{id}/password` | 管理员 | 重置指定账号密码：body `{ password }`；重置后该账号已有登录会话全部失效（重置自己时保留当前会话）→ `{ ok, user }`。最高权限管理员不能被其他管理员重置（403）；后设置的管理员只能由最高权限管理员重置（403） |
 | POST | `/api/v1/users/{id}/role` | 管理员 | 设置/取消管理员：body `{ isAdmin }`；**仅最高权限管理员可调用**（其他人 403）；最高权限管理员的角色不可更改（400）；不能改自己，不能取消最后一个管理员 → `{ user }` |
 | DELETE | `/api/v1/users/{id}` | 管理员 | 删除（注销）账号：同时清除其登录会话、收藏与播放记录；曲库文件与其他账号数据不受影响 → `{ deleted }`。**最高权限管理员不能被任何人删除/注销（400）**；任何人都不能删除当前登录的自己（400）；后设置的管理员只能由最高权限管理员删除（其他人 403） |
+
+`data_dir/clients.json` 示例（客户端版本检查数据源；`versionCode` 为整数且单调递增，`url` 填 GitHub Release 附件直链）：
+
+```json
+{
+  "tv": {
+    "release": { "version": "2.0.0", "versionCode": 20000, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/download/android-v2.0.0/QingningTV-2.0.0.apk", "notes": "首个生态版", "mandatory": false }
+  },
+  "phone": {
+    "release": { "version": "1.0.0", "versionCode": 10000, "url": "", "notes": "", "mandatory": false }
+  }
+}
+```
 
 ## 2. 曲库浏览
 
@@ -55,16 +85,18 @@
 
 | 方法 | 路径 | 参数 | 返回 data |
 | --- | --- | --- | --- |
-| GET | `/api/v1/tracks` | `page`(1) `size`(100, ≤5000) `sort`=`createdAt,desc`\|`plays,desc`（按全库播放次数倒序，同次数按入库时间倒序）\|`title,asc`\|`artist,asc`\|`album,asc`\|`random`；可选 `favorite=1`、`artistId`、`albumId` | `{ total, page, size, list: Track[] }`（只含未缺失曲目） |
+| GET | `/api/v1/tracks` | `page`(1) `size`(100, ≤5000) `sort`=`createdAt,desc`\|`plays,desc`（按全库播放次数倒序，同次数按入库时间倒序）\|`title,asc`\|`artist,asc`\|`album,asc`\|`random`；可选 `favorite=1`、`artistId`、`albumId`、`q`（0.3.6：关键词过滤，空格分隔多词 AND，匹配标题/歌手/专辑，支持中文、拼音全拼与首字母） | `{ total, page, size, list: Track[] }`（只含未缺失曲目） |
 | GET | `/api/v1/tracks/{id}` | — | `Track` |
 | GET | `/api/v1/albums` | `page` `size` | `{ total, page, size, list: Album[] }`，按最近入库排序 |
 | GET | `/api/v1/albums/{id}` | — | `{ album: Album, tracks: Track[] }`（按 disc、trackNo 排序） |
 | GET | `/api/v1/artists` | — | `Artist[]`，按曲目数降序：`{ id, name, trackCount, albumCount, avatarId?, avatarUri? }`（`avatarId` 指向 `/api/v1/cover/{id}`；有缺头像的艺术家时会触发后台自动获取）。**合唱曲目已拆分为独立艺术家**（`track_artists` 多对多：`张学友/周慧敏` 分别计入张学友与周慧敏，歌曲 `artist` 仍返回原文） |
 | GET | `/api/v1/artists/{id}` | — | `Artist`（单个艺术家详情，含头像字段） |
 | GET | `/api/v1/artists/{id}/tracks` | — | 同 `/tracks`（该艺术家参与的全部曲目，含合唱，按专辑排序） |
-| GET | `/api/v1/search` | `q` `limit`(50, ≤200) | `{ tracks: Track[], albums: Album[], artists: Artist[] }`；多关键词空格分隔（AND），匹配标题/歌手/专辑/歌名，整串命中标题优先；中文子串可用 |
+| GET | `/api/v1/search` | `q` `limit`(50, ≤200)；可选 `type=tracks\|albums\|artists`（缺省 `all` = 三类都查）、`page`(1) `size`(≤200)（配合 `type` 分页；`type=all` 时忽略） | `{ tracks: Track[], albums: Album[], artists: Artist[], total: { tracks, albums, artists } }`。多关键词空格分隔（AND），匹配标题/歌手/专辑，**支持中文子串、拼音全拼与首字母**（0.3.6）；整串命中标题优先 → 首词标题前缀 → 首词拼音前缀 → 最新入库。`type` 指定时只返回该类（其余为空数组），`total` 为该类匹配总数 |
 
 `Album`：`{ id, name, artist, artistId, year, coverId, coverUri, trackCount, durationMs }`
+
+**拼音 / 首字母搜索（0.3.6）**：入库时给每首歌、每位艺术家、每张专辑生成检索键（`全拼连写 + 空格 + 首字母连写`，如「周杰伦」→ `zhoujielun zjl`、「晴天」→ `qingtian qt`、「Lemon Tree」→ `lemontree lt`），存放在 `tracks.title_py / artist_py / album_py`、`artists.name_py`、`albums.name_py / artist_py`；旧库首次启动时一次性回填（`PRAGMA user_version` 4）。查询词按空格拆成多词 AND，每个词同时对原标题列与检索键做 `LIKE '%词%'`，所以 `zhoujielun`、`zjl`、`jielun`、`qingtian`、`qt`、`lemontree` 都能命中；中英文混排、多词（`林忆莲 lyl`）同样有效。非中文只保留 ASCII 字母数字（英文按单词取首字母），其它符号当分隔符。
 
 ## 3. 媒体
 
@@ -151,8 +183,9 @@
 ## 7. 尚未实现（明确边界）
 
 - HLS 转码会话（`heartbeat`/`quit`）；当前先走 progressive。
-- 歌单 CRUD、多用户/权限细分、密码修改、在线歌词/封面刮削、删歌与写标签、搜索拼音/首字母（当前为子串 LIKE）。
-- 推荐算法接口（当前客户端本地 For You 可继续用客户端数据；后续可下沉到服务端）。
+- 歌单 CRUD、用户自助改密、播放进度跨端同步、推荐算法接口（当前客户端本地 For You 可继续用客户端数据；后续可下沉到服务端）。
+- 搜索：已支持中文子串、拼音全拼、首字母（0.3.6）；暂不做模糊纠错 / 同音字纠错 / FTS5 分词排序。
+- `clients.json` 目前由管理员手动维护（服务端只读不写）；后续可加管理接口或从 GitHub Release 自动同步。
 
 ## 8. 网络发现与多地址选路（0.3.0 起）
 

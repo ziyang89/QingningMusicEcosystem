@@ -7,6 +7,7 @@ mod error;
 mod library;
 mod models;
 mod network;
+mod pinyin;
 mod state;
 mod tidy;
 mod tls;

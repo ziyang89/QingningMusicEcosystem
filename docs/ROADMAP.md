@@ -1,17 +1,17 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-21 · 适用版本：服务端 0.3.5 起
+> 更新：2026-12-21 · 适用版本：服务端 0.3.6 起
 > 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态：
 > 先让现成的 TV / 平板 / 车机三端连上新服务端并功能对齐，再用 **Rust 核心 + Kotlin 界面**重做三端，
 > 最后补齐手机端与 Windows 端。
 
 ---
 
-## 0. 现状基线（已完成，v0.3.5）
+## 0. 现状基线（已完成，v0.3.6）
 
 | 模块 | 状态 | 关键能力 |
 | --- | --- | --- |
-| 服务端 `server/`（Rust / axum） | ✅ 0.3.5 | 曲库扫描（Lofty + ffprobe 兜底）、标签整理、稳定 ID、搬家/缺失对账、目录热增删；曲目/专辑/艺术家/搜索/收藏/历史/歌词/封面/转码（mp3/flac/aac/opus）/封面缩略图；多账号与权限（最高管理员/管理员/普通用户）、登录限流、会话节流与清理；歌词/封面/头像在线补全（QQ 音乐 / 网易云）；HTTPS 同端口（HTTP/HTTPS 自动识别、证书上传热生效）；小爱音箱流转（密码 + 米家扫码登录、播放/暂停/继续/音量同步、占用锁、暂停容错）；网络发现（`serverId`、`/api/v1/ping`、`/api/v1/network`、UDP 58309、CORS、公网地址自动学习/换域名） |
+| 服务端 `server/`（Rust / axum） | ✅ 0.3.6 | 曲库扫描（Lofty + ffprobe 兜底）、标签整理、稳定 ID、搬家/缺失对账、目录热增删；曲目/专辑/艺术家/搜索/收藏/历史/歌词/封面/转码（mp3/flac/aac/opus）/封面缩略图；多账号与权限（最高管理员/管理员/普通用户）、登录限流、会话节流与清理；歌词/封面/头像在线补全（QQ 音乐 / 网易云）；HTTPS 同端口（HTTP/HTTPS 自动识别、证书上传热生效）；小爱音箱流转（密码 + 米家扫码登录、播放/暂停/继续/音量同步、占用锁、暂停容错）；网络发现（`serverId`、`/api/v1/ping`、`/api/v1/network`、UDP 58309、CORS、公网地址自动学习/换域名） |
 | Web 端 `web/` | ✅ | 三栏布局、Bento 首页、全部歌曲/专辑/艺术家/收藏/最近播放/搜索、全屏播放页（歌词/队列/信息）、列表/单曲/随机、流转弹层、设置页（账号/播放/曲库/补全/小爱/HTTPS） |
 | 飞牛包 `fnos/` | ✅ | `com.qingning.music` x86_64 `.fpk`（musl 静态二进制，开发者证书签名），数据目录 `qingningmusic` |
 | 文档 | ✅ | `docs/API.md`（接口契约）、`docs/NETWORK.md`（客户端选路规范与伪代码）、`fnos/README.md`（逐版本更新记录） |
@@ -73,17 +73,17 @@
 - [x] 新 GitHub 仓库 `ziyang89/QingningMusicEcosystem`（青柠音乐生态版），与 `ziyang89/QingningMusic`（原青柠音乐客户端）区分。
 - [x] `README.md` 重写为生态版定位；`LICENSE`（CC BY-SA 4.0 官方全文）；`NOTICE.md`（品牌、版权、第三方署名：`xiaomi.rs` 参考 `ziyang89/xiaoai-jukebox`）。
 - [x] `docs/ROADMAP.md`（本文件）。
-- [ ] GitHub Actions：`cargo test` + `smoke_test.py`（Linux runner 跑服务端）+ 可选 `build-fnos.sh` 产物上传。
+- [x] GitHub Actions：`.github/workflows/ci.yml` —— `cargo test`（Linux）+ Python 回归（自起服务端跑 `network_test.py` / `accounts_test.py`）+ fnOS 交叉编译打包（`workflow_dispatch` 可选，产物上传为 artifact）。
 - [ ] Release 规范：服务端 `server-vX.Y.Z`（附 `.fpk`）、Android `android-vX.Y.Z`（附 APK）、Windows `windows-vX.Y.Z`（附 MSI）；`releases/latest` 仅用于服务端更新检查，客户端更新走各自 tag。
 
 ### M1 服务端补齐（3–5 天）
 
 **P0（客户端必需）**
 
-1. **中文拼音 / 首字母搜索**：`GET /api/v1/search`、`/api/v1/tracks` 增加 `q` 支持拼音全拼与首字母（如 `zhoujielun` / `zjl`）；实现方式：入库时生成 `title_py` / `artist_py` / `album_py`（全拼 + 首字母，空格分隔）存表，`LIKE` 匹配；旧库启动时后台回填；不引入 FTS5 分词复杂度。
-2. **客户端版本检查**：`GET /api/v1/client/version?platform=tv|pad|car|phone|windows&channel=release` → `{ version, versionCode, url, notes, mandatory }`（从 `data/clients.json` 读，可热更新）；配合 GitHub Release 附件下载。
-3. **搜索接口扩展**：`type=tracks|albums|artists|all`、`page/size`；`/api/v1/tracks?sort=plays,desc` 已有，补 `sort=title,asc` 按拼音排序（可选）。
-4. **错误码文档补齐**：`42900`（限流）、`50100`（转码未启用）、`40900`（占用冲突）；客户端错误映射表写进 `docs/API.md`。
+1. ✅ **中文拼音 / 首字母搜索**（0.3.6）：`GET /api/v1/search`、`/api/v1/tracks?q=` 支持拼音全拼与首字母（如 `zhoujielun` / `zjl`）；入库时生成 `title_py` / `artist_py` / `album_py`（全拼连写 + 空格 + 首字母连写）存表，`artists.name_py`、`albums.name_py/artist_py` 同步；旧库启动时按 `user_version=4` 一次性回填；`LIKE` 匹配，不引入 FTS5。
+2. ✅ **客户端版本检查**（0.3.6）：`GET /api/v1/client/version?platform=tv|pad|car|phone|windows&channel=release` → `{ platform, channel, available, version, versionCode, url, notes, mandatory }`（每次请求实时读 `data/clients.json`，改完即生效；未知渠道回落 `release`）；配合 GitHub Release 附件下载。
+3. ✅ **搜索接口扩展**（0.3.6）：`type=tracks|albums|artists|all`、`page/size`、返回 `total: { tracks, albums, artists }`；`/api/v1/tracks?sort=plays,desc` 已有；`sort=title,asc` 按拼音排序暂未做（可选）。
+4. ✅ **错误码文档补齐**（0.3.6）：`docs/API.md` §0 新增完整错误码与客户端处理映射表（40000/40100/40300/40400/40900/42900/50000/50100/50200/50300 + 416）。
 
 **P1（体验增强，可与 M2 并行）**
 
@@ -252,6 +252,6 @@ QingningMusicEcosystem/
 ## 6. 下一步（本周立即执行）
 
 1. ✅ 建仓库 `ziyang89/QingningMusicEcosystem`，推送 0.3.5 源码，打 Release `server-v0.3.5`（附 `.fpk`）。
-2. ⏭ 服务端 0.3.6：拼音/首字母搜索 + `client/version` + 错误码文档（M1 的 P0）。
+2. ✅ 服务端 0.3.6：拼音/首字母搜索 + `client/version` + 搜索 type/分页/total + 错误码文档（M1 的 P0）。
 3. ⏭ 共享 Kotlin 模块 `qn-client` 设计与骨架（M2 起点；TV 原型代码可整理后迁入）。
-4. ⏭ GitHub Actions 基础工作流（cargo test + Python 回归）。
+4. ✅ GitHub Actions 基础工作流（cargo test + Python 回归 + fnOS 打包）。

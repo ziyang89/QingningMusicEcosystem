@@ -30,6 +30,7 @@ fn ok(data: JsonValue) -> Json<JsonValue> {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/health", get(health))
+        .route("/api/v1/client/version", get(client_version))
         .route("/api/v1/ping", get(ping))
         .route("/api/v1/network", get(network_info))
         .route("/api/v1/network/settings", get(network_settings).put(network_settings_update))
@@ -94,6 +95,55 @@ pub fn router() -> Router<AppState> {
 fn no_store(mut resp: Response) -> Response {
     resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     resp
+}
+
+/// 客户端版本检查（公开，0.3.6 起）：读 `data_dir/clients.json`（每次请求实时读取，改完即生效）。
+/// 文件结构：`{ "<platform>": { "<channel>": { version, versionCode, url, notes, mandatory } } }`，
+/// platform ∈ tv / pad / car / phone / windows；channel 省略时为 release，找不到指定渠道时回落到 release。
+#[derive(Deserialize)]
+struct ClientVersionQuery {
+    platform: Option<String>,
+    channel: Option<String>,
+}
+
+async fn client_version(State(st): State<AppState>, Query(q): Query<ClientVersionQuery>) -> AppResult<Response> {
+    let platform = q.platform.unwrap_or_default().trim().to_ascii_lowercase();
+    if platform.is_empty() || platform.len() > 24 {
+        return Err(AppError::bad_request("缺少 platform 参数（tv / pad / car / phone / windows）"));
+    }
+    let channel = q.channel.unwrap_or_default().trim().to_ascii_lowercase();
+    let channel = if channel.is_empty() { "release".to_string() } else { channel };
+    let doc: Option<JsonValue> = std::fs::read(st.data_dir.join("clients.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    let entry = doc.as_ref().and_then(|d| {
+        let p = d.get(&platform)?;
+        p.get(&channel).or_else(|| p.get("release"))
+    });
+    let text = |e: &JsonValue, k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let (version, version_code, url, notes, mandatory) = match entry {
+        Some(e) => (
+            text(e, "version"),
+            e.get("versionCode").and_then(|v| v.as_i64()).unwrap_or(0),
+            text(e, "url"),
+            text(e, "notes"),
+            e.get("mandatory").and_then(|v| v.as_bool()).unwrap_or(false),
+        ),
+        None => (String::new(), 0, String::new(), String::new(), false),
+    };
+    Ok(no_store(
+        ok(json!({
+            "platform": platform,
+            "channel": channel,
+            "available": entry.is_some(),
+            "version": version,
+            "versionCode": version_code,
+            "url": url,
+            "notes": notes,
+            "mandatory": mandatory,
+        }))
+        .into_response(),
+    ))
 }
 
 /// 极小响应体的探针接口（无需登录）：客户端用它测往返时延、并核对返回的 serverId 是否是同一台服务端
@@ -690,6 +740,31 @@ struct TracksQuery {
     favorite: Option<i64>,
     artist_id: Option<String>,
     album_id: Option<String>,
+    /// 关键词过滤（0.3.6 起）：空格分隔多词 AND，匹配标题/歌手/专辑，支持中文、拼音全拼与首字母
+    q: Option<String>,
+}
+
+fn like_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
+/// 空格分隔的多关键词 → LIKE 模式（AND 语义）
+fn like_terms(raw: &str) -> Vec<String> {
+    raw.split_whitespace().map(|t| format!("%{}%", like_escape(t))).collect()
+}
+
+/// 曲目匹配条件：标题 / 歌手 / 专辑 + 对应拼音检索键（每个词 6 个占位符）
+fn push_track_match(wh: &mut Vec<String>, vals: &mut Vec<Value>, terms: &[String]) {
+    for term in terms {
+        wh.push(
+            "(t.title LIKE ? ESCAPE '\\' OR t.artist_name LIKE ? ESCAPE '\\' OR t.album_name LIKE ? ESCAPE '\\' \
+             OR t.title_py LIKE ? ESCAPE '\\' OR t.artist_py LIKE ? ESCAPE '\\' OR t.album_py LIKE ? ESCAPE '\\')"
+                .into(),
+        );
+        for _ in 0..6 {
+            vals.push(Value::Text(term.clone()));
+        }
+    }
 }
 
 fn tracks_page(st: &AppState, user_id: &str, q: &TracksQuery) -> AppResult<JsonValue> {
@@ -717,6 +792,10 @@ fn tracks_page(st: &AppState, user_id: &str, q: &TracksQuery) -> AppResult<JsonV
     if let Some(a) = q.album_id.as_ref().filter(|s| !s.is_empty()) {
         wh.push("t.album_id = ?".into());
         vals.push(Value::Text(a.clone()));
+    }
+    if let Some(raw) = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let terms = like_terms(raw);
+        push_track_match(&mut wh, &mut vals, &terms);
     }
     let where_sql = wh.join(" AND ");
     let total: i64 = st.db.call(|c| {
@@ -922,7 +1001,7 @@ async fn get_artist(State(st): State<AppState>, _user: AuthUser, Path(id): Path<
 
 async fn artist_tracks(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
     // 分批取完全部曲目：单页上限 5000，足够覆盖任何个人曲库里的单个艺术家（含「群星」这类大合集）
-    let q = TracksQuery { page: Some(1), size: Some(5000), sort: Some("album,asc".into()), favorite: None, artist_id: Some(id), album_id: None };
+    let q = TracksQuery { page: Some(1), size: Some(5000), sort: Some("album,asc".into()), favorite: None, artist_id: Some(id), album_id: None, q: None };
     Ok(ok(tracks_page(&st, &user.user_id, &q)?))
 }
 
@@ -930,120 +1009,177 @@ async fn artist_tracks(State(st): State<AppState>, user: AuthUser, Path(id): Pat
 struct SearchQuery {
     q: Option<String>,
     limit: Option<i64>,
-}
-
-fn like_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    /// 只查某一类：tracks / albums / artists（缺省 all = 三类都查）
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    /// 配合 type=tracks|albums|artists 分页（type=all 时忽略）
+    page: Option<i64>,
+    size: Option<i64>,
 }
 
 async fn search(State(st): State<AppState>, user: AuthUser, Query(q): Query<SearchQuery>) -> AppResult<Json<JsonValue>> {
     let raw = q.q.unwrap_or_default().trim().to_string();
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let kind = match q.kind.as_deref().unwrap_or("all").trim() {
+        "tracks" => "tracks",
+        "albums" => "albums",
+        "artists" => "artists",
+        _ => "all",
+    };
+    let page = q.page.unwrap_or(1).max(1);
+    let size = q.size.unwrap_or(limit).clamp(1, 200);
     if raw.is_empty() {
-        return Ok(ok(json!({ "tracks": [], "albums": [], "artists": [] })));
+        return Ok(ok(json!({
+            "tracks": [], "albums": [], "artists": [],
+            "total": { "tracks": 0, "albums": 0, "artists": 0 }
+        })));
     }
-    let terms: Vec<String> = raw.split_whitespace().map(|t| format!("%{}%", like_escape(t))).collect();
-    let mut twh: Vec<String> = vec!["t.missing = 0".into()];
-    let mut vals: Vec<Value> = Vec::new();
-    for term in &terms {
-        twh.push("(t.title LIKE ? ESCAPE '\\' OR t.artist_name LIKE ? ESCAPE '\\' OR t.album_name LIKE ? ESCAPE '\\')".into());
-        vals.push(Value::Text(term.clone()));
-        vals.push(Value::Text(term.clone()));
-        vals.push(Value::Text(term.clone()));
-    }
-    let where_sql = twh.join(" AND ");
-    let sql = format!(
-        "SELECT {TRACK_COLS} FROM tracks t WHERE {where_sql} ORDER BY (t.title = ? COLLATE NOCASE) DESC, (t.title LIKE ? ESCAPE '\\') DESC, t.created_at DESC LIMIT ?"
-    );
-    // SQL 中占位符按出现顺序：WHERE 里的 terms（每词 3 个）→ ORDER BY 的整串标题（完全匹配优先）→ 首个词的标题前缀命中 → LIMIT
-    let mut params_t: Vec<Value> = vals.clone();
-    params_t.push(Value::Text(raw.clone()));
-    params_t.push(Value::Text(terms.first().cloned().unwrap_or_default()));
-    params_t.push(Value::Integer(limit));
-    let mut tracks: Vec<TrackDto> = st.db.call(|c| {
-        let mut stmt = c.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(params_t.iter()), |r| track_from_row(r, false))?;
-        let mut v = Vec::new();
-        for x in rows {
-            v.push(x?);
+    let terms = like_terms(&raw);
+    let mut tracks: Vec<TrackDto> = Vec::new();
+    let mut albums: Vec<AlbumDto> = Vec::new();
+    let mut artists: Vec<ArtistDto> = Vec::new();
+    let mut total_tracks = 0i64;
+    let mut total_albums = 0i64;
+    let mut total_artists = 0i64;
+
+    // ---- 曲目（标题/歌手/专辑 + 拼音检索键；整串命中标题 > 标题前缀命中 > 拼音前缀命中 > 最新入库）
+    if kind == "all" || kind == "tracks" {
+        let mut twh: Vec<String> = vec!["t.missing = 0".into()];
+        let mut vals: Vec<Value> = Vec::new();
+        push_track_match(&mut twh, &mut vals, &terms);
+        let where_sql = twh.join(" AND ");
+        total_tracks = st.db.call(|c| {
+            c.query_row(&format!("SELECT COUNT(*) FROM tracks t WHERE {where_sql}"), params_from_iter(vals.iter()), |r| r.get(0))
+        })?;
+        let (lim, off) = if kind == "tracks" { (size, (page - 1) * size) } else { (limit, 0) };
+        let sql = format!(
+            "SELECT {TRACK_COLS} FROM tracks t WHERE {where_sql} \
+             ORDER BY (t.title = ? COLLATE NOCASE) DESC, (t.title LIKE ? ESCAPE '\\') DESC, (t.title_py LIKE ? ESCAPE '\\') DESC, t.created_at DESC \
+             LIMIT ? OFFSET ?"
+        );
+        // 占位符顺序：WHERE 里的 terms（每词 6 个）→ 整串标题 → 首词标题模式 → 首词拼音前缀模式 → LIMIT → OFFSET
+        let mut params_t: Vec<Value> = vals.clone();
+        params_t.push(Value::Text(raw.clone()));
+        params_t.push(Value::Text(terms.first().cloned().unwrap_or_default()));
+        params_t.push(Value::Text(format!("{}%", like_escape(raw.split_whitespace().next().unwrap_or("")))));
+        params_t.push(Value::Integer(lim));
+        params_t.push(Value::Integer(off));
+        tracks = st.db.call(|c| {
+            let mut stmt = c.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(params_t.iter()), |r| track_from_row(r, false))?;
+            let mut v = Vec::new();
+            for x in rows {
+                v.push(x?);
+            }
+            Ok(v)
+        })?;
+        let favs = fav_set(&st, &user.user_id)?;
+        for t in &mut tracks {
+            t.is_favorite = favs.contains(&t.id);
         }
-        Ok(v)
-    })?;
-    let favs = fav_set(&st, &user.user_id)?;
-    for t in &mut tracks {
-        t.is_favorite = favs.contains(&t.id);
     }
 
-    // 专辑 / 歌手搜索
-    let mut avals: Vec<Value> = Vec::new();
-    let mut awh: Vec<String> = Vec::new();
-    for term in &terms {
-        awh.push("(a.name LIKE ? ESCAPE '\\' OR a.artist_name LIKE ? ESCAPE '\\')".into());
-        avals.push(Value::Text(term.clone()));
-        avals.push(Value::Text(term.clone()));
-    }
-    avals.push(Value::Integer(limit.min(30)));
-    let asql = format!(
-        "SELECT a.id, a.name, a.artist_name, a.artist_id, a.year, a.cover_id, COUNT(t.id), COALESCE(SUM(t.duration_ms), 0) \
-         FROM albums a JOIN tracks t ON t.album_id = a.id AND t.missing = 0 WHERE {} GROUP BY a.id ORDER BY COUNT(t.id) DESC LIMIT ?",
-        awh.join(" AND ")
-    );
-    let albums: Vec<AlbumDto> = st.db.call(|c| {
-        let mut stmt = c.prepare(&asql)?;
-        let rows = stmt.query_map(params_from_iter(avals.iter()), |r| {
-            let cover_id: Option<String> = r.get(5)?;
-            Ok(AlbumDto {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                artist: r.get(2)?,
-                artist_id: r.get(3)?,
-                year: r.get(4)?,
-                cover_uri: cover_id.as_ref().map(|c| format!("/api/v1/cover/{c}?size=480")),
-                cover_id,
-                track_count: r.get(6)?,
-                duration_ms: r.get(7)?,
-            })
-        })?;
-        let mut v = Vec::new();
-        for x in rows {
-            v.push(x?);
+    // ---- 专辑（专辑名/歌手 + 拼音检索键）
+    if kind == "all" || kind == "albums" {
+        let mut awh: Vec<String> = Vec::new();
+        let mut avals: Vec<Value> = Vec::new();
+        for term in &terms {
+            awh.push(
+                "(a.name LIKE ? ESCAPE '\\' OR a.artist_name LIKE ? ESCAPE '\\' OR a.name_py LIKE ? ESCAPE '\\' OR a.artist_py LIKE ? ESCAPE '\\')"
+                    .into(),
+            );
+            for _ in 0..4 {
+                avals.push(Value::Text(term.clone()));
+            }
         }
-        Ok(v)
-    })?;
+        let where_a = awh.join(" AND ");
+        total_albums = st.db.call(|c| {
+            c.query_row(
+                &format!("SELECT COUNT(*) FROM (SELECT a.id FROM albums a JOIN tracks t ON t.album_id = a.id AND t.missing = 0 WHERE {where_a} GROUP BY a.id)"),
+                params_from_iter(avals.iter()),
+                |r| r.get(0),
+            )
+        })?;
+        let (lim, off) = if kind == "albums" { (size, (page - 1) * size) } else { (limit.min(30), 0) };
+        let asql = format!(
+            "SELECT a.id, a.name, a.artist_name, a.artist_id, a.year, a.cover_id, COUNT(t.id), COALESCE(SUM(t.duration_ms), 0) \
+             FROM albums a JOIN tracks t ON t.album_id = a.id AND t.missing = 0 WHERE {where_a} GROUP BY a.id ORDER BY COUNT(t.id) DESC LIMIT ? OFFSET ?"
+        );
+        let mut p = avals.clone();
+        p.push(Value::Integer(lim));
+        p.push(Value::Integer(off));
+        albums = st.db.call(|c| {
+            let mut stmt = c.prepare(&asql)?;
+            let rows = stmt.query_map(params_from_iter(p.iter()), |r| {
+                let cover_id: Option<String> = r.get(5)?;
+                Ok(AlbumDto {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    artist: r.get(2)?,
+                    artist_id: r.get(3)?,
+                    year: r.get(4)?,
+                    cover_uri: cover_id.as_ref().map(|c| format!("/api/v1/cover/{c}?size=480")),
+                    cover_id,
+                    track_count: r.get(6)?,
+                    duration_ms: r.get(7)?,
+                })
+            })?;
+            let mut v = Vec::new();
+            for x in rows {
+                v.push(x?);
+            }
+            Ok(v)
+        })?;
+    }
 
-    let mut rvals: Vec<Value> = Vec::new();
-    let mut rwh: Vec<String> = Vec::new();
-    for term in &terms {
-        // 同时匹配艺术家当前名字，以及“原始联合署名”（如 张学友/周慧敏）：搜索原署名也能找到拆分后的各位艺术家
-        rwh.push("(ar.name LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM track_artists ta2 JOIN tracks t2 ON t2.id = ta2.track_id AND t2.missing = 0 WHERE ta2.artist_id = ar.id AND t2.artist_name LIKE ? ESCAPE '\\'))".into());
-        rvals.push(Value::Text(term.clone()));
-        rvals.push(Value::Text(term.clone()));
-    }
-    rvals.push(Value::Integer(limit.min(30)));
-    let rsql = format!(
-        "SELECT ar.id, ar.name, \
-                (SELECT COUNT(*) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0 WHERE ta.artist_id = ar.id), \
-                (SELECT COUNT(DISTINCT t.album_id) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0 WHERE ta.artist_id = ar.id), ar.avatar_id \
-         FROM artists ar WHERE {} ORDER BY 3 DESC LIMIT ?",
-        rwh.join(" AND ")
-    );
-    let artists: Vec<ArtistDto> = st.db.call(|c| {
-        let mut stmt = c.prepare(&rsql)?;
-        let rows = stmt.query_map(params_from_iter(rvals.iter()), |r| {
-            artist_dto_from_row(r)
-        })?;
-        let mut v = Vec::new();
-        for x in rows {
-            v.push(x?);
+    // ---- 艺术家（当前名字 + 原始联合署名 + 拼音检索键）
+    if kind == "all" || kind == "artists" {
+        let mut rvals: Vec<Value> = Vec::new();
+        let mut rwh: Vec<String> = Vec::new();
+        for term in &terms {
+            // 同时匹配艺术家当前名字，以及“原始联合署名”（如 张学友/周慧敏）：搜索原署名也能找到拆分后的各位艺术家
+            rwh.push(
+                "(ar.name LIKE ? ESCAPE '\\' OR ar.name_py LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM track_artists ta2 JOIN tracks t2 ON t2.id = ta2.track_id AND t2.missing = 0 WHERE ta2.artist_id = ar.id AND (t2.artist_name LIKE ? ESCAPE '\\' OR t2.artist_py LIKE ? ESCAPE '\\')))"
+                    .into(),
+            );
+            for _ in 0..4 {
+                rvals.push(Value::Text(term.clone()));
+            }
         }
-        Ok(v)
-    })?;
+        let where_r = rwh.join(" AND ");
+        total_artists = st.db.call(|c| {
+            c.query_row(&format!("SELECT COUNT(*) FROM artists ar WHERE {where_r}"), params_from_iter(rvals.iter()), |r| r.get(0))
+        })?;
+        let (lim, off) = if kind == "artists" { (size, (page - 1) * size) } else { (limit.min(30), 0) };
+        rvals.push(Value::Integer(lim));
+        rvals.push(Value::Integer(off));
+        let rsql = format!(
+            "SELECT ar.id, ar.name, \
+                    (SELECT COUNT(*) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0 WHERE ta.artist_id = ar.id), \
+                    (SELECT COUNT(DISTINCT t.album_id) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id AND t.missing = 0 WHERE ta.artist_id = ar.id), ar.avatar_id \
+             FROM artists ar WHERE {where_r} ORDER BY 3 DESC LIMIT ? OFFSET ?"
+        );
+        artists = st.db.call(|c| {
+            let mut stmt = c.prepare(&rsql)?;
+            let rows = stmt.query_map(params_from_iter(rvals.iter()), |r| artist_dto_from_row(r))?;
+            let mut v = Vec::new();
+            for x in rows {
+                v.push(x?);
+            }
+            Ok(v)
+        })?;
+    }
 
     // 搜索结果里出现艺术家时，顺手把还缺头像的艺术家丢到后台自动获取（幂等，无待补时零开销）
     if !artists.is_empty() {
         online::spawn_artist_enrich(st.clone());
     }
-    Ok(ok(json!({ "tracks": tracks, "albums": albums, "artists": artists })))
+    Ok(ok(json!({
+        "tracks": tracks,
+        "albums": albums,
+        "artists": artists,
+        "total": { "tracks": total_tracks, "albums": total_albums, "artists": total_artists }
+    })))
 }
 
 // ---------------------------------------------------------------- favorites / history

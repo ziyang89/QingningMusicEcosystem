@@ -116,6 +116,33 @@ def main():
     st, _, j = http(base, "GET", "/api/v1/search?q=" + urllib.parse.quote("绝对不存在的关键词"), token)
     check("无结果搜索返回空", j["data"]["tracks"] == [] and j["data"]["albums"] == [] and j["data"]["artists"] == [])
 
+    print("== 搜索（0.3.6 拼音全拼 / 首字母 / type / 分页）")
+    for q, want in [("zhoujielun", "晴天"), ("zjl", "晴天"), ("qingtian", "晴天"), ("qt", "晴天"),
+                    ("linyilian", "这些那些"), ("lyl", "这些那些"), ("zhexienaxie", "这些那些"), ("zxnx", "这些那些"),
+                    ("yaoqushenmedifang", "要去什么地方"), ("yqsmdf", "要去什么地方"), ("lemontree", "Lemon Tree")]:
+        st, _, j = http(base, "GET", "/api/v1/search?q=" + urllib.parse.quote(q), token)
+        titles = [t["title"] for t in j["data"]["tracks"]]
+        check(f"拼音搜索 {q!r} 命中 {want!r}", want in titles, str(titles))
+    st, _, j = http(base, "GET", "/api/v1/search?q=zjl", token)
+    check("拼音搜索同时命中专辑与艺术家（zjl → 叶惠美 / 周杰伦）",
+          any(a["name"] == "叶惠美" for a in j["data"]["albums"]) and any(a["name"] == "周杰伦" for a in j["data"]["artists"]),
+          f"albums={[a['name'] for a in j['data']['albums']]} artists={[a['name'] for a in j['data']['artists']]}")
+    check("搜索返回 total 计数", isinstance(j["data"].get("total"), dict) and j["data"]["total"].get("tracks", 0) >= 1, str(j["data"].get("total")))
+    st, _, j = http(base, "GET", "/api/v1/search?q=" + urllib.parse.quote("周杰伦 jay"), token)
+    check("中文 + 拼音混合多词搜索仍可用（无匹配为空，不报错）", st == 200 and j["data"]["tracks"] == [], str(j.get("code")))
+    st, _, j = http(base, "GET", "/api/v1/search?q=zjl&type=tracks", token)
+    check("type=tracks 只返回曲目", [t["title"] for t in j["data"]["tracks"]] == ["晴天"] and j["data"]["albums"] == [] and j["data"]["artists"] == [] and j["data"]["total"]["tracks"] == 1, str(j["data"])[:200])
+    st, _, j = http(base, "GET", "/api/v1/search?q=zjl&type=artists", token)
+    check("type=artists 只返回艺术家", j["data"]["tracks"] == [] and j["data"]["albums"] == [] and [a["name"] for a in j["data"]["artists"]] == ["周杰伦"], str(j["data"])[:200])
+    st, _, j = http(base, "GET", "/api/v1/search?q=" + urllib.parse.quote("周") + "&type=tracks&page=1&size=1", token)
+    check("type=tracks 分页 size=1（total 仍为全量）", len(j["data"]["tracks"]) == 1 and j["data"]["total"]["tracks"] >= 1, f"len={len(j['data']['tracks'])} total={j['data']['total']}")
+    st, _, j = http(base, "GET", "/api/v1/tracks?q=zjl&size=100", token)
+    check("/tracks?q=zjl 拼音过滤", j["data"]["total"] == 1 and j["data"]["list"][0]["title"] == "晴天", str(j["data"])[:160])
+    st, _, j = http(base, "GET", "/api/v1/tracks?q=" + urllib.parse.quote("林忆莲 lyl") + "&size=100", token)
+    check("/tracks?q 中文 + 拼音多词 AND", j["data"]["total"] == 1 and j["data"]["list"][0]["title"] == "这些那些", str(j["data"])[:160])
+    st, _, j = http(base, "GET", "/api/v1/tracks?q=zzzznotexist&size=100", token)
+    check("/tracks?q 无匹配返回空列表", j["data"]["total"] == 0 and j["data"]["list"] == [], str(j["data"])[:120])
+
     print("== 歌词")
     st, _, j = http(base, "GET", "/api/v1/lyrics/" + t_flac["id"], token)
     check("同名 .lrc 歌词读取", "相爱可以再快一些" in j["data"]["content"], str(j["data"])[:80])

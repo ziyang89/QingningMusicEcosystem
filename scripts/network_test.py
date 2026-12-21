@@ -137,7 +137,7 @@ def main():
         net = net or {}
         check("network.serverId 与 ping 一致", net.get("serverId") == sid)
         check("network.name 来自 --server-name", net.get("name") == "测试NAS", str(net.get("name")))
-        check("network.version = 0.3.5", net.get("version") == "0.3.5", str(net.get("version")))
+        check("network.version = 0.3.6", net.get("version") == "0.3.6", str(net.get("version")))
         check("network.protocol = 1", net.get("protocol") == 1)
         check("network.port = 监听端口", net.get("port") == port, str(net.get("port")))
         check("network.tls 默认 false", net.get("tls") is False)
@@ -155,6 +155,52 @@ def main():
         check("network 带 Cache-Control: no-store", "no-store" in hd.get("cache-control", ""))
         check("network 带 CORS 头 ACAO *", hd.get("access-control-allow-origin") == "*")
         print("  INFO  endpoints:", [e["url"] for e in eps])
+
+        # ---------------- 客户端版本检查（0.3.6） ----------------
+        print("== /api/v1/client/version ==")
+        st, _, cv = http(base, "GET", "/api/v1/client/version")
+        check("缺 platform → 400", st == 400, str(st))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=tv")
+        d = (cv or {}).get("data") or {}
+        check("无 clients.json 时 available=false（不报错）", st == 200 and d.get("available") is False and d.get("version") == "" and d.get("versionCode") == 0, str(cv)[:160])
+        cpath = os.path.join(data_dir, "clients.json")
+        with open(cpath, "w", encoding="utf-8") as f:
+            json.dump({
+                "tv": {
+                    "release": {"version": "2.0.0", "versionCode": 20000, "url": "https://example.com/tv-2.0.0.apk", "notes": "TV 2.0", "mandatory": False},
+                    "beta": {"version": "2.1.0-beta1", "versionCode": 20101, "url": "https://example.com/tv-2.1.0.apk", "notes": "beta", "mandatory": True},
+                },
+                "phone": {"release": {"version": "1.0.0", "versionCode": 10000, "url": "", "notes": "", "mandatory": False}},
+            }, f)
+        st, hd, cv = http(base, "GET", "/api/v1/client/version?platform=tv")
+        d = (cv or {}).get("data") or {}
+        check(
+            "tv/release 免登录可读（字段齐全）",
+            st == 200 and d.get("available") is True and d.get("version") == "2.0.0" and d.get("versionCode") == 20000
+            and d.get("url") == "https://example.com/tv-2.0.0.apk" and d.get("notes") == "TV 2.0" and d.get("mandatory") is False,
+            str(d),
+        )
+        check("client/version Cache-Control: no-store", "no-store" in hd.get("cache-control", ""), hd.get("cache-control", ""))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=TV&channel=beta")
+        d = (cv or {}).get("data") or {}
+        check("platform 大小写无关 + channel=beta", d.get("version") == "2.1.0-beta1" and d.get("mandatory") is True and d.get("channel") == "beta", str(d))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=tv&channel=nightly")
+        d = (cv or {}).get("data") or {}
+        check("未知 channel 回落 release", d.get("available") is True and d.get("version") == "2.0.0", str(d))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=car")
+        d = (cv or {}).get("data") or {}
+        check("未配置的平台 available=false", st == 200 and d.get("available") is False and d.get("platform") == "car", str(cv)[:160])
+        # 热更新：改文件后无需重启即生效
+        with open(cpath, "w", encoding="utf-8") as f:
+            json.dump({"tv": {"release": {"version": "2.0.1", "versionCode": 20001, "url": "https://example.com/tv-2.0.1.apk", "notes": "hot", "mandatory": True}}}, f)
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=tv")
+        d = (cv or {}).get("data") or {}
+        check("clients.json 热更新即时生效（2.0.1 / mandatory）", d.get("version") == "2.0.1" and d.get("versionCode") == 20001 and d.get("mandatory") is True, str(d))
+        with open(cpath, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=tv")
+        d = (cv or {}).get("data") or {}
+        check("clients.json 损坏时安全回落 available=false", st == 200 and d.get("available") is False, str(cv)[:120])
 
         # ---------------- settings 权限 ----------------
         print("== /api/v1/network/settings 权限与校验 ==")

@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.3.5`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.3.6`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -63,6 +63,16 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.3.6 更新记录（2026-12-21）
+
+M1 服务端补齐（P0，客户端接入前置）：
+
+- **中文拼音 / 首字母搜索**：新增 `server/src/pinyin.rs`（`pinyin 0.10` 纯 Rust，仅启用 `plain` 特性），入库时给曲目 / 艺术家 / 专辑生成检索键 `全拼连写 + 空格 + 首字母连写`（「周杰伦」→ `zhoujielun zjl`、「晴天」→ `qingtian qt`、「Lemon Tree」→ `lemontree lt`），写入 `tracks.title_py / artist_py / album_py`、`artists.name_py`、`albums.name_py / artist_py`；旧库首次启动按 `PRAGMA user_version = 4` 一次性回填（幂等）。`GET /api/v1/search` 与 `GET /api/v1/tracks?q=` 每个关键词同时匹配原标题列与检索键，支持中文子串、全拼、首字母、中英混排与空格多词 AND；排序为「整串命中标题 > 首词标题前缀 > 首词拼音前缀 > 最新入库」。
+- **搜索接口扩展**：`/api/v1/search` 新增 `type=tracks|albums|artists|all`（缺省 `all`）、`page` / `size` 分页，响应新增 `total: { tracks, albums, artists }`；`/api/v1/tracks` 新增 `q` 关键词过滤。
+- **客户端版本检查**：新增公开接口 `GET /api/v1/client/version?platform=tv|pad|car|phone|windows&channel=release`，每次请求实时读 `data_dir/clients.json`（改完即生效，无需重启），返回 `{ platform, channel, available, version, versionCode, url, notes, mandatory }`；未知渠道回落该平台 `release`，文件缺失/损坏安全返回 `available=false`。
+- **错误码文档**：`docs/API.md` §0 补全错误码与客户端处理映射表（40000 / 40100 / 40300 / 40400 / 40900 / 42900 / 50000 / 50100 / 50200 / 50300 + 416 Range 越界）。
+- 测试：Rust 单测 22+1（新增 `pinyin` 3 项、`db` 迁移回填 1 项）、`network_test.py` 112/112（新增 client/version 9 项）、`smoke_test.py` 71/71（新增拼音搜索 / type / 分页 / tracks?q 20 项）、`accounts_test.py` 53/53。
 
 ### 0.3.5 更新记录（2026-12-21）
 

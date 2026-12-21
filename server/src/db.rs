@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS artists (
   name TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL,
   avatar_id TEXT,
-  avatar_done INTEGER NOT NULL DEFAULT 0
+  avatar_done INTEGER NOT NULL DEFAULT 0,
+  name_py TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS albums (
@@ -53,6 +54,8 @@ CREATE TABLE IF NOT EXISTS albums (
   year INTEGER NOT NULL DEFAULT 0,
   cover_id TEXT,
   created_at INTEGER NOT NULL,
+  name_py TEXT NOT NULL DEFAULT '',
+  artist_py TEXT NOT NULL DEFAULT '',
   UNIQUE(name, artist_name)
 );
 
@@ -87,6 +90,9 @@ CREATE TABLE IF NOT EXISTS tracks (
   mtime INTEGER NOT NULL DEFAULT 0,
   cover_id TEXT,
   missing INTEGER NOT NULL DEFAULT 0,
+  title_py TEXT NOT NULL DEFAULT '',
+  artist_py TEXT NOT NULL DEFAULT '',
+  album_py TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -156,6 +162,12 @@ fn migrate(conn: &Connection) {
         ("users", "avatar", "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"),
         ("artists", "avatar_id", "ALTER TABLE artists ADD COLUMN avatar_id TEXT"),
         ("artists", "avatar_done", "ALTER TABLE artists ADD COLUMN avatar_done INTEGER NOT NULL DEFAULT 0"),
+        ("artists", "name_py", "ALTER TABLE artists ADD COLUMN name_py TEXT NOT NULL DEFAULT ''"),
+        ("albums", "name_py", "ALTER TABLE albums ADD COLUMN name_py TEXT NOT NULL DEFAULT ''"),
+        ("albums", "artist_py", "ALTER TABLE albums ADD COLUMN artist_py TEXT NOT NULL DEFAULT ''"),
+        ("tracks", "title_py", "ALTER TABLE tracks ADD COLUMN title_py TEXT NOT NULL DEFAULT ''"),
+        ("tracks", "artist_py", "ALTER TABLE tracks ADD COLUMN artist_py TEXT NOT NULL DEFAULT ''"),
+        ("tracks", "album_py", "ALTER TABLE tracks ADD COLUMN album_py TEXT NOT NULL DEFAULT ''"),
     ] {
         if !has_column(conn, table, col) {
             let _ = conn.execute(ddl, []);
@@ -185,6 +197,67 @@ fn migrate(conn: &Connection) {
              PRAGMA user_version = 3;",
         );
     }
+    // v4：拼音 / 首字母检索键（0.3.6），老库启动时一次性回填
+    let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+    if ver < 4 {
+        backfill_pinyin(conn);
+        let _ = conn.execute_batch("PRAGMA user_version = 4;");
+    }
+}
+
+/// v4 迁移：给旧库的曲目 / 艺术家 / 专辑回填 `search_key` 检索键（幂等，已填过的不再动）
+fn backfill_pinyin(conn: &Connection) {
+    use crate::pinyin::search_key;
+    let tx = match conn.unchecked_transaction() {
+        Ok(t) => t,
+        Err(_) => return,
+    };
+    let tracks: Vec<(String, String, String, String)> = tx
+        .prepare("SELECT id, title, artist_name, album_name FROM tracks WHERE title_py = '' OR artist_py = '' OR album_py = ''")
+        .and_then(|mut stmt| {
+            let v: Vec<(String, String, String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .flatten()
+                .collect();
+            Ok(v)
+        })
+        .unwrap_or_default();
+    for (id, title, artist, album) in &tracks {
+        let _ = tx.execute(
+            "UPDATE tracks SET title_py = ?2, artist_py = ?3, album_py = ?4 WHERE id = ?1",
+            params![id, search_key(title), search_key(artist), search_key(album)],
+        );
+    }
+    let artists: Vec<(String, String)> = tx
+        .prepare("SELECT id, name FROM artists WHERE name_py = ''")
+        .and_then(|mut stmt| {
+            let v: Vec<(String, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.flatten().collect();
+            Ok(v)
+        })
+        .unwrap_or_default();
+    for (id, name) in &artists {
+        let _ = tx.execute("UPDATE artists SET name_py = ?2 WHERE id = ?1", params![id, search_key(name)]);
+    }
+    let albums: Vec<(String, String, String)> = tx
+        .prepare("SELECT id, name, artist_name FROM albums WHERE name_py = '' OR artist_py = ''")
+        .and_then(|mut stmt| {
+            let v: Vec<(String, String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .flatten()
+                .collect();
+            Ok(v)
+        })
+        .unwrap_or_default();
+    for (id, name, artist) in &albums {
+        let _ = tx.execute(
+            "UPDATE albums SET name_py = ?2, artist_py = ?3 WHERE id = ?1",
+            params![id, search_key(name), search_key(artist)],
+        );
+    }
+    if !tracks.is_empty() || !artists.is_empty() || !albums.is_empty() {
+        tracing::info!("拼音检索键回填：曲目 {} / 艺术家 {} / 专辑 {}", tracks.len(), artists.len(), albums.len());
+    }
+    let _ = tx.commit();
 }
 
 /// v2 迁移：把每首歌的 artist_name 拆成多位独立艺术家写入 track_artists（如「张学友/周慧敏」拆成张学友、周慧敏，
@@ -301,5 +374,54 @@ impl Db {
         };
         let mut g = Guard { conn: Some(conn), idle: self.idle.clone() };
         f(g.conn.as_mut().unwrap())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_v4_backfills_pinyin_keys() {
+        let path = std::env::temp_dir().join(format!("qn_db_test_{}.db", uuid::Uuid::new_v4().simple()));
+        let now = crate::models::now_secs();
+        {
+            let db = Db::open(&path).unwrap();
+            db.call(|c| {
+                c.execute(
+                    "INSERT INTO tracks(id, path, title, artist_name, album_name, created_at, updated_at) VALUES ('t1','/m/a.flac','晴天','周杰伦','叶惠美',?1,?1)",
+                    [now],
+                )?;
+                c.execute("INSERT INTO artists(id, name, created_at) VALUES ('a1','周杰伦',?1)", [now])?;
+                c.execute("INSERT INTO albums(id, name, artist_name, created_at) VALUES ('al1','叶惠美','周杰伦',?1)", [now])?;
+                // 模拟老库：清空检索键并把 user_version 降回 3
+                c.execute_batch(
+                    "UPDATE tracks SET title_py='', artist_py='', album_py=''; UPDATE artists SET name_py=''; \
+                     UPDATE albums SET name_py='', artist_py=''; PRAGMA user_version = 3;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let (tp, ap, alp, np, anp, aap, ver): (String, String, String, String, String, String, i64) = db
+            .call(|c| {
+                let row = c.query_row(
+                    "SELECT t.title_py, t.artist_py, t.album_py, ar.name_py, al.name_py, al.artist_py \
+                     FROM tracks t, artists ar, albums al WHERE t.id='t1' AND ar.id='a1' AND al.id='al1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                )?;
+                let ver: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+                Ok((row.0, row.1, row.2, row.3, row.4, row.5, ver))
+            })
+            .unwrap();
+        assert_eq!((tp.as_str(), ap.as_str(), alp.as_str()), ("qingtian qt", "zhoujielun zjl", "yehuimei yhm"));
+        assert_eq!((np.as_str(), anp.as_str(), aap.as_str()), ("zhoujielun zjl", "yehuimei yhm", "zhoujielun zjl"));
+        assert_eq!(ver, 4);
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 }

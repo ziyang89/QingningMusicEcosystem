@@ -446,7 +446,10 @@ impl<'a> UpsertCtx<'a> {
             Some(id) => id,
             None => {
                 let id = Uuid::new_v4().simple().to_string();
-                self.tx.execute("INSERT INTO artists(id, name, created_at) VALUES (?1, ?2, ?3)", params![id, name, self.now])?;
+                self.tx.execute(
+                    "INSERT INTO artists(id, name, created_at, name_py) VALUES (?1, ?2, ?3, ?4)",
+                    params![id, name, self.now, crate::pinyin::search_key(name)],
+                )?;
                 id
             }
         };
@@ -481,8 +484,8 @@ impl<'a> UpsertCtx<'a> {
             None => {
                 let id = Uuid::new_v4().simple().to_string();
                 self.tx.execute(
-                    "INSERT INTO albums(id, name, artist_id, artist_name, year, cover_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![id, name, artist_id, artist_name, year, cover_id, self.now],
+                    "INSERT INTO albums(id, name, artist_id, artist_name, year, cover_id, created_at, name_py, artist_py) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![id, name, artist_id, artist_name, year, cover_id, self.now, crate::pinyin::search_key(name), crate::pinyin::search_key(artist_name)],
                 )?;
                 id
             }
@@ -826,15 +829,18 @@ fn upsert_parsed(
     let album_id = ctx.album_id(&album_name, &artist_name, &artist_id, p.year, cover_id.as_deref())?;
     let pid = pid_of(p);
     let track_id_used: String;
+    let title_py = crate::pinyin::search_key(&p.title);
+    let artist_py = crate::pinyin::search_key(&artist_name);
+    let album_py = crate::pinyin::search_key(&album_name);
 
     match existing.get(&ps) {
         Some(x) => {
             ctx.tx.execute(
-                "UPDATE tracks SET pid=?2, title=?3, artist_id=?4, artist_name=?5, album_id=?6, album_name=?7, track_no=?8, disc_no=?9, year=?10, genre=?11, duration_ms=?12, format=?13, codec=?14, bitrate_bps=?15, sample_rate_hz=?16, channels=?17, bit_depth=?18, size_bytes=?19, mtime=?20, cover_id=COALESCE(?21, cover_id), missing=0, updated_at=?22 WHERE id=?1",
+                "UPDATE tracks SET pid=?2, title=?3, artist_id=?4, artist_name=?5, album_id=?6, album_name=?7, track_no=?8, disc_no=?9, year=?10, genre=?11, duration_ms=?12, format=?13, codec=?14, bitrate_bps=?15, sample_rate_hz=?16, channels=?17, bit_depth=?18, size_bytes=?19, mtime=?20, cover_id=COALESCE(?21, cover_id), missing=0, title_py=?22, artist_py=?23, album_py=?24, updated_at=?25 WHERE id=?1",
                 params![
                     x.id, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
                     p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
-                    size, mtime, cover_id, now
+                    size, mtime, cover_id, title_py, artist_py, album_py, now
                 ],
             )?;
             track_id_used = x.id.clone();
@@ -861,11 +867,11 @@ fn upsert_parsed(
             match moved_id {
                 Some(id) => {
                     ctx.tx.execute(
-                        "UPDATE tracks SET path=?2, pid=?3, title=?4, artist_id=?5, artist_name=?6, album_id=?7, album_name=?8, track_no=?9, disc_no=?10, year=?11, genre=?12, duration_ms=?13, format=?14, codec=?15, bitrate_bps=?16, sample_rate_hz=?17, channels=?18, bit_depth=?19, size_bytes=?20, mtime=?21, cover_id=COALESCE(?22, cover_id), missing=0, updated_at=?23 WHERE id=?1",
+                        "UPDATE tracks SET path=?2, pid=?3, title=?4, artist_id=?5, artist_name=?6, album_id=?7, album_name=?8, track_no=?9, disc_no=?10, year=?11, genre=?12, duration_ms=?13, format=?14, codec=?15, bitrate_bps=?16, sample_rate_hz=?17, channels=?18, bit_depth=?19, size_bytes=?20, mtime=?21, cover_id=COALESCE(?22, cover_id), missing=0, title_py=?23, artist_py=?24, album_py=?25, updated_at=?26 WHERE id=?1",
                         params![
                             id, ps, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
                             p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
-                            size, mtime, cover_id, now
+                            size, mtime, cover_id, title_py, artist_py, album_py, now
                         ],
                     )?;
                     track_id_used = id.clone();
@@ -875,11 +881,11 @@ fn upsert_parsed(
                 None => {
                     let id = Uuid::new_v4().simple().to_string();
                     ctx.tx.execute(
-                        "INSERT INTO tracks(id, path, pid, title, artist_id, artist_name, album_id, album_name, track_no, disc_no, year, genre, duration_ms, format, codec, bitrate_bps, sample_rate_hz, channels, bit_depth, size_bytes, mtime, cover_id, missing, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,0,?23,?23)",
+                        "INSERT INTO tracks(id, path, pid, title, artist_id, artist_name, album_id, album_name, track_no, disc_no, year, genre, duration_ms, format, codec, bitrate_bps, sample_rate_hz, channels, bit_depth, size_bytes, mtime, cover_id, missing, title_py, artist_py, album_py, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,0,?23,?24,?25,?26,?26)",
                         params![
                             id, ps, pid, p.title, artist_id, artist_name, album_id, album_name, p.track_no, p.disc_no, p.year,
                             p.genre, p.duration_ms, p.format, p.codec, p.bitrate_bps, p.sample_rate_hz, p.channels, p.bit_depth,
-                            size, mtime, cover_id, now
+                            size, mtime, cover_id, title_py, artist_py, album_py, now
                         ],
                     )?;
                     track_id_used = id;

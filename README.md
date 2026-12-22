@@ -20,9 +20,9 @@
 | --- | --- | --- |
 | M0 | 新仓库上线、Release、CI | 进行中 |
 | M1 | 服务端补齐（拼音搜索、客户端版本检查已完成；歌单/进度同步/推荐等 P1 待做） | 进行中 |
-| M2 | 现成 TV / 平板 / 车机三端接入青柠服务端（共享 Kotlin 模块 `qn-client`，单后端） | 进行中（`qn-client` + TV 1.8.1 + 平板 1.0.5（含小爱流转）完成；车机待接入） |
+| M2 | 现成 TV / 平板 / 车机三端接入青柠服务端（共享 Kotlin 模块 `qn-client`，单后端） | 已完成（`qn-client` + TV 1.8.2 + 平板 1.0.10 + 车机 0.9.31，均含小爱流转） |
 | M3 | **Rust 核心 `qn-core` + Kotlin Compose 界面**重做三端 | 待开始 |
-| M4 | Android 手机端 | 待开始 |
+| M4 | Android 手机端 | 初版完成（`clients/android/phone-app` 1.0.8；扫码连接待做） |
 | M5 | Windows 桌面端（MSI 正式安装版） | 待开始 |
 | M6 | 跨端同步与 1.0 发布 | 待开始 |
 
@@ -34,6 +34,7 @@
 ├─ server/                 Rust 服务端（单二进制 qingning-music）
 │  └─ src/                 main / config / db / models / auth / library / cover / online / tidy
 │                          api / error / state / network / tls / xiaomi
+├─ clients/android/        共享 Kotlin 客户端库 qn-client + 手机端 Compose 工程 phone-app
 ├─ web/                    Web 端（index.html / style.css / app.js + fonts/ 自托管字体）
 ├─ scripts/
 │  ├─ env.sh               开发环境（cargo + 便携 mingw gcc）

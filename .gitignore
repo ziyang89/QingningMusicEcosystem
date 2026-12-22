@@ -21,4 +21,7 @@ Thumbs.db
 # Android / Gradle 客户端模块（clients/android/*）
 /clients/android/*/.gradle/
 /clients/android/*/build/
+/clients/android/*/app/build/
 /clients/android/*/local.properties
+/clients/android/*/.kotlin/
+/clients/android/*/signing.properties

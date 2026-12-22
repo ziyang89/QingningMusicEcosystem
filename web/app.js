@@ -235,6 +235,112 @@
     });
   }
 
+  // ------------------------------------------------------------ 网页内输入弹窗（替代 window.prompt，如重置密码）
+  // 返回 Promise<string|null>：确认为输入内容；取消 / Esc / 点遮罩 = null。带显示/隐藏切换与长度校验（按字符计，与服务端一致）
+  function qnPrompt(o) {
+    o = o || {};
+    if (qnDlgClose) qnDlgClose(false);
+    return new Promise((resolve) => {
+      const prevFocus = document.activeElement;
+      const minLen = o.minLen || 1;
+      const maxLen = o.maxLen || 128;
+      const scrim = document.createElement('div');
+      scrim.className = 'dlg-scrim';
+      scrim.innerHTML =
+        '<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="qnDlgTitle" tabindex="-1">'
+        + '<div class="dlg__top">'
+        + '<span class="dlg__ico" aria-hidden="true">' + ICON(o.icon || 'shield') + '</span>'
+        + '<div class="dlg__head">'
+        + (o.eyebrow ? '<span class="dlg__eyebrow">' + esc(o.eyebrow) + '</span>' : '')
+        + '<h2 class="dlg__title" id="qnDlgTitle">' + esc(o.title || '') + '</h2>'
+        + '</div></div>'
+        + '<div class="dlg__body">'
+        + (o.lead ? '<p class="dlg-lead">' + esc(o.lead) + '</p>' : '')
+        + '<div class="dlg-field" id="qnDlgField"><div class="dlg-field__box">'
+        + '<input class="dlg-input" id="qnDlgInput" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="' + esc(o.placeholder || '') + '" aria-describedby="qnDlgHint">'
+        + '<button type="button" class="dlg-eye" id="qnDlgEye" aria-label="显示密码" aria-pressed="false" title="显示密码">' + ICON('eye') + '</button>'
+        + '</div><p class="dlg-hint" id="qnDlgHint" role="status"></p></div>'
+        + '</div>'
+        + '<div class="dlg__foot">'
+        + '<button type="button" class="btn-ghost" data-dlg="cancel">' + esc(o.cancelText || '取消') + '</button>'
+        + '<button type="button" class="btn-primary" data-dlg="ok">' + esc(o.confirmText || '保存') + '</button>'
+        + '</div></div>';
+      document.body.appendChild(scrim);
+      const box = scrim.firstElementChild;
+      const input = box.querySelector('#qnDlgInput');
+      const eyeBtn = box.querySelector('#qnDlgEye');
+      const field = box.querySelector('#qnDlgField');
+      const hint = box.querySelector('#qnDlgHint');
+      const okBtn = box.querySelector('[data-dlg="ok"]');
+      const cancelBtn = box.querySelector('[data-dlg="cancel"]');
+      let done = false;
+      const refresh = () => {
+        const len = Array.from(input.value).length;
+        let bad = '';
+        let ok = false;
+        if (len === 0) hint.textContent = '请输入 ' + minLen + '–' + maxLen + ' 位' + (o.hint ? '：' + o.hint : '');
+        else if (len < minLen) bad = '至少 ' + minLen + ' 位，还差 ' + (minLen - len) + ' 位';
+        else if (len > maxLen) bad = '最多 ' + maxLen + ' 位，已超出 ' + (len - maxLen) + ' 位';
+        else { ok = true; hint.textContent = '长度 ' + len + ' / ' + maxLen + ' 位'; }
+        if (bad) hint.textContent = bad;
+        field.classList.toggle('is-bad', !!bad);
+        hint.classList.toggle('is-bad', !!bad);
+        hint.classList.toggle('is-ok', ok);
+        okBtn.disabled = !ok;
+      };
+      const close = (val) => {
+        if (done) return;
+        done = true;
+        scrim.classList.remove('is-open');
+        document.removeEventListener('keydown', onKey, true);
+        if (qnDlgClose === closeFn) qnDlgClose = null;
+        let removed = false;
+        const rm = () => { if (removed) return; removed = true; if (scrim.parentNode) scrim.parentNode.removeChild(scrim); };
+        scrim.addEventListener('transitionend', (ev) => { if (ev.target === scrim && ev.propertyName === 'opacity') rm(); });
+        setTimeout(rm, 320);
+        try { if (prevFocus && prevFocus.isConnected && prevFocus.focus) prevFocus.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+        resolve(val === undefined ? null : val);
+      };
+      const closeFn = () => close(null);
+      const submit = () => {
+        refresh();
+        if (okBtn.disabled) { input.focus(); return; }
+        close(input.value);
+      };
+      const onKey = (ev) => {
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(null); return; }
+        if (ev.key === 'Tab') {
+          const list = [input, eyeBtn, cancelBtn, okBtn].filter((el) => !el.disabled);
+          const i = list.indexOf(document.activeElement);
+          ev.preventDefault();
+          const next = ev.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : (i < 0 || i >= list.length - 1 ? 0 : i + 1);
+          list[next].focus();
+        }
+      };
+      input.addEventListener('input', refresh);
+      input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); submit(); } });
+      okBtn.addEventListener('click', submit);
+      cancelBtn.addEventListener('click', () => close(null));
+      eyeBtn.addEventListener('click', () => {
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        eyeBtn.setAttribute('aria-pressed', String(show));
+        eyeBtn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+        eyeBtn.title = show ? '隐藏密码' : '显示密码';
+        eyeBtn.innerHTML = ICON(show ? 'eye-off' : 'eye');
+        input.focus();
+      });
+      scrim.addEventListener('pointerdown', (ev) => { if (ev.target === scrim) { ev.preventDefault(); close(null); } });
+      document.addEventListener('keydown', onKey, true);
+      qnDlgClose = closeFn;
+      refresh();
+      requestAnimationFrame(() => {
+        scrim.classList.add('is-open');
+        input.focus({ preventScroll: true });
+      });
+    });
+  }
+
   async function api(path, opts) {
     opts = opts || {};
     const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
@@ -3846,12 +3952,22 @@
       }
       const pwB = e.target.closest('[data-user-pw]');
       if (pwB) {
-        const pw = window.prompt('为「' + pwB.dataset.username + '」设置新密码（6–64 位）：', '');
+        const uname = pwB.dataset.username;
+        const pw = await qnPrompt({
+          eyebrow: '账号管理',
+          icon: 'shield',
+          title: '为「' + uname + '」设置新密码',
+          lead: '保存后该账号的旧登录会立即失效，需要用新密码重新登录。',
+          placeholder: '输入新密码（6–64 位）',
+          hint: '至少 6 位，最多 64 位',
+          minLen: 6,
+          maxLen: 64,
+          confirmText: '保存新密码',
+        });
         if (pw === null) return;
-        if (pw.length < 6) { toast('密码至少 6 位'); return; }
         try {
           await api('/api/v1/users/' + encodeURIComponent(pwB.dataset.userPw) + '/password', { method: 'POST', body: { password: pw } });
-          toast('已重置「' + pwB.dataset.username + '」的密码，旧登录已失效');
+          toast('已重置「' + uname + '」的密码，旧登录已失效');
         } catch (err) { toast(err.message); }
         return;
       }

@@ -64,6 +64,10 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
 
+### 0.3.9 更新记录（2026-12-22）
+
+- **重置密码改为网页内输入弹窗**（`qnPrompt`，替代浏览器原生 `window.prompt`，至此网页端不再有任何原生 confirm / prompt）：同款柔光玻璃弹窗，密码输入框 + 显示 / 隐藏切换（眼睛图标）、6–64 位即时校验提示（按字符计，与服务端一致）、非法时「保存新密码」禁用、回车提交、Esc / 点遮罩 / 取消关闭；保存后提示「已重置，旧登录已失效」。
+
 ### 0.3.8 更新记录（2026-12-22）
 
 - **确认弹窗改为网页内柔光玻璃弹窗**：所有 `window.confirm` 换成网页内自定义弹窗（`qnDialog`，Promise API），统一「黑胶库」视觉：深梅夜色玻璃卡片 + 顶光 / 柔光描边、警示沙色图标、底部取消 / 主按钮，遮罩模糊背景。

@@ -172,6 +172,69 @@
     toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
   }
 
+  // ------------------------------------------------------------ 网页内确认弹窗（替代浏览器原生 confirm）
+  // 返回 Promise<boolean>：确认 = true；取消 / Esc / 点遮罩 = false。同一时刻只保留一个，后开的会把先开的按取消关掉。
+  let qnDlgClose = null;
+  function qnDialog(o) {
+    o = o || {};
+    if (qnDlgClose) qnDlgClose(false);
+    return new Promise((resolve) => {
+      const prevFocus = document.activeElement;
+      const scrim = document.createElement('div');
+      scrim.className = 'dlg-scrim';
+      scrim.innerHTML =
+        '<div class="dlg' + (o.tone === 'warn' ? ' dlg--warn' : '') + '" role="alertdialog" aria-modal="true" aria-labelledby="qnDlgTitle" tabindex="-1">'
+        + '<div class="dlg__top">'
+        + '<span class="dlg__ico" aria-hidden="true">' + ICON(o.icon || 'info') + '</span>'
+        + '<div class="dlg__head">'
+        + (o.eyebrow ? '<span class="dlg__eyebrow">' + esc(o.eyebrow) + '</span>' : '')
+        + '<h2 class="dlg__title" id="qnDlgTitle">' + esc(o.title || '') + '</h2>'
+        + '</div></div>'
+        + '<div class="dlg__body scroll">' + (o.lead ? '<p class="dlg-lead">' + esc(o.lead) + '</p>' : '') + (o.html || '') + '</div>'
+        + '<div class="dlg__foot">'
+        + '<button type="button" class="btn-ghost" data-dlg="cancel">' + esc(o.cancelText || '取消') + '</button>'
+        + '<button type="button" class="btn-primary" data-dlg="ok">' + esc(o.confirmText || '确定') + '</button>'
+        + '</div></div>';
+      document.body.appendChild(scrim);
+      const box = scrim.firstElementChild;
+      const okBtn = box.querySelector('[data-dlg="ok"]');
+      const cancelBtn = box.querySelector('[data-dlg="cancel"]');
+      let done = false;
+      const close = (val) => {
+        if (done) return;
+        done = true;
+        scrim.classList.remove('is-open');
+        document.removeEventListener('keydown', onKey, true);
+        if (qnDlgClose === close) qnDlgClose = null;
+        let removed = false;
+        const rm = () => { if (removed) return; removed = true; if (scrim.parentNode) scrim.parentNode.removeChild(scrim); };
+        scrim.addEventListener('transitionend', (ev) => { if (ev.target === scrim && ev.propertyName === 'opacity') rm(); });
+        setTimeout(rm, 320);
+        try { if (prevFocus && prevFocus.isConnected && prevFocus.focus) prevFocus.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+        resolve(!!val);
+      };
+      const onKey = (ev) => {
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(false); return; }
+        if (ev.key === 'Tab') {
+          const list = [cancelBtn, okBtn];
+          const i = list.indexOf(document.activeElement);
+          ev.preventDefault();
+          const next = ev.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : (i < 0 || i >= list.length - 1 ? 0 : i + 1);
+          list[next].focus();
+        }
+      };
+      scrim.addEventListener('pointerdown', (ev) => { if (ev.target === scrim) { ev.preventDefault(); close(false); } });
+      cancelBtn.addEventListener('click', () => close(false));
+      okBtn.addEventListener('click', () => close(true));
+      document.addEventListener('keydown', onKey, true);
+      qnDlgClose = close;
+      requestAnimationFrame(() => {
+        scrim.classList.add('is-open');
+        (o.focus === 'confirm' ? okBtn : cancelBtn).focus({ preventScroll: true });
+      });
+    });
+  }
+
   async function api(path, opts) {
     opts = opts || {};
     const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
@@ -3272,7 +3335,15 @@
     on('setCastForceStop', 'click', async () => {
       const lk = (state.cast && state.cast.castLock) || {};
       const who = lk.name || '其他用户';
-      if (!window.confirm('强制结束「' + who + '」的小爱推送占用？对方会切回本机播放。')) return;
+      const ok = await qnDialog({
+        eyebrow: '小爱音箱 · 占用管理',
+        icon: 'speaker',
+        tone: 'warn',
+        title: '强制结束「' + who + '」的推送？',
+        lead: '结束占用后，小爱音箱会停止播放，「' + who + '」的设备会切回本机续播。',
+        confirmText: '强制结束',
+      });
+      if (!ok) return;
       const btn = $('setCastForceStop');
       if (btn) btn.disabled = true;
       try {
@@ -3286,7 +3357,14 @@
     });
     // 解除绑定
     on('setCastLogout', 'click', async () => {
-      if (!window.confirm('解除小米账号绑定？服务端保存的小米登录凭据、会话与音箱选择会被清除。')) return;
+      const ok = await qnDialog({
+        eyebrow: '小爱音箱',
+        icon: 'speaker',
+        title: '解除小米账号绑定？',
+        lead: '服务端保存的小米登录凭据、会话与音箱选择会被清除，之后需要重新扫码登录才能继续流转。',
+        confirmText: '解除绑定',
+      });
+      if (!ok) return;
       try {
         await api('/api/v1/cast/account', { method: 'DELETE' });
         toast('已解除小米账号绑定');
@@ -3405,15 +3483,41 @@
       const cur = btn.getAttribute('aria-checked') === 'true';
       const next = !cur;
       if (next) {
-        const ok = window.confirm(
-          '开启外网访问？\n\n' +
-          '开启后本服务将监听所有网络接口（含公网 IPv6 / IPv4）。如果这台设备具备公网 IPv6 且防火墙 / 路由器放行，或者路由器设置了端口映射，互联网上的任何人都能访问本服务的登录页与接口，可能被自动化扫描、尝试登录。\n\n' +
-          '服务自带账号登录鉴权与权限分级（管理员 / 普通用户），曲库与媒体接口都不会免鉴权暴露；仍请使用强密码，并在不需要外网访问时及时关闭。\n\n' +
-          '确定要开启外网访问吗？'
-        );
+        const ok = await qnDialog({
+          eyebrow: '安全确认',
+          icon: 'warn',
+          tone: 'warn',
+          title: '开启外网访问？',
+          lead: '开启后本服务将监听所有网络接口（含公网 IPv6 / IPv4）；当前通过局域网访问不受影响。',
+          html:
+            '<div class="dlg-sec is-warn">'
+            + '<h3 class="dlg-sec__h">' + ICON('warn') + '公网暴露风险</h3>'
+            + '<ul class="dlg-list">'
+            + '<li>设备具备<b>公网 IPv6</b> 且防火墙 / 路由器放行时，互联网上的任何人都能访问本服务的登录页与接口。</li>'
+            + '<li>路由器设置了端口映射时，公网 IPv4 同样可以直接访问本服务。</li>'
+            + '<li>暴露在公网后，服务可能被自动化扫描、尝试登录。</li>'
+            + '</ul></div>'
+            + '<div class="dlg-sec is-safe">'
+            + '<h3 class="dlg-sec__h">' + ICON('shield') + '访问控制措施</h3>'
+            + '<ul class="dlg-list">'
+            + '<li>除登录与探针外，曲库、媒体流、封面、歌词与管理接口<b>均需登录</b>后凭令牌访问。</li>'
+            + '<li>权限分级：管理员 / 普通用户，管理功能仅管理员可用；登录失败限流、会话有效期管理。</li>'
+            + '<li>随时可在本页关闭外网访问，关闭后立即只监听本机与局域网。</li>'
+            + '</ul></div>'
+            + '<p class="dlg-footnote">请使用强密码，并在不需要外网访问时及时关闭。</p>',
+          confirmText: '确认开启',
+        });
         if (!ok) return;
-      } else if (!window.confirm('关闭外网访问？\n\n关闭后将只监听本机与局域网地址，公网（含公网 IPv6）将无法访问本服务；当前通过外网连接的页面会断开。')) {
-        return;
+      } else {
+        const ok = await qnDialog({
+          eyebrow: '安全确认',
+          icon: 'shield',
+          title: '关闭外网访问？',
+          lead: '关闭后将只监听本机与局域网地址，公网（含公网 IPv6 / IPv4）将无法访问本服务；当前通过外网连接的页面会断开，局域网访问不受影响。',
+          confirmText: '确认关闭',
+          focus: 'confirm',
+        });
+        if (!ok) return;
       }
       btn.disabled = true;
       try {
@@ -3477,7 +3581,15 @@
     });
     const rm = $('tlsRemove');
     if (rm) rm.addEventListener('click', async () => {
-      if (!window.confirm('关闭 HTTPS？服务器上保存的证书与私钥会被删除。')) return;
+      const ok = await qnDialog({
+        eyebrow: 'HTTPS 访问',
+        icon: 'warn',
+        tone: 'warn',
+        title: '关闭 HTTPS？',
+        lead: '服务器上保存的证书与私钥会被删除，之后只能通过 http:// 访问，已有的 https:// 地址将无法打开。',
+        confirmText: '关闭 HTTPS',
+      });
+      if (!ok) return;
       rm.disabled = true;
       try {
         await api('/api/v1/tls', { method: 'DELETE' });
@@ -3745,7 +3857,15 @@
       }
       const delB = e.target.closest('[data-user-del]');
       if (delB) {
-        if (!window.confirm('删除账号「' + delB.dataset.username + '」？它的收藏与播放记录会一并删除，曲库文件不受影响。')) return;
+        const ok = await qnDialog({
+          eyebrow: '账号管理',
+          icon: 'warn',
+          tone: 'warn',
+          title: '删除账号「' + delB.dataset.username + '」？',
+          lead: '该账号的收藏与播放记录会一并删除，且无法恢复；曲库文件不受影响。',
+          confirmText: '删除账号',
+        });
+        if (!ok) return;
         delB.disabled = true;
         try {
           await api('/api/v1/users/' + encodeURIComponent(delB.dataset.userDel), { method: 'DELETE' });

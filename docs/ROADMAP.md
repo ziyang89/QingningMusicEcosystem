@@ -16,7 +16,7 @@
 | 飞牛包 `fnos/` | ✅ | `com.qingning.music` x86_64 `.fpk`（musl 静态二进制，开发者证书签名），数据目录 `qingningmusic` |
 | 文档 | ✅ | `docs/API.md`（接口契约）、`docs/NETWORK.md`（客户端选路规范与伪代码）、`fnos/README.md`（逐版本更新记录） |
 | 测试 | ✅ | Rust 单测 18+1；`smoke_test.py` 51、`accounts_test.py` 53、`network_test.py` 103；流转接口 160、界面 70、占用锁 13、设置页探针 7 |
-| 客户端 | ⏳ 进行中 | **TV 1.8.2 / 平板 1.0.10 已接入 `qn-client`**（单后端 = 青柠服务端，多地址选路 + 端点缓存；已移除飞牛 NAS 双后端；平板 1.0.5–1.0.10 **小爱音箱流转**完善：弹窗音量滑块、胶囊只图标、弹窗按小米「音频输出」样式 + 柔光白玻璃蒙皮（本机/小爱设备列表、点即切换、本机/小爱音量条）、设置页胶囊改白色蒙皮；`dist/FnMusicTV-1.8.2-release.apk`、`dist/FnMusicHD-1.0.10-release.apk`，HK1 Box 与平板实测通过）；车机 0.9.x 仍是旧版飞牛单后端，待按同一套方式接入 |
+| 客户端 | ⏳ 进行中 | **TV 1.8.2 / 平板 1.0.10 / 车机 0.9.31 三端已接入 `qn-client`**（单后端 = 青柠服务端，多地址选路 + 端点缓存；已移除飞牛 NAS 双后端；平板 1.0.5–1.0.10 **小爱音箱流转**完善：弹窗音量滑块、胶囊只图标、弹窗按小米「音频输出」样式 + 柔光白玻璃蒙皮（本机/小爱设备列表、点即切换、本机/小爱音量条）、设置页胶囊改白色蒙皮；车机 0.9.31 同套接入并回归方向盘媒体键 / 驾驶模式 / 通知栏元数据；`dist/FnMusicTV-1.8.2-release.apk`、`dist/FnMusicHD-1.0.10-release.apk`、`dist/FnMusicCar-0.9.31-release.apk`，HK1 Box / 平板 / 平板模拟车机屏实测通过） |
 
 **明确不做**：HLS 转码会话（客户端统一走 `/api/v1/transcode/{id}` progressive 直链 + `Range` 原始流）；不依赖 Cookie（统一 `Authorization: Bearer`，媒体由客户端拦截器/`?token=` 附带）。
 
@@ -134,7 +134,11 @@
 - [x] 小爱流转联调（模拟小米云端 `mock_xiaomi.mjs` + 3 首 90 秒长曲）：打开弹层（客厅小爱 L17A）→ 推送成功（本机暂停、音箱 status=1 位置推进、胶囊「小爱播放中」）→ 暂停（音箱 status=2 位置冻结、胶囊「小爱已暂停」）→ 继续 → 下一首（推新曲）→ 90 秒自然播完自动推下一首 → 播放页胶囊行居中与弹层「正在播放」→ 取消推送（音箱停流、本机从音箱当前进度续播 17.3s→20.0s）→ 流转中拖进度条提示「小爱音箱播放时暂不支持拖动进度」并回弹。
 - [x] 回归（平板 `fa705e3e`，Android 13，本机 dev server + `adb reverse`，2026-12-21 深夜）：全新安装停在连接页 → 手输 `127.0.0.1:58300` / admin / test1234 登录 → 首页「DONGGUA 已连接 · 6 首」+ 自动开播 → ALAC 自动降级 progressive 转码（flac/320）播放 → 设置页「DONGGUA · http://127.0.0.1:58300 · admin · 已连接 · 局域网直连 · 版本 1.0.4」→ 断开（token 清空、快照删除、回连接页且地址账号预填）→ 错密码提示「用户名或密码错误」→ 正确密码重连后新队列正常播放 → 冷重启恢复会话 + 快照 0ms → 输入非青柠端口 5667 提示「未找到青柠音乐服务端（请检查地址与端口，默认 58300）」→ 连真实 NAS `192.168.5.6:58300` 探测通过并回传「用户名或密码错误」。
 
-**2.4 车机端（3–4 天）**：同 TV 项 + 方向盘媒体键（`CarKeyRouter`/`MediaKeyHandler`）、驾驶模式、通知栏/蓝牙封面、熄火断连恢复。
+**2.4 车机端（3–4 天）——已完成（2026-12-22，车机 0.9.31 接入 `qn-client`，单后端）**
+
+- [x] 同 TV 项：`settings.gradle.kts` `includeBuild("../orange-music/clients/android/qn-client")` + `dependencySubstitution`；新增 `data/PrefsStores.kt`（`qn_session`/`qn_endpoints`）、`LibraryRepository` 切 `QnRouter(onPersist/onServerChanged)+QnBackend`、`Net.insecureClient` 虚拟域名改写 + Bearer、`LibraryCache` 走 `LibraryCacheCodec`（键 `qn:<serverId>`）、`Track` typealias 到 qn-client；删 `Auth.kt/FnMusicApi.kt`（旧数据层备份 `car-app/_archive_m2/`）。
+- [x] 转码改 progressive：`PlaybackBridge` 同平板版（`LibraryRepository.transcodePlayUrl` 直链、`needsServerTranscode`、`stopAndClear`）；`CarViewModel` 去掉 HLS 心跳（`heartbeatJob/startHeartbeat`），保留降档档位与离开时 `transcodeQuit`、`disconnect()` 调 `stopAndClear()`；快照保存/读取改 `cacheKey()`；`FnCarApp` 网络回调 + `MainActivity.onStart` → `onNetworkChanged()`。
+- [x] 文案：连接页「连接青柠音乐服务端 / 服务器地址 / 青柠音乐账号 / 登录密码」、首页 `${serverLabel} 已连接 · N 首 · 高音质优先`、歌词空态「该曲目在服务端没有歌词文件」、设置页「青柠音乐服务端 · host · user · 已连接 · 局域网直连」；`ChipTone.White` 同步（设置页已连接/重新扫描/下载安装白蒙皮）。
 
 **统一验收清单（三端逐项打勾）**
 
@@ -282,3 +286,4 @@ QingningMusicEcosystem/
 6. ✅ M2.3 平板端接入（HD 1.0.4：同一套做法，`pad-app/_archive_m2/` 备份旧数据层；平板全流程实测通过）。
 7. ✅ 平板端 1.0.5：**小爱音箱流转**（左栏 + 播放页两处入口，播放页胶囊行居中）；`qn-client` 新增 `cast*` 接口（49 项单测）；顺带修复断开清队列、重建队列误报第 0 首、本地缓存文件数据源三处问题（TV 1.8.1 同步前两处）。**下一步：M2.4 车机端接入（`car-app`，额外回归方向盘媒体键与驾驶模式）**。
 8. ✅ 平板端 1.0.6–1.0.10（2026-12-22 凌晨）：流转弹窗内小爱音量滑块（`qn-client.castVolume`，`/api/v1/cast/volume` 0–100 钳制）；流转胶囊只放图标；弹窗重做（小米音频输出样式 + 柔光白玻璃蒙皮、本机/小爱设备项点即切换、本机/小爱音量条、进度与播放控制、去底部提示）；设置页胶囊与流转选中蒙皮去薄荷改白色蒙皮（`ChipTone.White`）。**下一步不变：M2.4 车机端接入**。
+9. ✅ M2.4 车机端接入（2026-12-22 晚，车机 0.9.31 release）：`car-app` 照 tv-app/pad-app 同一套接入 `qn-client`（`_archive_m2/` 备份旧数据层 12 kt + 2 gradle）；progressive 转码（去 HLS 心跳）、白色蒙皮胶囊；**实测（平板 `fa705e3e` 模拟车机屏 1920×1080 / 320dpi + dev server 0.0.0.0:58300 devdata 6 首）**：连接页新文案 → 登录成功首页「DONGGUA 已连接 · 6 首」自动播放 → ALAC Sample 自动转码播放 → 播放页 → 方向盘媒体键 `input keyevent 85/87/88`（暂停 / 下一首 / 上一首）→ 驾驶模式（光盘、歌词、音量条、控制键、× 退出）→ 设置页「青柠音乐服务端 · 192.168.5.17:58300 · admin · 已连接 · 局域网直连」+ 白蒙皮胶囊 → 断开回连接页（预填地址/账号）→ 输密码重连 → 冷重启 `restore session: 这些那些 · pos=5683 · playing=true` + `snapshot restore: 6 首 · queue=6 · 0ms`；系统媒体面板/Avrcp 收到曲目元数据；测完 `wm size/density reset` 还原平板、停测试服务端。**三端 M2 接入全部完成。下一步：M2 验收收尾 → M3（Rust `qn-core` + Compose 重做三端）或 M4 手机端 / M5 Windows。**

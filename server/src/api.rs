@@ -177,6 +177,7 @@ fn net_settings_json(st: &AppState) -> JsonValue {
         "learnedHistory": s.observed_history,
         "discover": s.discover,
         "discoverPort": if st.net.discover_enabled() { st.net.discover_port } else { 0 },
+        "externalAccess": s.external_access,
         "serverId": st.net.server_id,
     })
 }
@@ -192,9 +193,11 @@ struct NetSettingsReq {
     name: Option<String>,
     public_url: Option<String>,
     discover: Option<bool>,
+    /// 是否允许外网访问（默认关闭）；切换会即时重绑监听地址，无需重启
+    external_access: Option<bool>,
 }
 
-/// 修改网络设置（管理员）：显示名 / 公网地址（空串=清空为默认）/ 是否开启 UDP 局域网发现
+/// 修改网络设置（管理员）：显示名 / 公网地址（空串=清空为默认）/ 是否开启 UDP 局域网发现 / 是否允许外网访问
 async fn network_settings_update(
     State(st): State<AppState>,
     _a: AdminUser,
@@ -214,13 +217,44 @@ async fn network_settings_update(
     if let Some(d) = req.discover {
         s.discover = d;
     }
-    crate::network::save_settings(&st.data_dir, &s).map_err(AppError::bad_request)?;
+    let prev_ext = s.external_access;
+    if let Some(ext) = req.external_access {
+        s.external_access = ext;
+    }
+    let ext_changed = s.external_access != prev_ext;
+    if ext_changed {
+        // 先按新状态重绑监听（失败则不改配置、原监听已自动回滚）
+        let ctl = st
+            .bind
+            .get()
+            .cloned()
+            .ok_or_else(|| AppError::internal("监听控制器未就绪"))?;
+        let addrs = ctl
+            .apply(s.external_access)
+            .await
+            .map_err(|e| AppError::internal(format!("切换外网访问失败：{e}")))?;
+        tracing::info!(
+            "外网访问已{}：监听 {}",
+            if s.external_access { "开启（所有接口，含公网 IPv6 / IPv4）" } else { "关闭（仅本机与局域网地址）" },
+            addrs.join(" / ")
+        );
+    }
+    if let Err(e) = crate::network::save_settings(&st.data_dir, &s) {
+        if ext_changed {
+            // 写盘失败：把监听恢复回原状态
+            if let Some(ctl) = st.bind.get() {
+                let _ = ctl.apply(prev_ext).await;
+            }
+        }
+        return Err(AppError::bad_request(e));
+    }
     *st.net.settings.lock().unwrap_or_else(|e| e.into_inner()) = s.clone();
     tracing::info!(
-        "网络设置已更新：显示名「{}」 公网地址={:?} 发现={}",
+        "网络设置已更新：显示名「{}」 公网地址={:?} 发现={} 外网访问={}",
         st.net.name(),
         st.net.public_url(),
-        s.discover
+        s.discover,
+        s.external_access
     );
     Ok(ok(net_settings_json(&st)))
 }

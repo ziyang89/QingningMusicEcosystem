@@ -31,7 +31,7 @@ fnos/qingningmusic/
 ├─ cmd/                     main（start/stop/status）+ install_*/upgrade_*/uninstall_*/config_*
 ├─ config/privilege         运行身份
 ├─ config/resource          data-share 声明
-└─ wizard/                  空（暂无安装向导）
+└─ wizard/install          安装向导：IPv6 与网络安全提示（默认关闭外网访问 + 访问控制措施说明）
 ```
 
 ## 构建
@@ -63,6 +63,14 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 0.3.7 更新记录（2026-12-22）
+
+- **新增「外网访问」开关（应用过审要求）**：网页设置页（管理员）新增「外网访问」卡片，**默认关闭**；开启前弹出风险确认（说明开启后会监听所有接口含公网 IPv6/IPv4，设备具备公网 IPv6 且网络放行或路由器做了端口映射时互联网上任何人都能访问登录页与接口，并说明访问控制措施）。
+- **默认只监听局域网**：外网访问关闭时服务只绑定 `127.0.0.1` 与局域网私有地址（私网 IPv4 / ULA IPv6，过滤虚拟网卡），**不监听 `0.0.0.0` / `[::]`**，局域网访问一切正常（桌面入口 `http://<NAS IP>:58300/` 照旧）；并且对非局域网来源的 TCP 连接直接断开、UDP 局域网发现只应答局域网来源（即使路由器做了端口映射，公网流量也进不来）。开启后按 `--bind` 监听（默认 `[::]:58300` 双栈，含公网 IPv6 / IPv4）。
+- **运行时切换**：设置页开关 → `PUT /api/v1/network/settings { externalAccess }`（管理员）即时重绑监听地址，无需重启；失败自动回滚并提示。设置持久化到 `data/net.json` 的 `externalAccess`（旧数据文件缺省即关闭）。
+- **安装向导 IPv6 提示**：包内 `wizard/install` 新增安装前提示：设备具备公网 IPv6 且网络放行时服务可能被互联网直接访问、造成服务或数据暴露，并说明访问控制措施（默认关闭外网访问 + 仅局域网监听、自带账号登录鉴权与权限分级、登录失败限流、外网访问需手动开启并二次确认、强密码/HTTPS/按需开启等）。
+- **测试**：Rust 单测新增监听目标与局域网来源判定（`netbind`）；新增 `scripts/external_access_test.py`（默认关闭不监听通配地址、开关即时生效、重启持久化、未登录 401 / 非管理员 403、局域网访问正常）。
 
 ### 0.3.6 更新记录（2026-12-21）
 

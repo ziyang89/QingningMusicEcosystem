@@ -72,6 +72,8 @@ pub struct AppState {
     pub xiaomi: Arc<tokio::sync::Mutex<crate::xiaomi::XiaomiState>>,
     /// 网络发现：serverId、局域网/公网端点、显示名与 UDP 发现端口
     pub net: crate::network::NetState,
+    /// 监听控制器（main 里创建并放入；设置页切换「外网访问」时调它重绑监听地址）
+    pub bind: Arc<std::sync::OnceLock<Arc<crate::netbind::BindCtl>>>,
 }
 
 fn dir_key(p: &Path) -> String {

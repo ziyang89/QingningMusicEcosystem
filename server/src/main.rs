@@ -7,6 +7,7 @@ mod error;
 mod library;
 mod models;
 mod network;
+mod netbind;
 mod pinyin;
 mod state;
 mod tidy;
@@ -222,6 +223,7 @@ async fn main() -> anyhow::Result<()> {
         login_fail: Arc::new(Mutex::new(std::collections::HashMap::new())),
         xiaomi: Arc::new(tokio::sync::Mutex::new(crate::xiaomi::XiaomiState::load(&data_dir))),
         net,
+        bind: Arc::new(std::sync::OnceLock::new()),
     };
     network::spawn_beacon(state.clone());
 
@@ -245,63 +247,30 @@ async fn main() -> anyhow::Result<()> {
         .layer(CompressionLayer::new())
         .layer(axum::middleware::from_fn(cors_mw))
         .layer(TraceLayer::new_for_http())
-        .with_state(state);
+        .with_state(state.clone());
 
-    // 默认监听 [::]：Linux 下为双栈（同时接受 IPv4 与 IPv6 连接），系统没启用 IPv6 时退回只监听 0.0.0.0；
-    // Windows 下 [::] 是纯 IPv6，因此分别监听 0.0.0.0 与 [::]。
-    let mut listeners: Vec<(String, tokio::net::TcpListener)> = Vec::new();
-    let want_dual = cfg.bind.starts_with("[::]") || cfg.bind.starts_with("::");
-    if want_dual {
-        let port = cfg.bind.rsplit(':').next().unwrap_or("58300").trim().to_string();
-        #[cfg(unix)]
-        {
-            match tokio::net::TcpListener::bind(&cfg.bind).await {
-                Ok(l) => listeners.push((cfg.bind.clone(), l)),
-                Err(e) => {
-                    let alt = format!("0.0.0.0:{port}");
-                    tracing::warn!("监听 {} 失败（{e}），退回 IPv4 监听 {}", cfg.bind, alt);
-                    let l = tokio::net::TcpListener::bind(&alt)
-                        .await
-                        .map_err(|e2| anyhow::anyhow!("监听 {} / {} 失败: {e2}", cfg.bind, alt))?;
-                    listeners.push((alt, l));
-                }
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let v4 = format!("0.0.0.0:{port}");
-            let l4 = tokio::net::TcpListener::bind(&v4)
-                .await
-                .map_err(|e| anyhow::anyhow!("监听 {} 失败: {e}", v4))?;
-            listeners.push((v4, l4));
-            match tokio::net::TcpListener::bind(&cfg.bind).await {
-                Ok(l6) => listeners.push((cfg.bind.clone(), l6)),
-                Err(e) => tracing::warn!("监听 {} 失败（{e}），仅 IPv4 可用", cfg.bind),
-            }
-        }
-    } else {
-        let l = tokio::net::TcpListener::bind(&cfg.bind)
-            .await
-            .map_err(|e| anyhow::anyhow!("监听 {} 失败: {e}", cfg.bind))?;
-        listeners.push((cfg.bind.clone(), l));
-    }
-
+    // 监听地址由「外网访问」开关（data/net.json 的 externalAccess，默认关闭）决定：
+    //  - 关闭：只监听 127.0.0.1 + 局域网私有地址（不监听 [::]/0.0.0.0，公网 IPv6 / IPv4 不可达；非局域网来源连接直接断开）
+    //  - 开启：按 --bind 监听（默认 [::]:58300 双栈，含公网 IPv6 / IPv4）
+    // 设置页切换开关时通过 BindCtl 即时重绑，无需重启。
+    let bind_ctl = Arc::new(netbind::BindCtl::new(listen_port, cfg.bind.clone(), app.clone()));
+    let _ = state.bind.set(bind_ctl.clone());
+    let external_init = state.net.settings().external_access;
+    let addrs = bind_ctl.apply(external_init).await.map_err(|e| anyhow::anyhow!(e))?;
     tracing::info!(
         "青柠音乐 已启动：{}  （数据目录：{}）",
-        listeners.iter().map(|(a, _)| a.clone()).collect::<Vec<_>>().join(" / "),
+        addrs.join(" / "),
         data_dir.display()
     );
+    if external_init {
+        tracing::info!("外网访问：已开启（监听所有接口，含公网 IPv6 / IPv4；可在网页「设置 → 外网访问」关闭）");
+    } else {
+        tracing::info!("外网访问：已关闭（默认；仅监听本机与局域网地址：{}）", addrs.join(" / "));
+    }
     if dirs.is_empty() {
         tracing::warn!("未配置音乐目录：请用 --music-dirs 或环境变量 QN_MUSIC_DIRS 指定，或在网页「设置 → 曲库」里添加文件夹");
     }
 
-    for (addr, l) in listeners {
-        let app_each = app.clone();
-        tracing::info!("开始接受连接：{}", addr);
-        tokio::spawn(async move {
-            serve_listener(l, app_each).await;
-        });
-    }
     let _ = tokio::signal::ctrl_c().await;
     Ok(())
 }
@@ -334,74 +303,4 @@ async fn cors_mw(req: axum::extract::Request, next: axum::middleware::Next) -> R
         h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
     }
     resp
-}
-
-/// 接受连接并按首字节分流：0x16（TLS ClientHello）且已配置证书 → HTTPS；其余 → 明文 HTTP。
-/// 用 hyper 直接驱动单个连接（经 axum Router 服务），这样同一端口可以同时提供 http 与 https。
-async fn serve_listener(listener: tokio::net::TcpListener, app: Router) {
-    loop {
-        let (stream, _peer) = match listener.accept().await {
-            Ok(x) => x,
-            Err(e) => {
-                tracing::warn!("accept 失败：{e}");
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                continue;
-            }
-        };
-        let _ = stream.set_nodelay(true);
-        let app = app.clone();
-        tokio::spawn(async move {
-            handle_conn(stream, app).await;
-        });
-    }
-}
-
-async fn handle_conn(stream: tokio::net::TcpStream, app: Router) {
-    let mut first = [0u8; 1];
-    match stream.peek(&mut first).await {
-        Ok(0) => return,
-        Ok(_) => {}
-        Err(_) => return,
-    }
-    if first[0] == 0x16 {
-        if let Some(cfg) = tls::current() {
-            let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
-            match acceptor.accept(stream).await {
-                Ok(tls_stream) => {
-                    let io = hyper_util::rt::TokioIo::new(tls_stream);
-                    serve_io(io, app, true).await;
-                }
-                Err(e) => tracing::debug!("TLS 握手失败：{e}"),
-            }
-            return;
-        }
-    }
-    let io = hyper_util::rt::TokioIo::new(stream);
-    serve_io(io, app, false).await;
-}
-
-async fn serve_io<I>(io: I, app: Router, is_tls: bool)
-where
-    I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
-{
-    use tower::ServiceExt;
-    let svc = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
-        let app = app.clone();
-        async move {
-            let mut req = req.map(axum::body::Body::new);
-            // 连接层事实：是否 TLS。先清掉客户端可能伪造的同名头，再按真实连接写入（网络发现据此学习 https 公网地址）
-            req.headers_mut().remove("x-qn-tls");
-            if is_tls {
-                req.headers_mut().insert("x-qn-tls", HeaderValue::from_static("1"));
-            }
-            app.oneshot(req).await
-        }
-    });
-    if let Err(e) = hyper::server::conn::http1::Builder::new().serve_connection(io, svc).await {
-        let msg = e.to_string();
-        // 客户端提前断开很常见，不刷日志
-        if !msg.contains("closed") && !msg.contains("reset") && !msg.contains("broken pipe") {
-            tracing::debug!("连接结束：{e}");
-        }
-    }
 }

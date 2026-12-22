@@ -1,5 +1,5 @@
 appname               = com.qingning.music
-version               = 0.3.6
+version               = 0.3.7
 display_name          = 青柠音乐生态版
 desc                  = 青柠音乐生态版 —— 自建 NAS 音乐库的服务端 + Web 播放器：只读扫描本机音乐目录，无损直放、弱网自动 MP3 转码，歌词、收藏、播放历史、全屏播放页、小爱音箱流转都在浏览器里。<br>装好后在应用中心「青柠音乐生态版 → 应用设置 → 可访问文件」授权音乐文件夹，回到应用里点「扫描曲库」即可。
 source                = thirdparty
@@ -22,4 +22,4 @@ ctl_stop              = true
 
 disable_authorization_path = false
 
-changelog             = 0.3.6 搜索支持拼音全拼与首字母（/api/v1/search 与 /api/v1/tracks?q=，旧库启动自动回填）、搜索 type/page/size/total、客户端版本检查 /api/v1/client/version（读 data/clients.json 热更新）、错误码文档补全；0.3.5 全量代码梳理修复与精简（会话写库节流与清理、小爱流转锁拆分、数据库调用让出调度线程、ffmpeg 并发上限、续播偏移限制、音箱拉流改用局域网端点、搜索排序修正、校验加固）；0.3.0–0.3.4 网络发现与自动选路（serverId、ping/network、UDP 发现、公网地址自动学习与换域名）；0.2.11 支持 HTTPS（同端口自动识别、设置页上传证书热生效）
+changelog             = 0.3.7 外网访问开关（设置页新增「外网访问」，默认关闭；关闭时只监听本机与局域网私有地址、不监听公网 IPv6/全接口，局域网正常；开启前弹风险确认，切换即时生效）；安装向导新增 IPv6 与访问控制提示；非局域网来源连接直接断开、UDP 发现只应答局域网来源；0.3.6 搜索支持拼音全拼与首字母（/api/v1/search 与 /api/v1/tracks?q=，旧库启动自动回填）、搜索 type/page/size/total、客户端版本检查 /api/v1/client/version（读 data/clients.json 热更新）、错误码文档补全；0.3.5 全量代码梳理修复与精简（会话写库节流与清理、小爱流转锁拆分、数据库调用让出调度线程、ffmpeg 并发上限、续播偏移限制、音箱拉流改用局域网端点、搜索排序修正、校验加固）；0.3.0–0.3.4 网络发现与自动选路（serverId、ping/network、UDP 发现、公网地址自动学习与换域名）；0.2.11 支持 HTTPS（同端口自动识别、设置页上传证书热生效）

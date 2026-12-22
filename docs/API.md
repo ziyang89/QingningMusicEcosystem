@@ -195,8 +195,8 @@
 | --- | --- | --- | --- |
 | GET | `/api/v1/ping` | 公开 | 极简探针，`Cache-Control: no-store` → `{ ok: true, serverId, ts }`（约 76 字节）。客户端用它测往返时延并核对 serverId；带 CORS `*` |
 | GET | `/api/v1/network` | 公开 | `{ serverId, name, version, protocol: 1, tls, port, discoverPort, endpoints: [{ id, kind: "lan"\|"wan", url, label }], ping: "/api/v1/ping", features, ts }`。`endpoints` 为 LAN 端点在前、公网端点在后；`discoverPort=0` 表示发现关闭 |
-| GET | `/api/v1/network/settings` | 登录 | `{ name, customName, defaultName, publicUrl, customPublicUrl, defaultPublicUrl, learnedPublicUrl, learnedSeenAt, learnedHistory, discover, discoverPort, serverId }`；`learnedHistory` 为最近成功连接过的公网地址（最新在前、最多 5 条，仅登录可见） |
-| PUT | `/api/v1/network/settings` | 管理员 | 高级覆盖（界面不暴露）：body `{ name?, publicUrl?, discover? }`：显示名（≤40 字）、手动公网地址（`http(s)://host[:port]`，自动去尾斜杠/补协议，空串=回落到启动参数→自动学习值，带路径 400）、局域网发现开关；写 `data/net.json` 立即生效 |
+| GET | `/api/v1/network/settings` | 登录 | `{ name, customName, defaultName, publicUrl, customPublicUrl, defaultPublicUrl, learnedPublicUrl, learnedSeenAt, learnedHistory, discover, discoverPort, externalAccess, serverId }`；`learnedHistory` 为最近成功连接过的公网地址（最新在前、最多 5 条，仅登录可见）；`externalAccess` 为「外网访问」开关状态（默认 `false`） |
+| PUT | `/api/v1/network/settings` | 管理员 | body `{ name?, publicUrl?, discover?, externalAccess? }`：显示名（≤40 字）、手动公网地址（`http(s)://host[:port]`，自动去尾斜杠/补协议，空串=回落到启动参数→自动学习值，带路径 400）、局域网发现开关、**外网访问开关**（设置页展示；默认 `false`）。`externalAccess=false` 时服务只监听 `127.0.0.1` 与局域网私有地址（不监听 `0.0.0.0`/`[::]`，非局域网来源 TCP 连接直接断开），`true` 时按 `--bind` 监听（默认 `[::]` 双栈）；切换即时重绑监听、无需重启，失败回滚并返回 500。写 `data/net.json` 立即生效。界面只暴露 `externalAccess`（显示名 / 公网地址仍为高级覆盖，界面不展示） |
 
 - **serverId**：`data/server_id`（首次启动生成的 32 位十六进制），同一份数据目录重启不变；客户端按它判断 LAN 与 WAN 是否为同一台服务端。
 - **UDP 局域网发现**：服务端监听 UDP `58309`（`--discover-port`，0 关闭；设置页 `discover=false` 时只静默应答）。客户端发送 `QN_DISCOVER_V1`（单播或 `255.255.255.255` 广播），服务端单播回 `{ qn: 1, type: "reply", ...同 /api/v1/network 字段 }`，≤1200 字节。

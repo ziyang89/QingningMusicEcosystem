@@ -3360,7 +3360,7 @@
     try {
       // 非管理员：设置页只保留「自己的账号」与「关于」，其余管理项不请求也不渲染
       const wantAdminData = !!(state.user && state.user.isAdmin);
-      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD] = await Promise.all([
+      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         wantAdminData ? api('/api/v1/library/stats').catch(() => state.stats) : Promise.resolve(null),
@@ -3370,12 +3370,13 @@
         wantAdminData ? api('/api/v1/users').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/cast/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/tls/status').catch(() => null) : Promise.resolve(null),
+        wantAdminData ? api('/api/v1/network/settings').catch(() => null) : Promise.resolve(null),
       ]);
       if (seq !== state.navSeq) return;
       state.health = health;
       if (me && me.user) { state.user = me.user; applyUserChip(); }
       if (me && me.user && !!me.user.isAdmin !== wantAdminData) return loadSettings();
-      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD);
+      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
       if (seq !== state.navSeq) return;
@@ -3384,6 +3385,54 @@
   }
 
   // ------------------------------------------------------------ HTTPS（证书上传启用；同端口 http/https 自动识别）
+  // ------------------------------------------------------------ 外网访问（默认关闭；开启后监听所有接口，含公网 IPv6）
+  function externalAccessCardHtml(net) {
+    const on = !!(net && net.externalAccess);
+    const desc = on
+      ? '已开启：监听所有网络接口（含公网 IPv6 / IPv4）。设备具备公网 IPv6 或路由器做了端口映射时，互联网上的任何人都能访问本服务的登录页与接口'
+      : '已关闭：只监听本机（127.0.0.1）与局域网私有地址，不监听公网地址；公网 IPv6 / IPv4 无法连接';
+    return '<section class="set-card" aria-labelledby="setHExt"><div class="set-h"><h2 id="setHExt">外网访问</h2><span class="s">默认关闭，只允许局域网访问</span></div><div class="set-list">'
+      + '<div class="set-row"><div class="k"><b>允许外网访问</b><span id="setExtDesc">' + desc + '</span></div>'
+      + '<div class="v"><button type="button" class="sw" id="setExternal" role="switch" aria-checked="' + on + '" aria-label="外网访问"></button></div></div>'
+      + '<div class="set-row set-row--col"><div class="k"><span>风险提示：开启后本服务会监听所有网络接口（含公网 IPv6 / IPv4）。若设备具备公网 IPv6 且网络放行，或路由器做了端口映射，互联网上的任何人都能访问本服务的登录页与接口。服务自带账号登录鉴权与权限分级（管理员 / 普通用户），曲库与媒体接口均需登录，但公网暴露仍会增加被扫描与尝试登录的风险：请使用强密码，按需开启，不用时及时关闭。</span></div></div>'
+      + '</div></section>';
+  }
+
+  function initExternalAccessSettings() {
+    const btn = $('setExternal');
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+      const cur = btn.getAttribute('aria-checked') === 'true';
+      const next = !cur;
+      if (next) {
+        const ok = window.confirm(
+          '开启外网访问？\n\n' +
+          '开启后本服务将监听所有网络接口（含公网 IPv6 / IPv4）。如果这台设备具备公网 IPv6 且防火墙 / 路由器放行，或者路由器设置了端口映射，互联网上的任何人都能访问本服务的登录页与接口，可能被自动化扫描、尝试登录。\n\n' +
+          '服务自带账号登录鉴权与权限分级（管理员 / 普通用户），曲库与媒体接口都不会免鉴权暴露；仍请使用强密码，并在不需要外网访问时及时关闭。\n\n' +
+          '确定要开启外网访问吗？'
+        );
+        if (!ok) return;
+      } else if (!window.confirm('关闭外网访问？\n\n关闭后将只监听本机与局域网地址，公网（含公网 IPv6）将无法访问本服务；当前通过外网连接的页面会断开。')) {
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const d = await api('/api/v1/network/settings', { method: 'PUT', body: { externalAccess: next } });
+        const on = !!(d && d.externalAccess);
+        btn.setAttribute('aria-checked', String(on));
+        const desc = $('setExtDesc');
+        if (desc) desc.textContent = on
+          ? '已开启：监听所有网络接口（含公网 IPv6 / IPv4）。设备具备公网 IPv6 或路由器做了端口映射时，互联网上的任何人都能访问本服务的登录页与接口'
+          : '已关闭：只监听本机（127.0.0.1）与局域网私有地址，不监听公网地址；公网 IPv6 / IPv4 无法连接';
+        toast(on ? '已开启外网访问（监听所有接口，含公网 IPv6 / IPv4）' : '已关闭外网访问（仅监听本机与局域网地址）');
+      } catch (e) {
+        toast('切换外网访问失败：' + e.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
   function tlsCardHtml(tls) {
     const on = !!(tls && tls.enabled);
     return '<section class="set-card" aria-labelledby="setHTls"><div class="set-h"><h2 id="setHTls">HTTPS 访问</h2><span class="s">与 HTTP 共用 58300 端口，上传证书后立即生效、无需重启</span></div><div class="set-list">'
@@ -3508,7 +3557,7 @@
     return adminHtml;
   }
 
-  function settingsAdminCardsHtml(isAdmin, p, dirList, sts, st, en, castD, tlsD) {
+  function settingsAdminCardsHtml(isAdmin, p, dirList, sts, st, en, castD, tlsD, netD) {
     const dirHtml = settingsDirHtml(dirList);
     const tiles = settingsTilesHtml(sts);
     const segs = BITRATES.map((b) => '<button type="button" class="seg-b" data-bitrate="' + b + '" aria-pressed="' + (p.bitrate === b) + '">' + b + '</button>').join('');
@@ -3546,7 +3595,8 @@
       + '</div></section>'
 
       + castCardHtml(castD)
-      + tlsCardHtml(tlsD);
+      + tlsCardHtml(tlsD)
+      + externalAccessCardHtml(netD);
     }
 
     return adminCards;
@@ -3713,6 +3763,7 @@
     if (ss) ss.addEventListener('click', cancelScan);
     initCastSettings(castD);
     initTlsSettings();
+    initExternalAccessSettings();
     const om = $('setOnlineMeta');
     if (om) om.addEventListener('click', async () => {
       const next = om.getAttribute('aria-checked') !== 'true';
@@ -3729,7 +3780,7 @@
     if (es) es.addEventListener('click', cancelEnrich);
   }
 
-  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD) {
+  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD) {
     const user = (me && me.user) || state.user || {};
     const isAdmin = !!user.isAdmin;
     const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
@@ -3739,7 +3790,7 @@
     const favCount = (me && typeof me.favoriteCount === 'number') ? me.favoriteCount : state.favs.size;
     const kv = (k, v) => '<div class="set-row"><span class="set-k">' + esc(k) + '</span><span class="set-v">' + esc(v) + '</span></div>';
     const adminHtml = isAdmin ? settingsAdminAccountsHtml(user, usersD, isAdmin) : '';
-    const adminCards = isAdmin ? settingsAdminCardsHtml(isAdmin, p, dirList, sts, st, en, castD, tlsD) : '';
+    const adminCards = isAdmin ? settingsAdminCardsHtml(isAdmin, p, dirList, sts, st, en, castD, tlsD, netD) : '';
     $('content').innerHTML = '<section class="view" id="view-settings">'
       + '<div class="set-head"><h1>设置</h1><p>' + (isAdmin ? '账号、播放偏好、曲库与本地服务信息' : '账号与关于') + '</p></div>'
       + '<div class="set">'

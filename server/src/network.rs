@@ -37,6 +37,9 @@ pub struct NetSettings {
     /// 是否开启 UDP 局域网发现
     #[serde(default = "default_true")]
     pub discover: bool,
+    /// 是否允许外网访问（默认关闭：只监听回环 + 局域网私有地址，不监听公网 IPv6 / 全接口）
+    #[serde(default)]
+    pub external_access: bool,
     /// 自动学习到的公网地址：外网客户端用 DDNS 域名登录/带凭证访问时从 Host 头记录（无需用户设置）
     #[serde(default)]
     pub observed_url: String,
@@ -54,6 +57,7 @@ impl Default for NetSettings {
             name: String::new(),
             public_url: String::new(),
             discover: true,
+            external_access: false,
             observed_url: String::new(),
             observed_seen_at: 0,
             observed_history: Vec::new(),
@@ -380,7 +384,7 @@ pub fn now_ms() -> u64 {
 
 // ---------------------------------------------------------------- 网卡枚举
 
-fn is_virtual_iface(name: &str) -> bool {
+pub(crate) fn is_virtual_iface(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     const PREFIXES: &[&str] = &[
         "lo", "docker", "veth", "br-", "virbr", "vmnet", "vethernet", "tailscale", "tun", "tap", "wg", "zt", "utun",
@@ -521,7 +525,12 @@ pub fn spawn_beacon(st: AppState) {
             if n < DISCOVER_MAGIC.len() || &buf[..DISCOVER_MAGIC.len()] != DISCOVER_MAGIC {
                 continue;
             }
-            if !st.net.settings().discover {
+            let ns = st.net.settings();
+            if !ns.discover {
+                continue;
+            }
+            // 外网访问关闭时，只应答局域网来源（公网来源的发现探测一律忽略）
+            if !ns.external_access && !crate::netbind::ip_is_lan(peer.ip()) {
                 continue;
             }
             let mut info = st.net.info_json();

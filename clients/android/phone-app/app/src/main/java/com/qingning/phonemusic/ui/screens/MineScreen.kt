@@ -53,6 +53,7 @@ import com.qingning.phonemusic.ui.PhoneViewModel
 import com.qingning.phonemusic.ui.components.ChipTone
 import com.qingning.phonemusic.ui.components.FnChip
 import com.qingning.phonemusic.ui.components.Glass
+import com.qingning.phonemusic.ui.components.GlassIcon
 import com.qingning.phonemusic.ui.components.GlassPanel
 import com.qingning.phonemusic.ui.components.PhoneChangePasswordDialog
 import com.qingning.phonemusic.ui.components.PhoneConfirmDialog
@@ -62,7 +63,7 @@ import com.qingning.phonemusic.ui.theme.FnShape
 import com.qingning.phonemusic.update.AppUpdater
 
 /**
- * 「我的」页（原设置页）：账号与服务端、扫一扫（授权大屏登录）、媒体库扫描、播放与缓存、关于。
+ * 「我的」页（原设置页）：顶部「我的」+ 右上角扫一扫（授权大屏登录）、账号与服务端、媒体库扫描、播放与缓存、关于。
  */
 @Composable
 fun MineScreen(vm: PhoneViewModel, onScan: () -> Unit = {}) {
@@ -84,7 +85,30 @@ fun MineScreen(vm: PhoneViewModel, onScan: () -> Unit = {}) {
             .padding(horizontal = 16.dp)
             .padding(top = 10.dp, bottom = 28.dp),
     ) {
-        Text("我的", fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.W700, color = FnColor.Fg)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "我的",
+                fontSize = 24.sp,
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.W700,
+                color = FnColor.Fg,
+                modifier = Modifier.weight(1f),
+            )
+            // 扫一扫（授权大屏登录）：只放一个扫码图标在右上角；未连接服务端时不显示（扫码授权需要已登录）
+            if (online) {
+                GlassIcon(onClick = onScan, size = 42.dp) {
+                    Icon(
+                        Icons.Rounded.QrCodeScanner,
+                        contentDescription = "扫一扫",
+                        tint = FnColor.Fg,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(14.dp))
 
         // 账号 + 服务端
@@ -181,36 +205,6 @@ fun MineScreen(vm: PhoneViewModel, onScan: () -> Unit = {}) {
                             height = 32.dp,
                             fontSize = 12.sp,
                             onClick = { showPw = true },
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    MineHairline()
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.QrCodeScanner, null, tint = FnColor.Fg2, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(9.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "扫一扫",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.W600,
-                                color = FnColor.Fg,
-                                maxLines = 1,
-                            )
-                            Text(
-                                "扫网页 / 电视登录页的二维码，授权它登录",
-                                fontSize = 11.5.sp,
-                                color = FnColor.Fg3,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        FnChip(
-                            "扫一扫",
-                            tone = ChipTone.White,
-                            height = 32.dp,
-                            fontSize = 12.sp,
-                            onClick = onScan,
                         )
                     }
                 }

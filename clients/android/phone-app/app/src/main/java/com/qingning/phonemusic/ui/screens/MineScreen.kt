@@ -20,7 +20,6 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
@@ -39,12 +38,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.qingning.phonemusic.R
 import com.qingning.phonemusic.data.AudioCache
 import com.qingning.phonemusic.data.LibraryRepository
 import com.qingning.phonemusic.data.OnlineAssets
@@ -101,10 +102,10 @@ fun MineScreen(vm: PhoneViewModel, onScan: () -> Unit = {}) {
             if (online) {
                 GlassIcon(onClick = onScan, size = 42.dp) {
                     Icon(
-                        Icons.Rounded.QrCodeScanner,
+                        painter = painterResource(R.drawable.ic_scan),
                         contentDescription = "扫一扫",
                         tint = FnColor.Fg,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }

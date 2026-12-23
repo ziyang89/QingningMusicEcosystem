@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
@@ -52,6 +53,8 @@ import com.qingning.phonemusic.ui.components.ChipTone
 import com.qingning.phonemusic.ui.components.FnChip
 import com.qingning.phonemusic.ui.components.Glass
 import com.qingning.phonemusic.ui.components.GlassPanel
+import com.qingning.phonemusic.ui.components.PhoneChangePasswordDialog
+import com.qingning.phonemusic.ui.components.PhoneConfirmDialog
 import com.qingning.phonemusic.ui.components.formatBytes
 import com.qingning.phonemusic.ui.theme.FnColor
 import com.qingning.phonemusic.ui.theme.FnShape
@@ -64,6 +67,7 @@ import com.qingning.phonemusic.update.AppUpdater
 fun MineScreen(vm: PhoneViewModel) {
     val ctx = LocalContext.current
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showPw by remember { mutableStateOf(false) }
     val cacheRev = AudioCache.revision
     val cleared = vm.cacheClearedTick
     val cache = remember(cacheRev, cleared) { AudioCache.stats() }
@@ -147,6 +151,38 @@ fun MineScreen(vm: PhoneViewModel) {
                         )
                     }
                 }
+                if (online) {
+                    Spacer(Modifier.height(10.dp))
+                    MineHairline()
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Lock, null, tint = FnColor.Fg2, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "修改密码",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.W600,
+                                color = FnColor.Fg,
+                                maxLines = 1,
+                            )
+                            Text(
+                                "修改后其他设备的登录会立即失效",
+                                fontSize = 11.5.sp,
+                                color = FnColor.Fg3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        FnChip(
+                            "修改",
+                            tone = ChipTone.White,
+                            height = 32.dp,
+                            fontSize = 12.sp,
+                            onClick = { showPw = true },
+                        )
+                    }
+                }
             }
         }
 
@@ -211,6 +247,15 @@ fun MineScreen(vm: PhoneViewModel) {
                 }
             }
         }
+    }
+
+    if (showPw) {
+        PhoneChangePasswordDialog(
+            onSubmit = { old, new, done ->
+                vm.changePassword(old, new) { ok, msg -> done(ok, msg) }
+            },
+            onDismiss = { showPw = false },
+        )
     }
 
     if (showClearConfirm) {
@@ -284,54 +329,4 @@ private fun MineSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
             uncheckedTrackColor = FnColor.ContainerHighest,
         ),
     )
-}
-
-/** 网页弹窗同款视觉的确认框（清缓存等） */
-@Composable
-private fun PhoneConfirmDialog(
-    title: String,
-    text: String,
-    confirmText: String,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            Modifier
-                .padding(horizontal = 26.dp)
-                .fillMaxWidth()
-                .clip(FnShape.Xl)
-                .background(Color(0xFF1B161D).copy(alpha = 0.97f))
-                .background(Glass.Fill)
-                .background(Glass.TopSheen)
-                .border(1.dp, Glass.Stroke, FnShape.Xl)
-                .padding(20.dp),
-        ) {
-            Text(title, fontSize = 17.sp, fontWeight = FontWeight.W700, color = FnColor.Fg)
-            Spacer(Modifier.height(8.dp))
-            Text(text, fontSize = 13.sp, lineHeight = 21.sp, color = FnColor.Fg2)
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FnChip(
-                    "取消",
-                    modifier = Modifier.weight(1f),
-                    tone = ChipTone.White,
-                    height = 40.dp,
-                    fontSize = 13.sp,
-                    onClick = onDismiss,
-                )
-                FnChip(
-                    confirmText,
-                    modifier = Modifier.weight(1f),
-                    tone = ChipTone.Brand,
-                    height = 40.dp,
-                    fontSize = 13.sp,
-                    onClick = onConfirm,
-                )
-            }
-        }
-    }
 }

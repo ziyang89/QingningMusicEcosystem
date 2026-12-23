@@ -34,6 +34,7 @@ import com.qingning.phonemusic.ui.components.CastSheet
 import com.qingning.phonemusic.ui.components.CoverSeed
 import com.qingning.phonemusic.ui.components.PhoneBottomNav
 import com.qingning.phonemusic.ui.components.PhoneMiniBar
+import com.qingning.phonemusic.ui.components.PlaylistPickerSheet
 import com.qingning.phonemusic.ui.components.QueueSheet
 import com.qingning.phonemusic.ui.screens.ConnectScreen
 import com.qingning.phonemusic.ui.screens.HomeScreen
@@ -45,7 +46,7 @@ import com.qingning.phonemusic.ui.screens.SearchScreen
 import com.qingning.phonemusic.ui.theme.FnMotion
 
 /**
- * 手机端壳层：底部导航（首页 / 音乐库 / 搜索 / 我的）+ 迷你播放条 + 全屏播放页 / 歌词 / 队列 / 流转弹层。
+ * 手机端壳层：底部导航（首页 / 音乐库 / 我的）+ 迷你播放条 + 全屏播放页 / 歌词 / 队列 / 流转弹层 / 添加到歌单弹层。
  * 主界面常驻不重建（播放零中断）；播放页/歌词页各自用 AnimatedVisibility 做纵向层叠滑动过渡。
  */
 @Composable
@@ -131,13 +132,24 @@ fun AppRoot(vm: PhoneViewModel = viewModel()) {
 
         // 小爱音箱流转底部弹层（播放页胶囊 / 迷你条点开）
         CastSheet(vm)
+
+        // 「添加到歌单」底部弹层（歌曲行右侧「＋」点开）
+        PlaylistPickerSheet(vm)
     }
 }
 
 @Composable
 private fun MainFrame(vm: PhoneViewModel) {
-    // 不在首页时，返回键先回首页 tab
-    BackHandler(enabled = vm.dest != Dest.Home && vm.overlay == Overlay.None) { vm.select(Dest.Home) }
+    // 返回键：先关「添加到歌单」弹层 → 再关歌单详情 → 不在首页时回首页 tab
+    val canBack = vm.overlay == Overlay.None &&
+        (vm.dest != Dest.Home || vm.playlistDetail != null || vm.playlistPickerTrack != null)
+    BackHandler(enabled = canBack) {
+        when {
+            vm.playlistPickerTrack != null -> vm.closePlaylistPicker()
+            vm.dest == Dest.Library && vm.playlistDetail != null -> vm.closePlaylist()
+            else -> vm.select(Dest.Home)
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         AnimatedContent(

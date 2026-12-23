@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 统一模型 | `Models.kt` | ✅ `Track / Album / Artist / Endpoint / ServerInfo / SearchResult / TrackPage` |
 | 后端接口 | `MusicBackend.kt` | ✅ 单后端抽象（只有 `QnBackend` 一个实现），上层与单测解耦 |
-| 青柠服务端后端 | `QnBackend.kt` | ✅ `/api/v1` 全量对接：登录、曲库（含 `q` 拼音过滤）、搜索（`type/page/size/total`）、专辑、艺术家、歌词、收藏、历史、原始流 / 封面 / progressive 转码直链、`/api/v1/network`、`/api/v1/health` 探测 |
+| 青柠服务端后端 | `QnBackend.kt` | ✅ `/api/v1` 全量对接：登录、曲库（含 `q` 拼音过滤）、搜索（`type/page/size/total`）、专辑、艺术家、歌词、收藏、历史、原始流 / 封面 / progressive 转码直链、`/api/v1/network`、`/api/v1/health` 探测、小爱流转 `cast*`、歌单 CRUD / 加歌 / 移出 / 重排（`playlists*`）、播放进度 `progressList / putProgress`、自助改密 `changePassword`（服务端 0.3.10） |
 | 多地址选路 | `QnRouter.kt`（`RouteSelector` + `QnRouter`）、`UdpDiscovery.kt` | ✅ 按 `docs/NETWORK.md` §2：并行 ping、serverId 校验、RTT + WAN 40ms 惩罚评分、LAN 优先、30%/5ms 迟滞、10s 冷却、60s 缓存、胜出者补测中位数、UDP 58309 发现、`/api/v1/network` 端点展开与换域名剔除、连续 2 次失败剔除 + 重选、30 天过期、按 serverId 持久化端点缓存 |
 | HTTP / 鉴权 | `Http.kt` | ✅ 信任自签证书（仅用户输入的地址）；`raw` 不带任何凭证（探测 / 健康检查）；`api` 拦截器改写虚拟媒体域名 `qn-media.qingning.local` → 当前端点并附带 `Authorization: Bearer` |
 | 错误映射 | `Errors.kt` | ✅ `QnException(kind, httpStatus, code, message)`；与 `docs/API.md` §0 错误码表一一对应（40100 Unauthorized、40900 Conflict、42900 RateLimited、50100 TranscodeDisabled、50300 Busy、50200 Upstream…） |

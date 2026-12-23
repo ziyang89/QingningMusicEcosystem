@@ -44,6 +44,11 @@ import com.qingning.phonemusic.ui.theme.FnColor
  */
 @Composable
 fun LibraryScreen(vm: PhoneViewModel) {
+    val detail = vm.playlistDetail
+    if (detail != null) {
+        PlaylistDetailPane(vm, detail)
+        return
+    }
     val tracks = vm.tracks
     val filter = vm.libraryFilter
     val sort = vm.librarySort
@@ -76,6 +81,7 @@ fun LibraryScreen(vm: PhoneViewModel) {
     val title = when {
         filter == "fav" -> "收藏"
         filter == "recent" -> "最近添加"
+        filter == "playlists" -> "歌单"
         filter.startsWith("artist:") -> filter.removePrefix("artist:")
         else -> "全部歌曲"
     }
@@ -100,6 +106,9 @@ fun LibraryScreen(vm: PhoneViewModel) {
                 item {
                     LibChip("收藏", filter == "fav") { vm.libraryFilter = "fav" }
                 }
+                item {
+                    LibChip("歌单", filter == "playlists") { vm.libraryFilter = "playlists" }
+                }
                 items(artists, key = { "art-${it.first}" }) { (name, count) ->
                     LibChip("$name · $count", filter == "artist:$name") {
                         vm.libraryFilter = if (filter == "artist:$name") "all" else "artist:$name"
@@ -109,6 +118,14 @@ fun LibraryScreen(vm: PhoneViewModel) {
 
             Spacer(Modifier.height(12.dp))
 
+        }
+
+        if (filter == "playlists") {
+            PlaylistsPane(vm)
+            return@Column
+        }
+
+        Column(Modifier.padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title,
@@ -187,6 +204,7 @@ fun LibraryScreen(vm: PhoneViewModel) {
                         favorite = vm.isFavorite(track.id),
                         onClick = { vm.playTrack(track, shownTracks) },
                         onFavorite = { vm.toggleFavorite(track) },
+                        onAdd = { vm.openPlaylistPicker(track) },
                         modifier = Modifier.padding(horizontal = 10.dp),
                         leading = {
                             Text(

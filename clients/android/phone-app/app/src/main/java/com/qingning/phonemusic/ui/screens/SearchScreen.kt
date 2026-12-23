@@ -65,12 +65,14 @@ import kotlinx.coroutines.delay
 @Composable
 fun SearchScreen(vm: PhoneViewModel) {
     val query = vm.search
+    // 只有空白字符（空格 / 换行）按「没输入」处理：继续显示按歌手浏览，不出现「找到 0 首」
+    val trimmed = query.trim()
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    val results = remember(query, vm.tracks) {
-        if (query.isBlank()) emptyList()
+    val results = remember(trimmed, vm.tracks) {
+        if (trimmed.isEmpty()) emptyList()
         else vm.tracks.filter {
-            it.title.contains(query, true) || it.artist.contains(query, true)
+            it.title.contains(trimmed, true) || it.artist.contains(trimmed, true)
         }.take(300)
     }
     val artists = remember(vm.tracks) { vm.artistGroups().take(12) }
@@ -139,7 +141,7 @@ fun SearchScreen(vm: PhoneViewModel) {
             Spacer(Modifier.height(14.dp))
         }
 
-        if (query.isEmpty()) {
+        if (trimmed.isEmpty()) {
             if (vm.tracks.isEmpty()) {
                 Text(
                     "正在读取曲库…",
@@ -205,7 +207,7 @@ fun SearchScreen(vm: PhoneViewModel) {
             Spacer(Modifier.height(6.dp))
             if (results.isEmpty()) {
                 Text(
-                    "曲库里没有匹配「$query」的歌曲",
+                    "曲库里没有匹配「$trimmed」的歌曲",
                     fontSize = 13.sp,
                     color = FnColor.Fg3,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -222,6 +224,7 @@ fun SearchScreen(vm: PhoneViewModel) {
                             favorite = vm.isFavorite(track.id),
                             onClick = { vm.playTrack(track, results) },
                             onFavorite = { vm.toggleFavorite(track) },
+                            onAdd = { vm.openPlaylistPicker(track) },
                             modifier = Modifier.padding(horizontal = 10.dp),
                         )
                     }

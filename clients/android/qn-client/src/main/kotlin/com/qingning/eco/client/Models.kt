@@ -102,6 +102,54 @@ data class TrackPage(
     val list: List<Track> = emptyList(),
 )
 
+// ---------------------------------------------------------------- 歌单 / 播放进度 / 账号安全（服务端 0.3.10）
+
+/** 歌单摘要（`GET /api/v1/playlists` 列表项；创建 / 更新 / 重排也返回它） */
+@Serializable
+data class Playlist(
+    val id: String,
+    val name: String = "",
+    val description: String = "",
+    val trackCount: Int = 0,
+    val coverTrackId: String? = null,
+    /** 歌单第一首有封面的歌的封面地址（已转虚拟媒体域名）；没有为 null */
+    val coverUri: String? = null,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
+/** 歌单详情（`GET /api/v1/playlists/{id}`：歌单字段 + 曲目列表） */
+@Serializable
+data class PlaylistDetail(
+    val id: String,
+    val name: String = "",
+    val description: String = "",
+    val trackCount: Int = 0,
+    val coverTrackId: String? = null,
+    val coverUri: String? = null,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+    val tracks: List<Track> = emptyList(),
+)
+
+/** 最近播放进度条目（`GET /api/v1/progress` 列表项，各端「继续聆听」用） */
+@Serializable
+data class PlayProgressItem(
+    val track: Track,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
+/** `PUT /api/v1/progress/{trackId}` 返回（当前生效的进度；旧 updatedAt 被忽略时是服务端原值） */
+@Serializable
+data class ProgressEntry(
+    val trackId: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
 /** 与服务端一致的封面配色索引（0..7） */
 fun paletteOf(key: String): Int {
     val h = key.hashCode()

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qingning.eco.client.PlayProgressItem
 import com.qingning.phonemusic.data.LibraryRepository
 import com.qingning.phonemusic.data.OnlineAssets
 import com.qingning.phonemusic.data.model.Track
@@ -55,6 +57,7 @@ import com.qingning.phonemusic.ui.components.Glass
 import com.qingning.phonemusic.ui.components.GlassIcon
 import com.qingning.phonemusic.ui.components.PhoneSectionTitle
 import com.qingning.phonemusic.ui.components.PhoneTrackRow
+import com.qingning.phonemusic.ui.components.formatTime
 import com.qingning.phonemusic.ui.theme.FnColor
 import com.qingning.phonemusic.ui.theme.FnShape
 import kotlinx.coroutines.delay
@@ -62,7 +65,7 @@ import java.util.Calendar
 
 /**
  * 手机端首页：问候（右上角搜索入口）→ 横向滑动推荐区（每日推荐大卡 + 右侧滑出的 TOP歌曲 / 漫游）
- * → 三宫格统计卡 → 最近添加的歌曲列表。
+ * → 「继续聆听」卡（跨端续播，有未听完进度时显示）→ 三宫格统计卡 → 最近添加的歌曲列表。
  */
 @Composable
 fun HomeScreen(vm: PhoneViewModel) {
@@ -143,6 +146,13 @@ fun HomeScreen(vm: PhoneViewModel) {
             }
         }
 
+        // 跨端续播：服务端有一条未听完的进度 → 「继续聆听」卡（点按从上次听到的位置接着播）
+        vm.resumeEntry?.let { entry ->
+            item(key = "resume-${entry.track.id}") {
+                ResumeCard(vm, entry)
+            }
+        }
+
         // 三宫格：全部歌曲 / 最近添加 / 收藏（点开对应分类）+ 最近添加的歌曲
         item {
             Column(Modifier.padding(horizontal = 16.dp)) {
@@ -180,7 +190,89 @@ fun HomeScreen(vm: PhoneViewModel) {
                     favorite = vm.isFavorite(track.id),
                     onClick = { vm.playTrack(track, recent) },
                     onFavorite = { vm.toggleFavorite(track) },
+                    onAdd = { vm.openPlaylistPicker(track) },
                     modifier = Modifier.padding(horizontal = 10.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 「继续聆听」卡（跨端续播）：封面 + 上次听到的位置 / 总时长 + 细进度线 + 播放圆钮；整卡点按接着播 */
+@Composable
+private fun ResumeCard(vm: PhoneViewModel, entry: PlayProgressItem) {
+    val t = entry.track
+    val dur = if (entry.durationMs > 0) entry.durationMs else t.durationMs
+    val frac = if (dur > 0) (entry.positionMs.toFloat() / dur).coerceIn(0f, 1f) else 0f
+    Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 18.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(FnShape.Lg)
+                .background(Color(0xFF1B161D).copy(alpha = 0.94f))
+                .background(Glass.Fill)
+                .background(Glass.TopSheen)
+                .border(1.dp, Glass.Stroke, FnShape.Lg)
+                .clickable(interactionSource = null, indication = null) { vm.continuePlayback(entry) }
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AlbumArt(t.palette, Modifier.size(52.dp), FnShape.Md, coverUrl = OnlineAssets.coverUrl(t))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "继续聆听 · 上次听到 ${formatTime(entry.positionMs)} / ${formatTime(dur)}",
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.sp,
+                    color = FnColor.Fg3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    t.title,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.W700,
+                    color = FnColor.Fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    t.artist,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = FnColor.Fg3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(7.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(FnShape.Full)
+                        .background(Color.White.copy(alpha = 0.12f))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(frac)
+                            .fillMaxHeight()
+                            .clip(FnShape.Full)
+                            .background(FnColor.Brand)
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Box(
+                Modifier.size(40.dp).clip(FnShape.Full).background(FnColor.Brand),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.PlayArrow,
+                    contentDescription = "继续播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }

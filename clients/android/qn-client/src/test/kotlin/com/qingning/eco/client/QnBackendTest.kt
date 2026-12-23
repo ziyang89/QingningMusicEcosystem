@@ -96,6 +96,53 @@ class QnBackendTest {
                     path.startsWith("/api/v1/cast/pause") || path.startsWith("/api/v1/cast/resume") || path.startsWith("/api/v1/cast/stop") -> MockResponse().setBody(
                         ok("""{"status":{"status":2,"playing":false,"volume":30,"audioId":"","isOurs":true,"positionMs":2500,"durationMs":6000}}"""),
                     )
+                    // ---- 歌单 / 播放进度 / 自助改密（0.3.10）
+                    path == "/api/v1/playlists" && request.method == "GET" -> MockResponse().setBody(
+                        ok("""{"total":1,"list":[{"id":"pl1","name":"通勤","description":"早上听","trackCount":2,"coverTrackId":"t1","coverUri":"/api/v1/cover/c1?size=320","createdAt":100,"updatedAt":200}]}"""),
+                    )
+                    path == "/api/v1/playlists" && request.method == "POST" -> {
+                        val body = request.body.clone().readUtf8()
+                        if (!body.contains("\"name\":\"新歌单\"")) {
+                            MockResponse().setResponseCode(400).setBody("""{"code":40000,"msg":"歌单名称不能为空","data":null}""")
+                        } else {
+                            MockResponse().setBody(ok("""{"id":"pl2","name":"新歌单","description":"","trackCount":0,"coverTrackId":null,"coverUri":null,"createdAt":300,"updatedAt":300}"""))
+                        }
+                    }
+                    path == "/api/v1/playlists/pl1" && request.method == "GET" -> MockResponse().setBody(
+                        ok("""{"id":"pl1","name":"通勤","description":"早上听","trackCount":1,"coverTrackId":"t1","coverUri":"/api/v1/cover/c1?size=320","createdAt":100,"updatedAt":200,"tracks":[$trackJson]}"""),
+                    )
+                    path == "/api/v1/playlists/pl1" && request.method == "PUT" -> MockResponse().setBody(
+                        ok("""{"id":"pl1","name":"通勤2","description":"改过了","trackCount":1,"coverTrackId":"t1","coverUri":"/api/v1/cover/c1?size=320","createdAt":100,"updatedAt":250}"""),
+                    )
+                    path == "/api/v1/playlists/pl1" && request.method == "DELETE" -> MockResponse().setBody(ok("""{"deleted":"pl1"}"""))
+                    path == "/api/v1/playlists/pl1/tracks" && request.method == "POST" -> {
+                        val body = request.body.clone().readUtf8()
+                        val n = Regex("\"trackIds\"\\s*:\\s*\\[([^\\]]*)\\]").find(body)?.groupValues?.get(1)
+                            ?.split(',')?.count { it.contains('"') && it.trim().isNotBlank() } ?: 0
+                        MockResponse().setBody(ok("""{"playlist":{"id":"pl1","name":"通勤2","description":"改过了","trackCount":${2 + n}},"added":$n}"""))
+                    }
+                    path == "/api/v1/playlists/pl1/tracks/t1" && request.method == "DELETE" -> MockResponse().setBody(
+                        ok("""{"playlist":{"id":"pl1","name":"通勤2","trackCount":0},"removed":true}"""),
+                    )
+                    path == "/api/v1/playlists/pl1/tracks/order" && request.method == "PUT" -> MockResponse().setBody(
+                        ok("""{"id":"pl1","name":"通勤2","trackCount":1,"coverTrackId":null,"coverUri":null,"createdAt":100,"updatedAt":260}"""),
+                    )
+                    path.startsWith("/api/v1/progress?") -> MockResponse().setBody(
+                        ok("""{"total":1,"list":[{"track":$trackJson,"positionMs":42000,"durationMs":6000,"updatedAt":1798000000}]}"""),
+                    )
+                    path == "/api/v1/progress/t1" && request.method == "PUT" -> {
+                        val body = request.body.clone().readUtf8()
+                        val pos = Regex("\"positionMs\"\\s*:\\s*(\\d+)").find(body)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                        MockResponse().setBody(ok("""{"trackId":"t1","positionMs":$pos,"durationMs":6000,"updatedAt":1798000010}"""))
+                    }
+                    path == "/api/v1/me/password" && request.method == "POST" -> {
+                        val body = request.body.clone().readUtf8()
+                        if (body.contains("\"oldPassword\":\"oldpw\"") && body.contains("\"newPassword\":\"newpw123\"")) {
+                            MockResponse().setBody(ok("""{"ok":true,"revokedSessions":2}"""))
+                        } else {
+                            MockResponse().setResponseCode(400).setBody("""{"code":40000,"msg":"当前密码不正确","data":null}""")
+                        }
+                    }
                     path.startsWith("/api/v1/history") -> MockResponse().setBody(ok("""{"list":[$trackJson]}"""))
                     path.startsWith("/api/v1/artists") -> MockResponse().setBody(ok("""[{"id":"a1","name":"周杰伦","trackCount":100,"albumCount":14,"avatarId":"av1"}]"""))
                     path.startsWith("/api/v1/albums") -> MockResponse().setBody(ok("""{"total":1,"page":1,"size":100,"list":[{"id":"al1","name":"叶惠美","artist":"周杰伦","year":2003,"trackCount":10,"durationMs":400000}]}"""))
@@ -371,5 +418,67 @@ class QnBackendTest {
         assertEquals(sid, qn.serverId)
         assertTrue("新 token 不应被 onServerChanged 误清", qn.isReady)
         assertEquals(1, qn.tracks(1, 10).size)
+    }
+
+    @Test
+    fun playlists_progress_and_changePassword() = runBlocking {
+        val b = newBackend()
+        b.restoreSession(sid, "NAS", listOf(Endpoint("lan:1", "lan", url())), url(), "tok123")
+        // 歌单列表 / 详情
+        val ls = b.playlists()
+        assertEquals(1, ls.size)
+        assertEquals("通勤", ls[0].name)
+        assertEquals(2, ls[0].trackCount)
+        assertEquals("t1", ls[0].coverTrackId)
+        assertEquals("http://$MEDIA_HOST/api/v1/cover/c1?size=320", ls[0].coverUri)
+        val det = b.playlist("pl1")
+        assertEquals("pl1", det.id)
+        assertEquals("早上听", det.description)
+        assertEquals(1, det.tracks.size)
+        assertEquals("晴天", det.tracks[0].title)
+        // 创建（成功 + 校验失败映射 BadRequest）
+        val np = b.createPlaylist("新歌单")
+        assertEquals("pl2", np.id)
+        assertEquals(0, np.trackCount)
+        try {
+            b.createPlaylist("")
+            fail("空名称应被服务端拒绝")
+        } catch (e: QnException) {
+            assertEquals(ErrorKind.BadRequest, e.kind)
+            assertTrue(e.message.orEmpty().contains("名称"))
+        }
+        // 改名 / 加歌 / 移出 / 重排 / 删除
+        assertEquals("通勤2", b.updatePlaylist("pl1", name = "通勤2", description = "改过了").name)
+        assertEquals(2, b.addPlaylistTracks("pl1", listOf("t2", "t3")))
+        assertEquals(0, b.addPlaylistTracks("pl1", emptyList()))
+        assertTrue(b.removePlaylistTrack("pl1", "t1"))
+        assertEquals("pl1", b.reorderPlaylistTracks("pl1", listOf("t3", "t2")).id)
+        b.deletePlaylist("pl1")
+        // 播放进度：列表与上报（body 带 positionMs / durationMs / updatedAt）
+        val pg = b.progressList(limit = 5)
+        assertEquals(1, pg.size)
+        assertEquals(42000L, pg[0].positionMs)
+        assertEquals("晴天", pg[0].track.title)
+        val pe = b.putProgress("t1", 12345L, durationMs = 180000L, updatedAt = 1798000000L)
+        assertEquals("t1", pe.trackId)
+        assertEquals(12345L, pe.positionMs)
+        assertEquals(1798000010L, pe.updatedAt)
+        // 自助改密：成功返回被踢会话数；旧密码错映射 400 并带回服务端消息
+        assertEquals(2, b.changePassword("oldpw", "newpw123"))
+        try {
+            b.changePassword("wrong", "newpw123")
+            fail("旧密码错应 400")
+        } catch (e: QnException) {
+            assertEquals(ErrorKind.BadRequest, e.kind)
+            assertTrue(e.message.orEmpty().contains("当前密码"))
+        }
+        // 请求方法与路径核对
+        val reqs = (0 until server.requestCount).map { server.takeRequest() }
+        assertTrue(reqs.any { it.method == "DELETE" && it.path == "/api/v1/playlists/pl1/tracks/t1" })
+        assertTrue(reqs.any { it.method == "PUT" && it.path == "/api/v1/playlists/pl1/tracks/order" })
+        val putReq = reqs.first { it.method == "PUT" && it.path == "/api/v1/progress/t1" }
+        val body = putReq.body.readUtf8()
+        assertTrue(body.contains("\"positionMs\":12345"))
+        assertTrue(body.contains("\"updatedAt\":1798000000"))
     }
 }

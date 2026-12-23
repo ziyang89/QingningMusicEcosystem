@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
@@ -213,6 +215,10 @@ fun PhoneTrackRow(
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
     showFavorite: Boolean = true,
+    /** 点「＋」把这首加到歌单（传 null 不显示） */
+    onAdd: (() -> Unit)? = null,
+    /** 歌单详情里点「×」把这首移出歌单（传 null 不显示） */
+    onRemove: (() -> Unit)? = null,
 ) {
     Row(
         modifier
@@ -255,6 +261,38 @@ fun PhoneTrackRow(
         }
         Spacer(Modifier.width(6.dp))
         Text(formatTime(track.durationMs), fontSize = 11.sp, color = FnColor.Fg3)
+        if (onAdd != null) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(FnShape.Full)
+                    .clickable(interactionSource = null, indication = null, onClick = onAdd),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = "把 ${track.title} 添加到歌单",
+                    tint = FnColor.Fg3,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+        if (onRemove != null) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(FnShape.Full)
+                    .clickable(interactionSource = null, indication = null, onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = "把 ${track.title} 移出歌单",
+                    tint = FnColor.Fg3,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
         if (showFavorite && onFavorite != null) {
             Box(
                 Modifier

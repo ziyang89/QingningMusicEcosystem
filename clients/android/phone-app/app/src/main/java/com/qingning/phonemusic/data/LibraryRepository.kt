@@ -6,6 +6,10 @@ import com.qingning.eco.client.CastPushResult
 import com.qingning.eco.client.CastState
 import com.qingning.eco.client.CastStatusInfo
 import com.qingning.eco.client.LibraryCacheCodec
+import com.qingning.eco.client.PlayProgressItem
+import com.qingning.eco.client.Playlist
+import com.qingning.eco.client.PlaylistDetail
+import com.qingning.eco.client.ProgressEntry
 import com.qingning.eco.client.QnBackend
 import com.qingning.eco.client.QnRouter
 import com.qingning.eco.client.SessionRecord
@@ -196,6 +200,27 @@ object LibraryRepository {
     suspend fun castStop(): CastStatusInfo = qn.castStop()
 
     suspend fun castVolume(volume: Int): Int = qn.castVolume(volume)
+
+    // ---- 歌单 / 播放进度 / 自助改密（服务端 0.3.10）----
+
+    suspend fun playlists(): List<Playlist> = qn.playlists()
+    suspend fun playlist(id: String): PlaylistDetail = qn.playlist(id)
+    suspend fun createPlaylist(name: String, description: String? = null): Playlist = qn.createPlaylist(name, description)
+    suspend fun updatePlaylist(id: String, name: String? = null, description: String? = null): Playlist = qn.updatePlaylist(id, name, description)
+    suspend fun deletePlaylist(id: String) = qn.deletePlaylist(id)
+    suspend fun addPlaylistTracks(id: String, trackIds: List<String>): Int = qn.addPlaylistTracks(id, trackIds)
+    suspend fun removePlaylistTrack(id: String, trackId: String): Boolean = qn.removePlaylistTrack(id, trackId)
+    suspend fun reorderPlaylistTracks(id: String, trackIds: List<String>): Playlist = qn.reorderPlaylistTracks(id, trackIds)
+
+    /** 最近播放进度（跨端续播） */
+    suspend fun progressList(limit: Int = 30): List<PlayProgressItem> = qn.progressList(limit)
+
+    /** 上报播放进度（服务端按 updatedAt 后写胜出、positionMs 钳制到曲目时长） */
+    suspend fun putProgress(trackId: String, positionMs: Long, durationMs: Long? = null, updatedAt: Long? = null): ProgressEntry =
+        qn.putProgress(trackId, positionMs, durationMs, updatedAt)
+
+    /** 自助修改密码；返回被踢下线的其他会话数 */
+    suspend fun changePassword(oldPassword: String, newPassword: String): Int = qn.changePassword(oldPassword, newPassword)
 
     /** 系统网络变化（Wi-Fi ↔ 蜂窝）/ 回前台：重新发现与选路（后台进行，不阻塞） */
     fun onNetworkChanged() {

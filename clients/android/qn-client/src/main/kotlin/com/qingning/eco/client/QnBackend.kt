@@ -5,8 +5,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -216,6 +218,146 @@ class QnBackend(
         if (trackId.isBlank()) return
         request("POST", "/api/v1/history/${enc(trackId)}", buildJsonObject { })
     }
+
+    // ---------------------------------------------------------------- 歌单（0.3.10）
+
+    /** `GET /api/v1/playlists`：我的歌单（按最近更新倒序） */
+    suspend fun playlists(): List<Playlist> {
+        val data = request("GET", "/api/v1/playlists")
+        val arr = data.arr("list") ?: return emptyList()
+        return arr.mapNotNull { el -> (el as? JsonObject)?.let { runCatching { parsePlaylist(it) }.getOrNull() } }
+    }
+
+    /** `GET /api/v1/playlists/{id}`：歌单详情（含曲目，按歌单顺序） */
+    suspend fun playlist(id: String): PlaylistDetail {
+        if (id.isBlank()) throw QnException(ErrorKind.BadRequest, 0, 0, "歌单不存在")
+        val data = request("GET", "/api/v1/playlists/${enc(id)}")
+        return PlaylistDetail(
+            id = data.str("id"),
+            name = data.str("name"),
+            description = data.str("description"),
+            trackCount = data.int("trackCount") ?: 0,
+            coverTrackId = data.strNonBlank("coverTrackId").takeIf { it.isNotBlank() },
+            coverUri = data.str("coverUri").takeIf { it.isNotBlank() }?.let { QnHttp.mediaUrl(it) },
+            createdAt = data.long("createdAt") ?: 0L,
+            updatedAt = data.long("updatedAt") ?: 0L,
+            tracks = parseTracks(data["tracks"]),
+        )
+    }
+
+    /** `POST /api/v1/playlists`：新建歌单（名称 1–60 字） */
+    suspend fun createPlaylist(name: String, description: String? = null): Playlist {
+        val body = buildJsonObject {
+            put("name", name)
+            if (description != null) put("description", description)
+        }
+        return parsePlaylist(request("POST", "/api/v1/playlists", body))
+    }
+
+    /** `PUT /api/v1/playlists/{id}`：改歌单名称 / 简介（至少传一个） */
+    suspend fun updatePlaylist(id: String, name: String? = null, description: String? = null): Playlist {
+        val body = buildJsonObject {
+            if (name != null) put("name", name)
+            if (description != null) put("description", description)
+        }
+        return parsePlaylist(request("PUT", "/api/v1/playlists/${enc(id)}", body))
+    }
+
+    /** `DELETE /api/v1/playlists/{id}`：删除歌单（歌单内曲目一起清掉，曲库不受影响） */
+    suspend fun deletePlaylist(id: String) {
+        if (id.isBlank()) return
+        request("DELETE", "/api/v1/playlists/${enc(id)}")
+    }
+
+    /** `POST /api/v1/playlists/{id}/tracks`：加歌（一次最多 500 首；已在歌单里的静默忽略），返回本次新增数量 */
+    suspend fun addPlaylistTracks(id: String, trackIds: List<String>): Int {
+        if (id.isBlank() || trackIds.isEmpty()) return 0
+        val body = buildJsonObject {
+            putJsonArray("trackIds") { trackIds.forEach { add(it) } }
+        }
+        val data = request("POST", "/api/v1/playlists/${enc(id)}/tracks", body)
+        return data.int("added") ?: 0
+    }
+
+    /** `DELETE /api/v1/playlists/{id}/tracks/{trackId}`：移出歌单（幂等） */
+    suspend fun removePlaylistTrack(id: String, trackId: String): Boolean {
+        if (id.isBlank() || trackId.isBlank()) return false
+        val data = request("DELETE", "/api/v1/playlists/${enc(id)}/tracks/${enc(trackId)}")
+        return data.bool("removed") ?: false
+    }
+
+    /** `PUT /api/v1/playlists/{id}/tracks/order`：完整重排（必须恰好包含歌单内全部曲目） */
+    suspend fun reorderPlaylistTracks(id: String, trackIds: List<String>): Playlist {
+        val body = buildJsonObject {
+            putJsonArray("trackIds") { trackIds.forEach { add(it) } }
+        }
+        return parsePlaylist(request("PUT", "/api/v1/playlists/${enc(id)}/tracks/order", body))
+    }
+
+    // ---------------------------------------------------------------- 播放进度同步（0.3.10）
+
+    /** `GET /api/v1/progress?limit=`：最近播放进度（按 updatedAt 倒序，带完整曲目） */
+    suspend fun progressList(limit: Int = 30): List<PlayProgressItem> {
+        val data = request("GET", "/api/v1/progress?limit=${limit.coerceIn(1, 100)}")
+        val arr = data.arr("list") ?: return emptyList()
+        val out = ArrayList<PlayProgressItem>(arr.size)
+        for (el in arr) {
+            val o = el as? JsonObject ?: continue
+            val to = o.obj("track") ?: continue
+            val t = runCatching { parseTrack(to) }.getOrNull() ?: continue
+            out.add(
+                PlayProgressItem(
+                    track = t,
+                    positionMs = o.long("positionMs") ?: 0L,
+                    durationMs = o.long("durationMs") ?: 0L,
+                    updatedAt = o.long("updatedAt") ?: 0L,
+                )
+            )
+        }
+        return out
+    }
+
+    /**
+     * `PUT /api/v1/progress/{trackId}`：上报进度。
+     * `positionMs` 由服务端钳制到曲目时长；`updatedAt`（Unix 秒）比服务端已有记录旧时忽略本次写入（后写胜出）。
+     */
+    suspend fun putProgress(trackId: String, positionMs: Long, durationMs: Long? = null, updatedAt: Long? = null): ProgressEntry {
+        val body = buildJsonObject {
+            put("positionMs", positionMs.coerceAtLeast(0L))
+            if (durationMs != null && durationMs > 0L) put("durationMs", durationMs)
+            if (updatedAt != null) put("updatedAt", updatedAt)
+        }
+        val data = request("PUT", "/api/v1/progress/${enc(trackId)}", body)
+        return ProgressEntry(
+            trackId = data.str("trackId"),
+            positionMs = data.long("positionMs") ?: 0L,
+            durationMs = data.long("durationMs") ?: 0L,
+            updatedAt = data.long("updatedAt") ?: 0L,
+        )
+    }
+
+    // ---------------------------------------------------------------- 账号安全（0.3.10）
+
+    /** `POST /api/v1/me/password`：自助修改密码（成功后其他会话全部失效，当前会话保留）；返回被踢下线会话数 */
+    suspend fun changePassword(oldPassword: String, newPassword: String): Int {
+        val body = buildJsonObject {
+            put("oldPassword", oldPassword)
+            put("newPassword", newPassword)
+        }
+        val data = request("POST", "/api/v1/me/password", body)
+        return data.int("revokedSessions") ?: 0
+    }
+
+    private fun parsePlaylist(o: JsonObject): Playlist = Playlist(
+        id = o.str("id"),
+        name = o.str("name"),
+        description = o.str("description"),
+        trackCount = o.int("trackCount") ?: 0,
+        coverTrackId = o.strNonBlank("coverTrackId").takeIf { it.isNotBlank() },
+        coverUri = o.str("coverUri").takeIf { it.isNotBlank() }?.let { QnHttp.mediaUrl(it) },
+        createdAt = o.long("createdAt") ?: 0L,
+        updatedAt = o.long("updatedAt") ?: 0L,
+    )
 
     // ---------------------------------------------------------------- 媒体地址 / 转码
 

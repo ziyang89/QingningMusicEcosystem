@@ -1,4 +1,4 @@
-"""0.3.10 回归：歌单 / 跨端播放进度 / 自助改密 / 推荐 / 媒体短效令牌 / 限流。
+"""0.3.10 回归：歌单 / 自助改密 / 推荐 / 媒体短效令牌 / 限流（跨端播放进度已于 0.3.13 移除）。
 
 自带服务端（独立数据目录 .hallmark/socialdata，端口 58314），不依赖外部网络。
 用法：python scripts/social_test.py [--bin server/target/release/qingning-music]
@@ -165,35 +165,6 @@ try:
     st, j = call("GET", f"/api/v1/playlists/{pl_long}", adm)
     chk("deleted playlist is gone", st == 404, f"{st}")
 
-    # ---------- 播放进度同步
-    st, j = call("GET", f"/api/v1/progress/{t1}", adm)
-    chk("initial progress is zero", st == 200 and j["data"]["positionMs"] == 0 and j["data"]["updatedAt"] == 0 and j["data"]["durationMs"] == d1, str(j)[:160])
-    now = int(time.time())
-    posA = min(3000, d1 - 1)
-    posB = max(1, posA // 2)
-    posC = min(posA + 500, d1)
-    st, j = call("PUT", f"/api/v1/progress/{t1}", adm, {"positionMs": posA, "updatedAt": now})
-    chk("put progress", st == 200 and j["data"]["positionMs"] == posA and j["data"]["updatedAt"] == now, str(j)[:160])
-    st, j = call("PUT", f"/api/v1/progress/{t1}", adm, {"positionMs": posB, "updatedAt": now - 100})
-    chk("older updatedAt is ignored (last-write-wins)", st == 200 and j["data"]["positionMs"] == posA and j["data"]["updatedAt"] == now, str(j)[:160])
-    st, j = call("PUT", f"/api/v1/progress/{t1}", adm, {"positionMs": posC, "updatedAt": now + 10})
-    chk("newer updatedAt overwrites", st == 200 and j["data"]["positionMs"] == posC and j["data"]["updatedAt"] == now + 10, str(j)[:160])
-    st, j = call("PUT", f"/api/v1/progress/{t1}", adm, {"positionMs": d1 + 999999, "updatedAt": now + 20})
-    chk("position clamped to track duration", st == 200 and j["data"]["positionMs"] == d1 and j["data"]["updatedAt"] == now + 20, f"{j['data']} d1={d1}")
-    st, j = call("PUT", f"/api/v1/progress/{t1}", adm, {"positionMs": -1})
-    chk("negative position rejected", st == 400, f"{st}")
-    st, j = call("PUT", "/api/v1/progress/no-such-track", adm, {"positionMs": 1000})
-    chk("progress unknown track -> 404", st == 404, f"{st}")
-    # 进度隔离
-    st, j = call("PUT", f"/api/v1/progress/{t2}", bob, {"positionMs": 2000})
-    chk("bob writes own progress", st == 200 and j["data"]["positionMs"] == 2000, str(j)[:140])
-    _, j = call("GET", "/api/v1/progress?limit=10", adm)
-    chk("admin progress list isolated (only t1)", [x["track"]["id"] for x in j["data"]["list"]] == [t1] and j["data"]["list"][0]["positionMs"] == d1 and j["data"]["list"][0]["durationMs"] == d1 and j["data"]["list"][0]["track"]["isFavorite"] is False, str(j)[:240])
-    _, j = call("GET", "/api/v1/progress?limit=10", bob)
-    chk("bob progress list isolated (only t2)", [x["track"]["id"] for x in j["data"]["list"]] == [t2] and j["data"]["list"][0]["positionMs"] == 2000, str(j)[:220])
-    _, j = call("GET", f"/api/v1/progress/{t1}", bob)
-    chk("bob reading admin's track progress sees zeros", j["data"]["positionMs"] == 0 and j["data"]["updatedAt"] == 0, str(j)[:140])
-
     # ---------- 自助改密
     st, j = call("POST", "/api/v1/me/password", bob, {"oldPassword": "wrongpass", "newPassword": "newpass123"})
     chk("wrong old password rejected", st == 400, f"{st} {j}")
@@ -228,6 +199,7 @@ try:
     chk("recommend works for empty-signal user", st == 200 and len(j["data"]["list"]) > 0, f"{st} {len(j.get('data', {}).get('list', []))}")
 
     # ---------- 媒体短效令牌
+    now = int(time.time())
     st, j = call("POST", "/api/v1/media/token", adm, {})
     mt = j["data"]["token"]
     chk("issue media token", st == 200 and mt.startswith("m1.") and j["data"]["ttl"] == 21600 and j["data"]["expiresAt"] > now, str(j)[:160])
@@ -258,7 +230,7 @@ try:
     st, _, raw = http_json(base, "GET", f"/api/v1/stream/{t1}?token={expired}", raw=True, timeout=30)
     chk("expired media token rejected", st == 401, f"{st}")
 
-    # 删除账号时清理歌单 / 进度
+    # 删除账号时清理歌单
     st, j = call("DELETE", f"/api/v1/users/{bob_id}", adm)
     chk("delete bob", st == 200, str(j)[:120])
 

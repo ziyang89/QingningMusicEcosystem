@@ -19,7 +19,6 @@ import com.qingning.phonemusic.data.Recommender
 import com.qingning.eco.client.CastLast
 import com.qingning.eco.client.CastState
 import com.qingning.eco.client.CastStatusInfo
-import com.qingning.eco.client.PlayProgressItem
 import com.qingning.eco.client.Playlist
 import com.qingning.eco.client.PlaylistDetail
 import com.qingning.eco.client.QrLoginScan
@@ -292,10 +291,6 @@ class PhoneViewModel : ViewModel() {
     var playlistBusy by mutableStateOf(false)
         private set
 
-    /** 最近播放进度（服务端，按 updatedAt 倒序）；首页「继续聆听」与跨端续播用 */
-    var progressList by mutableStateOf<List<PlayProgressItem>>(emptyList())
-        private set
-
     /** 要添加到歌单的曲目（非 null 时显示「添加到歌单」底部弹层） */
     var playlistPickerTrack by mutableStateOf<Track?>(null)
         private set
@@ -543,8 +538,6 @@ class PhoneViewModel : ViewModel() {
         if (activeTranscodeId != null && activeTranscodeId != id) stopActiveTranscode()
         listenedId = ""
         PlayLog.touch(id)
-        // 跨端续播：切歌立即把新曲（位置 0 或断点）上报服务端，别的端马上能看到
-        reportProgress(force = true)
         // 自动缓存：命中就刷新 LRU，没命中且开关打开则后台下载原文件
         queue.getOrNull(index)?.let { AudioCache.onPlayed(it) }
     }
@@ -563,7 +556,6 @@ class PhoneViewModel : ViewModel() {
         playing = !playing
         markCommand()
         persistSession()
-        reportProgress(force = true)
         if (PlaybackBridge.ready) PlaybackBridge.toggle()
     }
 
@@ -637,7 +629,6 @@ class PhoneViewModel : ViewModel() {
         }
         positionMs = ms
         markCommand()
-        reportProgress(force = true)
         if (PlaybackBridge.ready) PlaybackBridge.seekTo(ms)
     }
 
@@ -773,7 +764,6 @@ class PhoneViewModel : ViewModel() {
             .putBoolean(KEY_SESSION_PLAYING, playing)
             .putBoolean(KEY_SESSION_REC, recQueue)
             .apply()
-        reportProgress()
     }
 
     /**
@@ -1104,71 +1094,6 @@ class PhoneViewModel : ViewModel() {
         val d = playlistDetail ?: return
         if (d.tracks.isEmpty()) return
         playAll(d.tracks)
-    }
-
-    // ---- 跨端续播（服务端播放进度 0.3.10）----
-
-    /** 拉最近播放进度（「继续聆听」卡片用）；曲目以本地曲库对象为准（保证封面/收藏状态一致） */
-    fun loadProgress() {
-        if (!LibraryRepository.hasSession) return
-        viewModelScope.launch {
-            val list = runCatching { LibraryRepository.progressList(10) }.getOrNull() ?: return@launch
-            val byId = tracksById()
-            progressList = list.mapNotNull { item ->
-                val local = byId[item.track.id] ?: return@mapNotNull null
-                item.copy(track = local)
-            }
-        }
-    }
-
-    /**
-     * 首页「继续聆听」候选：服务端最近进度里第一条「未听完」的（≥5 秒且离结尾 >8 秒），
-     * 当前正在播放的那首不算（已经在听，不需要再提示）。
-     */
-    val resumeEntry: PlayProgressItem?
-        get() {
-            val playingId = if (playing && !castOn) queue.getOrNull(index)?.id else null
-            return progressList.firstOrNull { it ->
-                val dur = if (it.durationMs > 0) it.durationMs else it.track.durationMs
-                it.positionMs >= 5_000L && (dur <= 0 || it.positionMs <= dur - 8_000L) && it.track.id != playingId
-            }
-        }
-
-    /** 点「继续聆听」：从服务端记录的位置接着播（流转中先停掉音箱回到本机） */
-    fun continuePlayback(entry: PlayProgressItem) {
-        val t = entry.track
-        if (t.id.isBlank()) return
-        if (castOn) {
-            viewModelScope.launch { runCatching { LibraryRepository.castStop() } }
-            exitCastMode()
-        }
-        val pos = entry.positionMs.coerceAtLeast(0L)
-        val found = queue.indexOfFirst { it.id == t.id }
-        if (found >= 0) {
-            startAt(found, pos, rebuildQueue = true)
-        } else {
-            queue = listOf(t) + tracks.filter { it.id != t.id }.shuffled()
-            startAt(0, pos, rebuildQueue = true)
-        }
-    }
-
-    /** 上一次向服务端上报进度的时间（节流 5 秒） */
-    private var lastProgressReportAt = 0L
-
-    /** 把当前进度上报服务端（跨端续播）：每 5 秒最多一次；force 用于切歌 / 暂停 / 拖动 */
-    private fun reportProgress(force: Boolean = false) {
-        if (castOn || !LibraryRepository.hasSession) return
-        val t = queue.getOrNull(index) ?: return
-        val id = t.id
-        if (id.isBlank()) return
-        val now = System.currentTimeMillis()
-        if (!force && now - lastProgressReportAt < 5_000L) return
-        lastProgressReportAt = now
-        val pos = positionMs.coerceAtLeast(0L)
-        val dur = playerDurationMs.takeIf { it > 0 } ?: t.durationMs
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { LibraryRepository.putProgress(id, pos, dur, now / 1000L) }
-        }
     }
 
     // ---- 账号安全：自助改密（0.3.10）----
@@ -1779,7 +1704,6 @@ class PhoneViewModel : ViewModel() {
                 val t0 = System.currentTimeMillis()
                 restoreQueue()
                 loadPlaylists()
-                loadProgress()
                 Log.i(
                     "FnPhone",
                     "snapshot restore: ${tracks.size} 首 · queue=${queue.size} · ${System.currentTimeMillis() - t0}ms",
@@ -1830,7 +1754,6 @@ class PhoneViewModel : ViewModel() {
         serverHistory = runCatching { LibraryRepository.loadHistory() }.getOrDefault(emptyList())
         refreshRecommendedAsync()
         loadPlaylists()
-        loadProgress()
         if (acc.isEmpty()) return
         saveSnapshot(acc)
         // ① 播放器里还有队列（Activity 被系统回收、前台服务还在放）→ 原样接回来
@@ -1898,7 +1821,6 @@ class PhoneViewModel : ViewModel() {
         if (changed || force) refreshRecommendedAsync()
         if (fresh.isNotEmpty() && (changed || force)) saveSnapshot(fresh)
         loadPlaylists()
-        loadProgress()
     }
 
     /**
@@ -1987,9 +1909,7 @@ class PhoneViewModel : ViewModel() {
         playlists = emptyList()
         playlistDetail = null
         playlistBusy = false
-        progressList = emptyList()
         playlistPickerTrack = null
-        lastProgressReportAt = 0L
         byIdCache = null
         artistGroupsCache = null
         lyricCache.clear()

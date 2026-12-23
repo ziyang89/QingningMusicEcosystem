@@ -74,10 +74,10 @@
       <h2>登录到音乐库</h2>
       <p class="login__sub" id="loginSub">用服务端账号密码登录，或让已登录的手机扫一扫授权</p>
       <div class="login-tabs" role="tablist" aria-label="登录方式">
-        <button type="button" class="login-tab is-on" id="tabPwd" role="tab" aria-selected="true" aria-controls="loginForm">密码登录</button>
-        <button type="button" class="login-tab" id="tabQr" role="tab" aria-selected="false" aria-controls="loginQrPane">手机扫码</button>
+        <button type="button" class="login-tab is-on" id="tabPwd" role="tab" tabindex="0" aria-selected="true" aria-controls="loginForm">密码登录</button>
+        <button type="button" class="login-tab" id="tabQr" role="tab" tabindex="-1" aria-selected="false" aria-controls="loginQrPane">手机扫码</button>
       </div>
-      <form id="loginForm" novalidate>
+      <form id="loginForm" role="tabpanel" aria-labelledby="tabPwd" novalidate>
         <div class="field">
           <label for="loginUser">用户名</label>
           <input id="loginUser" name="username" type="text" autocomplete="username" placeholder="例如 admin" required>

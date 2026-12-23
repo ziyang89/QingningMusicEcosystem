@@ -773,7 +773,6 @@ async fn delete_user(State(st): State<AppState>, admin: AdminUser, Path(id): Pat
         tx.execute("DELETE FROM play_history WHERE user_id = ?1", [&uid])?;
         tx.execute("DELETE FROM playlist_tracks WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = ?1)", [&uid])?;
         tx.execute("DELETE FROM playlists WHERE user_id = ?1", [&uid])?;
-        tx.execute("DELETE FROM play_progress WHERE user_id = ?1", [&uid])?;
         tx.execute("DELETE FROM users WHERE id = ?1", [&uid])?;
         tx.commit()?;
         Ok(())

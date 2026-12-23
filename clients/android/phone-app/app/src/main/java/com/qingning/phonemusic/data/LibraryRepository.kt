@@ -6,10 +6,8 @@ import com.qingning.eco.client.CastPushResult
 import com.qingning.eco.client.CastState
 import com.qingning.eco.client.CastStatusInfo
 import com.qingning.eco.client.LibraryCacheCodec
-import com.qingning.eco.client.PlayProgressItem
 import com.qingning.eco.client.Playlist
 import com.qingning.eco.client.PlaylistDetail
-import com.qingning.eco.client.ProgressEntry
 import com.qingning.eco.client.QnBackend
 import com.qingning.eco.client.QnRouter
 import com.qingning.eco.client.QrLoginAction
@@ -213,13 +211,6 @@ object LibraryRepository {
     suspend fun addPlaylistTracks(id: String, trackIds: List<String>): Int = qn.addPlaylistTracks(id, trackIds)
     suspend fun removePlaylistTrack(id: String, trackId: String): Boolean = qn.removePlaylistTrack(id, trackId)
     suspend fun reorderPlaylistTracks(id: String, trackIds: List<String>): Playlist = qn.reorderPlaylistTracks(id, trackIds)
-
-    /** 最近播放进度（跨端续播） */
-    suspend fun progressList(limit: Int = 30): List<PlayProgressItem> = qn.progressList(limit)
-
-    /** 上报播放进度（服务端按 updatedAt 后写胜出、positionMs 钳制到曲目时长） */
-    suspend fun putProgress(trackId: String, positionMs: Long, durationMs: Long? = null, updatedAt: Long? = null): ProgressEntry =
-        qn.putProgress(trackId, positionMs, durationMs, updatedAt)
 
     /** 自助修改密码；返回被踢下线的其他会话数 */
     suspend fun changePassword(oldPassword: String, newPassword: String): Int = qn.changePassword(oldPassword, newPassword)

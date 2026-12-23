@@ -25,3 +25,6 @@ Thumbs.db
 /clients/android/*/local.properties
 /clients/android/*/.kotlin/
 /clients/android/*/signing.properties
+
+# 三端历史归档快照（本地留档，不入库）
+/clients/android/*/_archive_*/

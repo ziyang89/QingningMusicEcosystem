@@ -159,15 +159,8 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
 );
 CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pl ON playlist_tracks(playlist_id, position, added_at);
 
-CREATE TABLE IF NOT EXISTS play_progress (
-  user_id TEXT NOT NULL,
-  track_id TEXT NOT NULL,
-  position_ms INTEGER NOT NULL DEFAULT 0,
-  duration_ms INTEGER NOT NULL DEFAULT 0,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (user_id, track_id)
-);
-CREATE INDEX IF NOT EXISTS idx_progress_user ON play_progress(user_id, updated_at DESC);
+-- 0.3.13：移除跨端播放进度同步（手机端「继续聆听」已下线），旧库里遗留的表直接清理
+DROP TABLE IF EXISTS play_progress;
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> bool {

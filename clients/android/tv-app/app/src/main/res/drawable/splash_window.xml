@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 系统冷启动窗口背景：深色底 + 居中品牌 logo（Compose 首帧前的等待阶段不再纯黑屏） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#17121F"
+                android:centerColor="#0F0C14"
+                android:endColor="#0A080D" />
+        </shape>
+    </item>
+    <item
+        android:width="128dp"
+        android:height="128dp"
+        android:gravity="center">
+        <bitmap
+            android:gravity="fill"
+            android:src="@drawable/fn_logo" />
+    </item>
+</layer-list>

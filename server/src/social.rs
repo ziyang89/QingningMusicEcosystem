@@ -1,5 +1,5 @@
-//! 0.3.10 社交 / 体验类接口：歌单、跨端播放进度同步、用户自助改密、推荐、媒体短效令牌。
-//! 全部按账号隔离；歌单与进度只能读写自己的数据。
+//! 0.3.10 社交 / 体验类接口：歌单、用户自助改密、推荐、媒体短效令牌（跨端播放进度同步已于 0.3.13 移除）。
+//! 全部按账号隔离；歌单只能读写自己的数据。
 
 use std::collections::{HashMap, HashSet};
 
@@ -29,8 +29,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/playlists/{id}/tracks", post(add_playlist_tracks))
         .route("/api/v1/playlists/{id}/tracks/order", put(reorder_playlist_tracks))
         .route("/api/v1/playlists/{id}/tracks/{track_id}", delete(remove_playlist_track))
-        .route("/api/v1/progress", get(list_progress))
-        .route("/api/v1/progress/{track_id}", get(get_progress).put(put_progress))
         .route("/api/v1/recommend", get(recommend))
         .route("/api/v1/media/token", post(issue_media_token))
 }
@@ -421,119 +419,6 @@ async fn reorder_playlist_tracks(State(st): State<AppState>, user: AuthUser, Pat
     })?;
     let p = playlist_summary(&st, &user.user_id, &id)?.ok_or_else(|| AppError::not_found("歌单不存在"))?;
     Ok(ok(p))
-}
-
-// ---------------------------------------------------------------- 播放进度同步
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ProgressPutReq {
-    position_ms: i64,
-    #[serde(default)]
-    duration_ms: Option<i64>,
-    /// 客户端记录的最后更新时间（Unix 秒，可选）；比服务端已有的旧则忽略本次写入（后写胜出）
-    #[serde(default)]
-    updated_at: Option<i64>,
-}
-
-fn progress_json(track_id: &str, position_ms: i64, duration_ms: i64, updated_at: i64) -> JsonValue {
-    json!({ "trackId": track_id, "positionMs": position_ms, "durationMs": duration_ms, "updatedAt": updated_at })
-}
-
-fn track_duration(st: &AppState, track_id: &str) -> AppResult<Option<i64>> {
-    let row: Option<(i64, i64)> = st
-        .db
-        .call(|c| c.query_row("SELECT duration_ms, missing FROM tracks WHERE id = ?1", [track_id], |r| Ok((r.get(0)?, r.get(1)?))).optional())?;
-    Ok(row.and_then(|(d, m)| if m == 0 { Some(d) } else { None }))
-}
-
-async fn put_progress(State(st): State<AppState>, user: AuthUser, Path(track_id): Path<String>, Json(req): Json<ProgressPutReq>) -> AppResult<Json<JsonValue>> {
-    if req.position_ms < 0 {
-        return Err(AppError::bad_request("positionMs 不能为负数"));
-    }
-    let Some(track_dur) = track_duration(&st, &track_id)? else {
-        return Err(AppError::not_found("曲目不存在"));
-    };
-    let dur = if track_dur > 0 { track_dur } else { req.duration_ms.unwrap_or(0).max(0) };
-    let mut pos = req.position_ms;
-    if dur > 0 && pos > dur {
-        pos = dur;
-    }
-    let now = now_secs();
-    // 客户端时间戳只接受合理范围（不能是 0/负数，也不能领先服务端超过 10 分钟）
-    let mut ts = req.updated_at.unwrap_or(now);
-    if ts <= 0 || ts > now + 600 {
-        ts = now;
-    }
-    st.db.call(|c| {
-        let tx = c.transaction()?;
-        tx.execute(
-            "INSERT INTO play_progress(user_id, track_id, position_ms, duration_ms, updated_at) VALUES (?1, ?2, ?3, ?4, ?5) \
-             ON CONFLICT(user_id, track_id) DO UPDATE SET position_ms = excluded.position_ms, duration_ms = excluded.duration_ms, updated_at = excluded.updated_at \
-             WHERE excluded.updated_at >= play_progress.updated_at",
-            params![user.user_id, track_id, pos, dur, ts],
-        )?;
-        // 每个账号只保留最近 300 条进度，避免表无限增长
-        tx.execute(
-            "DELETE FROM play_progress WHERE user_id = ?1 AND track_id NOT IN (SELECT track_id FROM play_progress WHERE user_id = ?1 ORDER BY updated_at DESC, track_id ASC LIMIT 300)",
-            [&user.user_id],
-        )?;
-        tx.commit()?;
-        Ok(())
-    })?;
-    let row: (i64, i64, i64) = st
-        .db
-        .call(|c| c.query_row("SELECT position_ms, duration_ms, updated_at FROM play_progress WHERE user_id = ?1 AND track_id = ?2", params![user.user_id, track_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))?;
-    Ok(ok(progress_json(&track_id, row.0, row.1, row.2)))
-}
-
-async fn get_progress(State(st): State<AppState>, user: AuthUser, Path(track_id): Path<String>) -> AppResult<Json<JsonValue>> {
-    let Some(track_dur) = track_duration(&st, &track_id)? else {
-        return Err(AppError::not_found("曲目不存在"));
-    };
-    let row: Option<(i64, i64, i64)> = st
-        .db
-        .call(|c| c.query_row("SELECT position_ms, duration_ms, updated_at FROM play_progress WHERE user_id = ?1 AND track_id = ?2", params![user.user_id, track_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional())?;
-    let (pos, dur, ts) = row.unwrap_or((0, track_dur, 0));
-    Ok(ok(progress_json(&track_id, pos, dur, ts)))
-}
-
-#[derive(Deserialize)]
-struct ProgressQuery {
-    limit: Option<i64>,
-}
-
-/// 最近 N 首的播放进度（按 updatedAt 倒序，带完整曲目信息，用于各端「继续聆听」）
-async fn list_progress(State(st): State<AppState>, user: AuthUser, Query(q): Query<ProgressQuery>) -> AppResult<Json<JsonValue>> {
-    let limit = q.limit.unwrap_or(30).clamp(1, 100);
-    let list: Vec<JsonValue> = st.db.call(|c| {
-        let favs: HashSet<String> = {
-            let mut fs = c.prepare("SELECT track_id FROM favorites WHERE user_id = ?1")?;
-            let rows = fs.query_map([&user.user_id], |r| r.get::<_, String>(0))?;
-            let mut s = HashSet::new();
-            for x in rows {
-                s.insert(x?);
-            }
-            s
-        };
-        let sql = format!(
-            "SELECT {TRACK_COLS}, p.position_ms, p.duration_ms, p.updated_at FROM tracks t JOIN play_progress p ON p.track_id = t.id AND p.user_id = ?1 \
-             WHERE t.missing = 0 ORDER BY p.updated_at DESC, t.id ASC LIMIT ?2"
-        );
-        let mut stmt = c.prepare(&sql)?;
-        let rows = stmt.query_map(params![user.user_id, limit], |r| {
-            let t = track_from_row(r, false)?;
-            Ok((t, r.get::<_, i64>(20)?, r.get::<_, i64>(21)?, r.get::<_, i64>(22)?))
-        })?;
-        let mut v = Vec::new();
-        for x in rows {
-            let (mut t, pos, dur, ts) = x?;
-            t.is_favorite = favs.contains(&t.id);
-            v.push(json!({ "track": t, "positionMs": pos, "durationMs": dur, "updatedAt": ts }));
-        }
-        Ok(v)
-    })?;
-    Ok(ok(json!({ "total": list.len(), "list": list })))
 }
 
 // ---------------------------------------------------------------- 推荐（收藏 + 播放历史 + 全库热度）

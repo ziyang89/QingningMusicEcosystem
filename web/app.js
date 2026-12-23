@@ -1554,11 +1554,18 @@
   // ------------------------------------------------------------ 扫码登录（服务端 0.3.12）
   // 本页出一次性登录码（qingning://login?code=…，不含账号密码）→ 手机端已登录后「我的 → 扫一扫」确认 → 本页轮询取回会话 token
   const QR_POLL_MS = 1500;
-  const qrLogin = { code: '', timer: 0, expiresAt: 0, gen: 0 };
-  function stopQrLogin() {
+  // deadline：本地截止时间（用服务端返回的 expiresIn 算，不依赖本机时钟与服务端一致）；gen：轮询代次，切 tab / 刷新后旧轮询自动作废
+  const qrLogin = { code: '', timer: 0, deadline: 0, gen: 0 };
+  // 停止轮询并作废当前登录码（revoke=false 用于登录已成功时）：DELETE 通知服务端撤销旧码（已确认未取走的会话一并撤销）
+  function stopQrLogin(revoke) {
     qrLogin.gen += 1;
     if (qrLogin.timer) { clearTimeout(qrLogin.timer); qrLogin.timer = 0; }
+    const old = qrLogin.code;
     qrLogin.code = '';
+    qrLogin.deadline = 0;
+    if (revoke !== false && old) {
+      fetch('/api/v1/auth/qr/' + encodeURIComponent(old), { method: 'DELETE', keepalive: true }).catch(() => {});
+    }
   }
   function switchLoginTab(mode) {
     const qr = mode === 'qr';
@@ -1572,6 +1579,17 @@
     if (sub) sub.textContent = qr ? '用已登录的青柠音乐手机端扫一扫，确认后这台设备自动登录' : '用服务端账号密码登录，或让已登录的手机扫一扫授权';
     if (qr) startQrLogin(); else stopQrLogin();
     if (!qr) { $('loginErr').textContent = ''; $('loginUser').focus(); }
+    // 无障碍：tab 采用 roving tabindex（只有当前 tab 在 Tab 键序里），方向键在「密码登录 / 手机扫码」间切换
+    tp.tabIndex = qr ? -1 : 0; tq.tabIndex = qr ? 0 : -1;
+    for (const [el, target] of [[tp, 'qr'], [tq, 'pwd']]) {
+      el.onkeydown = (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
+          e.preventDefault();
+          switchLoginTab(target);
+          $(target === 'qr' ? 'tabQr' : 'tabPwd').focus();
+        }
+      };
+    }
   }
   function setQrStatus(text, tone) {
     const el = $('loginQrStatus');
@@ -1597,7 +1615,7 @@
     }
     if (gen !== qrLogin.gen) return; // 期间切回密码登录或已重新生成
     qrLogin.code = d.code;
-    qrLogin.expiresAt = d.expiresAt || 0;
+    qrLogin.deadline = Date.now() + Math.max(0, d.expiresIn || 0) * 1000;
     if (box) box.innerHTML = qrSvg(d.qr || '');
     setQrStatus('等待手机扫码…（' + (d.expiresIn || 0) + ' 秒后失效）', '');
     $('loginQrRefresh').disabled = false;
@@ -1611,25 +1629,33 @@
       d = await api('/api/v1/auth/qr/' + encodeURIComponent(qrLogin.code));
     } catch (e) {
       if (gen !== qrLogin.gen) return;
+      // 网络异常：本地已到截止时间就按过期处理并停止轮询（不再无限重试）；否则稍后重试
+      if (qrLogin.deadline && Date.now() >= qrLogin.deadline) {
+        stopQrLogin();
+        setQrStatus('二维码已过期，请点「刷新二维码」重新生成', 'warn');
+        return;
+      }
       qrLogin.timer = setTimeout(() => pollQrLogin(gen), 2500);
       return;
     }
     if (gen !== qrLogin.gen) return;
     const st = d.status;
     if (st === 'approved' && d.token) {
-      stopQrLogin();
+      stopQrLogin(false);
       const box = $('loginQrCode');
       if (box) box.innerHTML = '';
       setQrStatus('已确认，正在进入…', 'ok');
       await afterLogin(d);
       return;
     }
-    if (st === 'denied') { setQrStatus('手机上拒绝了这次登录 · 可点「刷新二维码」重新发起', 'warn'); return; }
-    if (st === 'expired') { setQrStatus('二维码已过期，请点「刷新二维码」重新生成', 'warn'); return; }
+    if (st === 'denied') { qrLogin.code = ''; setQrStatus('手机上拒绝了这次登录 · 可点「刷新二维码」重新发起', 'warn'); return; }
+    if (st === 'expired') { qrLogin.code = ''; qrLogin.deadline = 0; setQrStatus('二维码已过期，请点「刷新二维码」重新生成', 'warn'); return; }
+    // 用服务端给的剩余有效期校准本地截止时间（避免计时漂移）
+    if (typeof d.expiresIn === 'number' && d.expiresIn > 0) qrLogin.deadline = Date.now() + d.expiresIn * 1000;
     if (st === 'scanned') {
       setQrStatus('已扫码，请在手机上点「确认登录」' + (d.approver && d.approver.username ? '（' + d.approver.username + '）' : ''), 'ok');
     } else {
-      const left = Math.max(0, (qrLogin.expiresAt || 0) - Math.floor(Date.now() / 1000));
+      const left = qrLogin.deadline ? Math.max(0, Math.ceil((qrLogin.deadline - Date.now()) / 1000)) : 0;
       setQrStatus('等待手机扫码…（' + left + ' 秒后失效）', '');
     }
     qrLogin.timer = setTimeout(() => pollQrLogin(gen), QR_POLL_MS);
@@ -3164,6 +3190,8 @@
     $('tabPwd').addEventListener('click', () => switchLoginTab('pwd'));
     $('tabQr').addEventListener('click', () => switchLoginTab('qr'));
     $('loginQrRefresh').addEventListener('click', () => startQrLogin());
+    // 关闭 / 刷新页面时主动作废仍在等待的登录码（DELETE 请求用 keepalive 发出）
+    window.addEventListener('pagehide', () => { stopQrLogin(); });
     $('logoutBtn').addEventListener('click', () => logout(false));
     $('navSettings').addEventListener('click', () => setView('settings'));
 

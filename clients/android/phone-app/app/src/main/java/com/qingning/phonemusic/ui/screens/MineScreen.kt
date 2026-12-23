@@ -100,7 +100,7 @@ fun MineScreen(vm: PhoneViewModel, onScan: () -> Unit = {}) {
             )
             // 扫一扫（授权大屏登录）：只放一个扫码图标在右上角；未连接服务端时不显示（扫码授权需要已登录）
             if (online) {
-                GlassIcon(onClick = onScan, size = 42.dp) {
+                GlassIcon(onClick = onScan, size = 48.dp) {
                     Icon(
                         painter = painterResource(R.drawable.ic_scan),
                         contentDescription = "扫一扫",

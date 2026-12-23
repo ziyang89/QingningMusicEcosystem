@@ -1,6 +1,6 @@
 # 青柠音乐生态版 · 版权、品牌与署名声明
 
-> 更新日期：2026-12-21
+> 更新日期：2026-12-23
 
 ## 一、项目定位与关系
 
@@ -20,6 +20,8 @@
 - 源代码以 **CC BY-SA 4.0**（知识共享 署名-相同方式共享 4.0 国际，允许商用）发布，详见 [LICENSE](LICENSE)。
 - 使用、修改、分发本项目代码须保留原作者署名「青柠音乐生态版 / ziyang89」，并注明「基于青柠音乐生态版（作者 ziyang89）修改」，衍生作品须以相同协议发布。
 - `server/src/xiaomi.rs` 的小爱音箱协议实现参考 [`ziyang89/xiaoai-jukebox`](https://github.com/ziyang89/xiaoai-jukebox)（CC BY-SA 4.0），保留其署名并以同协议共享。
+- `web/qrcode.js` 使用 [QR Code Generator for JavaScript](http://www.d-project.com/)（qrcode-generator 1.4.4，MIT，© Kazuhiko Arase），用于网页登录页扫码登录二维码绘制。
+- Android 客户端的二维码编码 / 解码使用 [ZXing](https://github.com/zxing/zxing) core 3.5.3（Apache License 2.0）。
 - 未经作者事先同意，不得以「青柠音乐 / 青柠音乐生态版」或作者名义进行商业宣传、招商、授权，或暗示作者背书。
 
 ## 四、免责声明

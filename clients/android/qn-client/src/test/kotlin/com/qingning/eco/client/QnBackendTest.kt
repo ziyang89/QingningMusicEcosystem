@@ -127,14 +127,6 @@ class QnBackendTest {
                     path == "/api/v1/playlists/pl1/tracks/order" && request.method == "PUT" -> MockResponse().setBody(
                         ok("""{"id":"pl1","name":"通勤2","trackCount":1,"coverTrackId":null,"coverUri":null,"createdAt":100,"updatedAt":260}"""),
                     )
-                    path.startsWith("/api/v1/progress?") -> MockResponse().setBody(
-                        ok("""{"total":1,"list":[{"track":$trackJson,"positionMs":42000,"durationMs":6000,"updatedAt":1798000000}]}"""),
-                    )
-                    path == "/api/v1/progress/t1" && request.method == "PUT" -> {
-                        val body = request.body.clone().readUtf8()
-                        val pos = Regex("\"positionMs\"\\s*:\\s*(\\d+)").find(body)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-                        MockResponse().setBody(ok("""{"trackId":"t1","positionMs":$pos,"durationMs":6000,"updatedAt":1798000010}"""))
-                    }
                     path == "/api/v1/me/password" && request.method == "POST" -> {
                         val body = request.body.clone().readUtf8()
                         if (body.contains("\"oldPassword\":\"oldpw\"") && body.contains("\"newPassword\":\"newpw123\"")) {
@@ -148,7 +140,7 @@ class QnBackendTest {
                         ok("""{"code":"0123456789abcdef0123456789abcdef","qr":"qingning://login?code=0123456789abcdef0123456789abcdef","expiresAt":1798000120,"expiresIn":120,"device":"Chromium · Windows","kind":"web"}"""),
                     )
                     path == "/api/v1/auth/qr/0123456789abcdef0123456789abcdef" && request.method == "GET" -> MockResponse().setBody(
-                        ok("""{"status":"approved","token":"tokQR","device":"Chromium · Windows","kind":"web","expiresAt":1798000120,"expiresIn":90,"approver":{"username":"admin"}}"""),
+                        ok("""{"status":"approved","token":"tokQR","user":{"id":"u1","username":"admin","displayName":"admin","avatar":"","isAdmin":true,"isOwner":true},"device":"Chromium · Windows","kind":"web","expiresAt":1798000120,"expiresIn":90,"approver":{"username":"admin"}}"""),
                     )
                     path == "/api/v1/auth/qr/0123456789abcdef0123456789abcdef/scan" && request.method == "POST" -> MockResponse().setBody(
                         ok("""{"status":"scanned","kind":"web","device":"Chromium · Windows","ip":"192.168.5.17","expiresAt":1798000120,"expiresIn":100,"approver":{"username":"admin"}}"""),
@@ -158,6 +150,9 @@ class QnBackendTest {
                     )
                     path == "/api/v1/auth/qr/0123456789abcdef0123456789abcdef/deny" && request.method == "POST" -> MockResponse().setBody(
                         ok("""{"status":"denied"}"""),
+                    )
+                    path == "/api/v1/auth/qr/0123456789abcdef0123456789abcdef" && request.method == "DELETE" -> MockResponse().setBody(
+                        ok("""{"revoked":true}"""),
                     )
                     path == "/api/v1/auth/qr/ffffffffffffffffffffffffffffffff/scan" && request.method == "POST" -> MockResponse().setResponseCode(404).setBody(
                         """{"code":40400,"msg":"二维码已失效，请刷新后重新扫码","data":null}""",
@@ -440,7 +435,7 @@ class QnBackendTest {
     }
 
     @Test
-    fun playlists_progress_and_changePassword() = runBlocking {
+    fun playlists_and_changePassword() = runBlocking {
         val b = newBackend()
         b.restoreSession(sid, "NAS", listOf(Endpoint("lan:1", "lan", url())), url(), "tok123")
         // 歌单列表 / 详情
@@ -473,15 +468,6 @@ class QnBackendTest {
         assertTrue(b.removePlaylistTrack("pl1", "t1"))
         assertEquals("pl1", b.reorderPlaylistTracks("pl1", listOf("t3", "t2")).id)
         b.deletePlaylist("pl1")
-        // 播放进度：列表与上报（body 带 positionMs / durationMs / updatedAt）
-        val pg = b.progressList(limit = 5)
-        assertEquals(1, pg.size)
-        assertEquals(42000L, pg[0].positionMs)
-        assertEquals("晴天", pg[0].track.title)
-        val pe = b.putProgress("t1", 12345L, durationMs = 180000L, updatedAt = 1798000000L)
-        assertEquals("t1", pe.trackId)
-        assertEquals(12345L, pe.positionMs)
-        assertEquals(1798000010L, pe.updatedAt)
         // 自助改密：成功返回被踢会话数；旧密码错映射 400 并带回服务端消息
         assertEquals(2, b.changePassword("oldpw", "newpw123"))
         try {
@@ -495,10 +481,6 @@ class QnBackendTest {
         val reqs = (0 until server.requestCount).map { server.takeRequest() }
         assertTrue(reqs.any { it.method == "DELETE" && it.path == "/api/v1/playlists/pl1/tracks/t1" })
         assertTrue(reqs.any { it.method == "PUT" && it.path == "/api/v1/playlists/pl1/tracks/order" })
-        val putReq = reqs.first { it.method == "PUT" && it.path == "/api/v1/progress/t1" }
-        val body = putReq.body.readUtf8()
-        assertTrue(body.contains("\"positionMs\":12345"))
-        assertTrue(body.contains("\"updatedAt\":1798000000"))
     }
 
     @Test
@@ -517,6 +499,7 @@ class QnBackendTest {
         assertEquals("approved", p.status)
         assertEquals("tokQR", p.token)
         assertEquals("admin", p.approver?.username)
+        assertEquals("admin", p.username)
         // 手机端扫码：带回发起端设备信息供确认页展示
         val sc = b.qrLoginScan(code)
         assertEquals("scanned", sc.status)
@@ -539,6 +522,8 @@ class QnBackendTest {
             assertEquals(ErrorKind.NotFound, e.kind)
             assertTrue(e.message.orEmpty().contains("失效"))
         }
+        // 发起端撤销
+        assertTrue(b.qrLoginRevoke(code))
         // 请求方法 / 路径 / 请求体核对
         val reqs = (0 until server.requestCount).map { server.takeRequest() }
         val create = reqs.first { it.method == "POST" && it.path == "/api/v1/auth/qr" }
@@ -547,5 +532,42 @@ class QnBackendTest {
         assertTrue(reqs.any { it.method == "POST" && it.path == "/api/v1/auth/qr/$code/scan" })
         assertTrue(reqs.any { it.method == "POST" && it.path == "/api/v1/auth/qr/$code/approve" })
         assertTrue(reqs.any { it.method == "POST" && it.path == "/api/v1/auth/qr/$code/deny" })
+        assertTrue(reqs.any { it.method == "DELETE" && it.path == "/api/v1/auth/qr/$code" })
+    }
+
+    @Test
+    fun loginWithToken_adoptsSessionLikePasswordLogin() = runBlocking {
+        val b = newBackend()
+        // 发起端（TV / 平板 / 车机）只有服务端地址，没有密码：configure 后由 loginWithToken 接管会话
+        b.configure(url(), null)
+        assertFalse(b.isReady)
+        val tok = b.loginWithToken(url(), "tokQR")
+        assertEquals("tokQR", tok)
+        assertEquals("tokQR", b.token)
+        assertTrue(b.isReady)
+        assertEquals(sid, b.serverId)
+        assertEquals("测试NAS", b.serverName)
+        assertEquals(url(), b.host)
+        // 首次业务请求带上扫码换来的 Bearer token
+        val tracks = b.tracks(1, 500)
+        assertEquals(1, tracks.size)
+        val reqs = (0 until server.requestCount).map { server.takeRequest() }
+        assertTrue(reqs.any { it.path.orEmpty().startsWith("/api/v1/network") })
+        assertTrue(reqs.any { it.path.orEmpty().startsWith("/api/v1/ping") })
+        val tracksReq = reqs.first { it.path.orEmpty().startsWith("/api/v1/tracks?") }
+        assertEquals("Bearer tokQR", tracksReq.getHeader("Authorization"))
+        // 参数校验：空 token / 空地址直接报错，不发请求
+        try {
+            b.loginWithToken(url(), "")
+            fail("空 token 应抛异常")
+        } catch (e: QnException) {
+            assertEquals(ErrorKind.BadRequest, e.kind)
+        }
+        try {
+            b.loginWithToken("", "tokQR")
+            fail("空地址应抛异常")
+        } catch (e: QnException) {
+            assertEquals(ErrorKind.BadRequest, e.kind)
+        }
     }
 }

@@ -105,6 +105,9 @@ fun QrScanOverlay(
     var badMsg by remember { mutableStateOf("") }
     var torch by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf<Camera?>(null) }
+    var camErr by remember { mutableStateOf("") }
+    var camRetry by remember { mutableStateOf(0) }
+    val lumaCache = remember { LumaCache() }
 
     val previewView = remember {
         PreviewView(ctx).apply {
@@ -126,8 +129,9 @@ fun QrScanOverlay(
         }
     }
 
-    LaunchedEffect(granted) {
+    LaunchedEffect(granted, camRetry) {
         if (!granted) return@LaunchedEffect
+        camErr = ""
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
             runCatching {
@@ -143,7 +147,7 @@ fun QrScanOverlay(
                         val now = SystemClock.elapsedRealtime()
                         if (now - lastAt[0] < 110L) return@setAnalyzer
                         lastAt[0] = now
-                        val raw = decodeFrame(image) ?: return@setAnalyzer
+                        val raw = decodeFrame(image, lumaCache) ?: return@setAnalyzer
                         val code = QrLoginCode.parse(raw)
                         if (code != null) {
                             if (done.compareAndSet(false, true)) {
@@ -163,6 +167,9 @@ fun QrScanOverlay(
                 val cam = provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                 camera = cam
                 runCatching { cam.cameraControl.enableTorch(torch) }
+            }.onFailure { e ->
+                // 打不开相机（无后置相机 / 被其他应用占用 / 系统限制）：别留黑屏，给出提示与重试
+                camErr = e.message?.takeIf { it.isNotBlank() } ?: "请检查相机权限，或稍后重试"
             }
         }, mainExecutor)
     }
@@ -179,6 +186,56 @@ fun QrScanOverlay(
             // 后置相机预览铺满整个取景层，取景框 / 遮罩 / 提示浮在上面
             AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
             ScannerFrame(badMsg)
+
+            // 相机打开失败：提示 + 重试 / 返回（不显示取景框）
+            if (camErr.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 28.dp)
+                        .clip(FnShape.Xl)
+                        .background(Color(0xFF1B161D).copy(alpha = 0.94f))
+                        .border(1.dp, Glass.Stroke, FnShape.Xl)
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("无法打开相机", fontSize = 17.sp, fontWeight = FontWeight.W700, color = FnColor.Fg)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        camErr,
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp,
+                        color = FnColor.Fg2,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier
+                                .height(42.dp)
+                                .clip(FnShape.Full)
+                                .background(FnColor.Brand)
+                                .clickable { camErr = ""; camRetry += 1 }
+                                .padding(horizontal = 20.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("重试", fontSize = 14.sp, fontWeight = FontWeight.W700, color = FnColor.OnBrand)
+                        }
+                        Box(
+                            Modifier
+                                .height(42.dp)
+                                .clip(FnShape.Full)
+                                .background(Glass.Fill)
+                                .border(1.dp, Glass.StrokePill, FnShape.Full)
+                                .clickable(onClick = onDismiss)
+                                .padding(horizontal = 20.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("返回", fontSize = 14.sp, fontWeight = FontWeight.W600, color = FnColor.Fg)
+                        }
+                    }
+                }
+            }
 
             // 顶部：关闭 + 标题
             Row(
@@ -388,20 +445,34 @@ private fun ScannerFrame(badMsg: String) {
     }
 }
 
-/** 取出相机帧的 Y 平面（亮度）交给 ZXing；行跨距大于宽度时按行裁成连续数组 */
-private fun decodeFrame(image: ImageProxy): String? {
+/** 复用亮度缓冲：避免每帧新分配 w×h 字节（1080p 约 2MB × 10fps）造成频繁 GC */
+private class LumaCache {
+    var w = 0
+    var h = 0
+    var luma = ByteArray(0)
+    var row = ByteArray(0)
+}
+
+/** 取出相机帧的 Y 平面（亮度）交给 ZXing；行跨距大于宽度时按行裁成连续数组（缓冲复用） */
+private fun decodeFrame(image: ImageProxy, cache: LumaCache): String? {
     val plane = image.planes.firstOrNull() ?: return null
     val w = image.width
     val h = image.height
     if (w <= 0 || h <= 0) return null
+    if (cache.w != w || cache.h != h || cache.luma.size != w * h) {
+        cache.w = w
+        cache.h = h
+        cache.luma = ByteArray(w * h)
+    }
+    val luma = cache.luma
     val buf = plane.buffer
     buf.rewind()
     val rowStride = plane.rowStride
-    val luma = ByteArray(w * h)
     if (rowStride == w) {
         buf.get(luma, 0, minOf(luma.size, buf.remaining()))
     } else {
-        val row = ByteArray(rowStride)
+        if (cache.row.size < rowStride) cache.row = ByteArray(rowStride)
+        val row = cache.row
         for (y in 0 until h) {
             val pos = y * rowStride
             if (pos >= buf.limit()) break

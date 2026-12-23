@@ -4,13 +4,13 @@
 > 目标：把「与界面无关」的服务端交互逻辑收口到一处——青柠音乐服务端单后端（已移除飞牛 NAS 双后端）、多地址选路、会话与缓存、转码策略、统一错误分类。
 > 上层 Compose 界面、Media3 播放器、ViewModel 只面向本模块，换端只换界面壳。
 
-## 状态（0.1.0，2026-12-21）
+## 状态（0.1.0，2026-12-23）
 
 | 模块 | 文件 | 状态 |
 | --- | --- | --- |
 | 统一模型 | `Models.kt` | ✅ `Track / Album / Artist / Endpoint / ServerInfo / SearchResult / TrackPage` |
 | 后端接口 | `MusicBackend.kt` | ✅ 单后端抽象（只有 `QnBackend` 一个实现），上层与单测解耦 |
-| 青柠服务端后端 | `QnBackend.kt` | ✅ `/api/v1` 全量对接：登录、曲库（含 `q` 拼音过滤）、搜索（`type/page/size/total`）、专辑、艺术家、歌词、收藏、历史、原始流 / 封面 / progressive 转码直链、`/api/v1/network`、`/api/v1/health` 探测、小爱流转 `cast*`、歌单 CRUD / 加歌 / 移出 / 重排（`playlists*`）、播放进度 `progressList / putProgress`、自助改密 `changePassword`（服务端 0.3.10） |
+| 青柠服务端后端 | `QnBackend.kt` | ✅ `/api/v1` 全量对接：登录、曲库（含 `q` 拼音过滤）、搜索（`type/page/size/total`）、专辑、艺术家、歌词、收藏、历史、原始流 / 封面 / progressive 转码直链、`/api/v1/network`、`/api/v1/health` 探测、小爱流转 `cast*`、歌单 CRUD / 加歌 / 移出 / 重排（`playlists*`）、自助改密 `changePassword`（服务端 0.3.10）、扫码登录撤销 `qrLoginRevoke` / 统一接管 `connectWithLoginToken`（服务端 0.3.13） |
 | 多地址选路 | `QnRouter.kt`（`RouteSelector` + `QnRouter`）、`UdpDiscovery.kt` | ✅ 按 `docs/NETWORK.md` §2：并行 ping、serverId 校验、RTT + WAN 40ms 惩罚评分、LAN 优先、30%/5ms 迟滞、10s 冷却、60s 缓存、胜出者补测中位数、UDP 58309 发现、`/api/v1/network` 端点展开与换域名剔除、连续 2 次失败剔除 + 重选、30 天过期、按 serverId 持久化端点缓存 |
 | HTTP / 鉴权 | `Http.kt` | ✅ 信任自签证书（仅用户输入的地址）；`raw` 不带任何凭证（探测 / 健康检查）；`api` 拦截器改写虚拟媒体域名 `qn-media.qingning.local` → 当前端点并附带 `Authorization: Bearer` |
 | 错误映射 | `Errors.kt` | ✅ `QnException(kind, httpStatus, code, message)`；与 `docs/API.md` §0 错误码表一一对应（40100 Unauthorized、40900 Conflict、42900 RateLimited、50100 TranscodeDisabled、50300 Busy、50200 Upstream…） |
@@ -18,10 +18,10 @@
 | 曲库快照 | `LibraryCache.kt`（`LibraryCacheCodec`） | ✅ 版本化 JSON 快照（`VERSION=1`）；键 = `qn:<serverId>`（端点切换不失效）；写临时文件再改名；版本 / 键 / 数量校验 |
 | 会话存储 | `SessionStore.kt` | ✅ 接口 + `InMemorySessionStore`；**Android 端用 EncryptedSharedPreferences / DataStore 实现接口**（密码永不落盘） |
 | 小爱音箱流转 | `Models.kt` / `QnBackend.kt` | ✅ `CastState / CastLive / CastPushResult / CastLast / CastStatusInfo / CastLock` 模型 + `castStatus / castLive / castPlay / castPause / castResume / castStop / castVolume`（`/api/v1/cast/*`；409 占用冲突映射为 `ErrorKind.Conflict` 并原样带回占用者文案；`castVolume` 0–100 钳制后提交并返回服务端确认值） |
-| 扫码登录 | `QrConnect.kt`（`QrLoginCode`） / `QrDecoder.kt` | ✅ 服务端 0.3.12 扫码登录：二维码内容 `qingning://login?code=<32 位十六进制登录码>`（纯 ASCII，不含账号密码）；`QrLoginCode.encode / parse / normalize`（只认 `qingning://login`，拒绝旧的 `qingning://connect` 地址码与任意其他二维码）；`QrDecoder.decodeLuma` 用 ZXing core 3.5.3 解相机亮度帧（含反色）；`QnBackend.qrLoginCreate / qrLoginPoll / qrLoginScan / qrLoginApprove / qrLoginDeny` 与 `QrLoginCreate / QrLoginScan / QrLoginAction / QrLoginPoll` 模型 |
-| 单元测试 | `src/test/...` | ✅ 61 项（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、UDP 合并、换域名、换服务端检测、端点失效重选重试、登录顺序（换服务端不误清新 token）、错误码映射、拼音 `q` 透传、媒体域名改写、小爱流转（状态/实时/推送/冲突/控制）、快照版本与键校验、歌单/进度/改密接口、扫码登录码解析（拒旧地址码 / 恶意内容）与真实 QR 亮度帧解码（含反色）、扫码登录五个接口（入参 / 出参 / 404 映射） |
+| 扫码登录 | `QrConnect.kt`（`QrLoginCode`） / `QrDecoder.kt` | ✅ 服务端 0.3.12 扫码登录：二维码内容 `qingning://login?code=<32 位十六进制登录码>`（纯 ASCII，不含账号密码）；`QrLoginCode.encode / parse / normalize`（只认 `qingning://login`，拒绝旧的 `qingning://connect` 地址码与任意其他二维码）；`QrDecoder.decodeLuma` 用 ZXing core 3.5.3 解相机亮度帧（含反色）；`QnBackend.qrLoginCreate / qrLoginPoll / qrLoginScan / qrLoginApprove / qrLoginDeny / qrLoginRevoke` 与 `QrLoginCreate / QrLoginScan / QrLoginAction / QrLoginPoll`（含 `username`）模型；`QrLoginFlow.kt` 为 TV / 平板 / 车机共用轮询流程（本地到期兜底自动换新码、到期或取消时撤销旧码、网络抖动不丢码）；发起端接管会话：`QnBackend.loginWithToken(base, token)`（bind / 刷新 `/network` 端点 / 写 token / 选路 / 落盘，与密码登录收尾一致）+ `connectWithLoginToken(base, token)`（候选地址规范化 → 探测服务端 → 接管会话，各端 `Repository.connectWithToken` 统一调用） |
+| 单元测试 | `src/test/...` | ✅ 64 项（新增 `QrLoginFlowTest` 2 项：本地到期自动换新码并撤销旧码、确认成功交付 token 且不撤销）（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、UDP 合并、换域名、换服务端检测、端点失效重选重试、登录顺序（换服务端不误清新 token）、错误码映射、拼音 `q` 透传、媒体域名改写、小爱流转（状态/实时/推送/冲突/控制）、快照版本与键校验、歌单 / 改密接口、扫码登录码解析（拒旧地址码 / 恶意内容）与真实 QR 亮度帧解码（含反色）、扫码登录六个接口（入参 / 出参 / 404 映射、approved 带 user.username、DELETE 撤销）、`loginWithToken` 接管会话（Bearer 生效、空参拒绝） |
 
-**下一步（M2 剩余）**：平板端 → 车机端，照抄 tv-app 1.8.0 的接入方式（见下）。
+**下一步**：M5 Windows 桌面端（复用本模块 + 共享扫码 UI `qn-qr-ui`）；M3 Rust `qn-core` 重构按路线图推进。平板 / 车机 / TV 的共享扫码 UI 已收口到 `clients/android/qn-qr-ui`（`QrCodeView`、`QrLoginDialog`）。
 
 ### Android 接入参考（tv-app 1.8.1 / pad-app 1.0.5 已落地）
 
@@ -62,7 +62,7 @@ clients/android/qn-client/
 
 ```bash
 cd clients/android/qn-client
-./gradlew test          # 61 项 JVM 单测（MockWebServer，不需要 Android SDK / 模拟器）
+./gradlew test          # 64 项 JVM 单测（MockWebServer，不需要 Android SDK / 模拟器）
 ./gradlew build         # 编译 + 打包 jar
 ```
 

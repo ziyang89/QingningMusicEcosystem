@@ -1,0 +1,247 @@
+package com.qingning.hdmusic.playback
+
+import com.qingning.hdmusic.data.OnlineAssets
+import android.content.ComponentName
+import android.content.Context
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.qingning.hdmusic.data.AudioCache
+import com.qingning.hdmusic.data.LibraryRepository
+import com.qingning.hdmusic.data.model.Track
+
+/**
+ * UI 与播放服务之间的唯一桥。所有播放动作最终落到 PlaybackService 的 ExoPlayer，
+ * 因此屏幕、后台、息屏、标准媒体键走的是同一条链路。
+ *
+ * 队列由 [setQueue] 整份装入，只有内容、顺序或走转码的曲目集合真的变了才重建
+ * （用签名比较），这样切歌（[playIndex]）不会意外重建队列、打断播放。
+ *
+ * 源选择：普通曲目直连 /api/v1/stream（原声）；高风险格式（ALAC 的 m4a 解析会打满堆、DSD 无解码器）
+ * 与直连播放报错的曲目改走服务端转码 progressive 直链（/api/v1/transcode/<id>?codec=&bitrate=）。
+ * 播放报错经 [onPlaybackError] 交给 VM 降档重试。
+ */
+object PlaybackBridge {
+
+    private const val TAG = "PlaybackBridge"
+    private const val DEMO_AUDIO = "demo_loop"
+
+    private var controller: MediaController? = null
+    private var appContext: Context? = null
+
+    /** 当前已装进播放器的队列签名（曲目顺序 + 走转码集合） */
+    private var queueSignature: Int? = null
+
+    /**
+     * 上次 setQueue 的快速路径缓存：队列引用、转码集合、缓存计数一致时直接返回 false，
+     * 不用每次切歌都把几千首重新拼一遍签名（原实现每按一次下一首就 joinToString + 逐首 stat 本地缓存）。
+     */
+    private var lastQueueRef: List<Track>? = null
+    private var lastForceHls: Set<String>? = null
+    private var lastCacheRev = -1
+    private var lastSig: Int? = null
+
+    /** 上次装进播放器的曲目 id 顺序：接回队列时不用逐个跨进程 getMediaItemAt（4000 次 binder 调用） */
+    private var lastQueueIds: List<String>? = null
+
+    var ready by mutableStateOf(false)
+        private set
+
+    /** 播放器报错回调：主线程调用，参数为出错时的 mediaItemIndex 与错误码名 */
+    var onPlaybackError: ((index: Int, code: String) -> Unit)? = null
+
+    fun connect(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        if (controller != null || ready) return
+        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+        val future = MediaController.Builder(app, token).buildAsync()
+        future.addListener({
+            runCatching { future.get() }
+                .onSuccess {
+                    val ctl = it
+                    controller = ctl
+                    ctl.setRepeatMode(Player.REPEAT_MODE_ALL)
+                    ctl.addListener(object : Player.Listener {
+                        override fun onPlayerError(error: PlaybackException) {
+                            onPlaybackError?.invoke(ctl.currentMediaItemIndex, error.errorCodeName)
+                        }
+                    })
+                    ready = true
+                }
+                .onFailure { Log.w(TAG, "连接播放服务失败: ${it.message}") }
+        }, ContextCompat.getMainExecutor(app))
+    }
+
+    val positionMs: Long get() = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+    val durationMs: Long get() = controller?.duration?.takeIf { it > 0L } ?: 0L
+    val isPlaying: Boolean get() = controller?.isPlaying == true
+    val mediaIndex: Int get() = controller?.currentMediaItemIndex ?: 0
+
+    /**
+     * 「用户想不想放」：playWhenReady 不会因为报错/缓冲/解码失败而被清掉，
+     * 而 [isPlaying] 会。重建媒体源（转码降级、恢复会话）时用它决定要不要自动开播，
+     * 否则暂停着恢复会被顺手放起来。
+     */
+    val playWhenReady: Boolean get() = controller?.playWhenReady == true
+
+    /**
+     * 客户端直连有风险的格式（跳过原声，直接走服务端转码）：
+     *  - alac（部分 m4a 的 moov 内嵌 1.7MB udta，Media3 解析时在 Java 堆里累积到 OOM）
+     *  - dsd*（.dsf 客户端无解码器）
+     * E-AC3 等其余格式先试直连，失败再由 VM 自动降级转码。
+     */
+    fun needsServerTranscode(t: Track): Boolean {
+        val c = t.codec.lowercase()
+        return c == "alac" || c.startsWith("dsd")
+    }
+
+    /** 转码播放地址：青柠服务端 progressive 直链（/api/v1/transcode/<id>?codec=&bitrate=，虚拟媒体域名） */
+    fun transcodeUrl(t: Track): String? = LibraryRepository.transcodePlayUrl(t.id)
+
+    private fun useHls(t: Track, forceHlsIds: Set<String>): Boolean =
+        t.streamUri != null && (t.id in forceHlsIds || needsServerTranscode(t))
+
+    /**
+     * 把队列装进播放器；返回 true 表示确实重建了（调用方随后要 [playIndex]）。
+     * 队列内容、顺序与转码集合都没变时直接返回 false —— 只是切歌不会打断当前播放。
+     * [force]：同一集合但服务端分片内容换了（降级到另一档），强制重建媒体源。
+     */
+    fun setQueue(
+        tracks: List<Track>,
+        forceHlsIds: Set<String> = emptySet(),
+        force: Boolean = false,
+    ): Boolean {
+        val ctl = controller ?: return false
+        val ctx = appContext ?: return false
+        if (tracks.isEmpty()) return false
+
+        val cacheRev = AudioCache.revision
+        // 队列还是同一份、转码集合与缓存状态都没变、播放器项数也对得上：不用重算签名，直接返回
+        if (!force && tracks === lastQueueRef && forceHlsIds == lastForceHls &&
+            cacheRev == lastCacheRev && lastSig != null && ctl.mediaItemCount == tracks.size
+        ) {
+            return false
+        }
+        // 签名带上「哪些曲目已有本地缓存」：自动缓存下载完成后下一次装队列会切到本地文件
+        val sig = tracks.joinToString("|") { t ->
+            t.id + (if (!useHls(t, forceHlsIds) && AudioCache.cachedUri(t) != null) "+" else "")
+        }.hashCode() * 31 + forceHlsIds.hashCode()
+        lastQueueRef = tracks
+        lastForceHls = forceHlsIds
+        lastCacheRev = cacheRev
+        lastSig = sig
+        if (!force && ctl.mediaItemCount == tracks.size && queueSignature == sig) return false
+
+        val fallback = "android.resource://${ctx.packageName}/raw/$DEMO_AUDIO"
+        ctl.setMediaItems(
+            tracks.map { t ->
+                val hls = useHls(t, forceHlsIds)
+                // 自动缓存命中：直接播本地文件，断网也能放
+                val local = if (hls) null else AudioCache.cachedUri(t)
+                val uri = when {
+                    hls -> transcodeUrl(t) ?: t.streamUri ?: fallback
+                    local != null -> local
+                    else -> t.streamUri ?: fallback
+                }
+                MediaItem.Builder()
+                    .setUri(uri)
+                    .setMediaId(t.id)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(t.title)
+                            .setArtist(t.artist)
+                            .setSubtitle(t.artist)
+                            .setAlbumArtist(t.artist)
+                            .setAlbumTitle(t.album)
+                            // 封面优先本地缓存（系统通知取图不认自签证书，也带不上鉴权头）
+                            .setArtworkUri(OnlineAssets.mediaArtworkUri(t)?.let { android.net.Uri.parse(it) })
+                            .build()
+                    )
+                    .build()
+            }
+        )
+        ctl.prepare()
+        queueSignature = sig
+        lastQueueIds = tracks.map { it.id }
+        return true
+    }
+
+    /**
+     * 断开连接：停播并清空播放器队列（token 已失效，旧队列的媒体源再放只会报 401；
+     * 清掉后重连时按「首次使用」重新洗牌开播，不会接回一个报错状态的旧队列）。
+     */
+    fun stopAndClear() {
+        controller?.let {
+            it.stop()
+            it.clearMediaItems()
+        }
+        queueSignature = null
+        lastQueueRef = null
+        lastForceHls = null
+        lastCacheRev = -1
+        lastSig = null
+        lastQueueIds = null
+    }
+
+    /** 跳到队列第 [index] 首；[positionMs] 给降级重建/恢复会话回到断点用；[autoPlay]=false 时只定位不播 */
+    fun playIndex(index: Int, positionMs: Long = 0L, autoPlay: Boolean = true) {
+        controller?.let {
+            if (it.mediaItemCount == 0) return
+            val safe = index.coerceIn(0, it.mediaItemCount - 1)
+            it.seekTo(safe, positionMs.coerceAtLeast(0L))
+            if (autoPlay) it.play()
+        }
+    }
+
+    /**
+     * 播放器里当前已装好的队列（mediaId 顺序，即曲目 id）。
+     * Activity 被系统回收重建时，服务里的播放器还活着 —— VM 用这个把界面接回同一条队列，
+     * 而不是重新洗牌再 playIndex(0)（那看起来就是「切回前台自己换了首歌」）。
+     */
+    val mediaIds: List<String>
+        get() {
+            val c = controller ?: return emptyList()
+            val cached = lastQueueIds
+            // 播放器里的项数仍与缓存一致：直接复用上次装的 id 顺序，省掉几千次跨进程调用
+            if (cached != null && c.mediaItemCount == cached.size) return cached
+            return (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
+        }
+
+    fun toggle() {
+        controller?.let { if (it.isPlaying) it.pause() else it.play() }
+    }
+
+    /** 仅暂停（进入小爱流转模式时本机静音用；不改变 playWhenReady 之外的状态） */
+    fun pause() {
+        controller?.pause()
+    }
+
+    /**
+     * 应用播放模式：
+     *  - 单曲循环 → REPEAT_MODE_ONE
+     *  - 列表循环 / 随机播放 → REPEAT_MODE_ALL（首尾相接，不播完就停）
+     *  - 随机播放另开 shuffleModeEnabled，ExoPlayer 按自己的乱序走 next/previous 与自动续播
+     * 只改播放器顺序开关，不重排队列，当前这首不会被打断。
+     */
+    fun applyPlayMode(mode: PlayMode) {
+        controller?.let {
+            it.repeatMode = if (mode == PlayMode.RepeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_ALL
+            it.shuffleModeEnabled = mode == PlayMode.Shuffle
+        }
+    }
+
+    /** 播放器视角的下一首/上一首下标（随机模式下按 shuffle 顺序算）；无效时 -1 */
+    val nextIndex: Int get() = controller?.nextMediaItemIndex ?: -1
+    val previousIndex: Int get() = controller?.previousMediaItemIndex ?: -1
+
+    fun seekTo(ms: Long) { controller?.seekTo(ms.coerceAtLeast(0L)) }
+}

@@ -122,7 +122,7 @@
 
 ## 4.1 歌单 / 播放进度 / 推荐（0.3.10）
 
-全部需要登录，**按账号隔离**；他人的歌单 / 进度一律 404 或不可见。
+全部需要登录，**按账号隔离**；他人的歌单一律 404 或不可见。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -134,27 +134,25 @@
 | POST | `/api/v1/playlists/{id}/tracks` | 加歌：body `{ trackId }` 或 `{ trackIds: [...] }`（去重保持顺序，一次最多 500 首；不存在的曲目 404）；追加到末尾，已在歌单里的静默忽略 → `{ playlist: Playlist, added }` |
 | DELETE | `/api/v1/playlists/{id}/tracks/{trackId}` | 移出歌单（幂等）→ `{ playlist, removed }` |
 | PUT | `/api/v1/playlists/{id}/tracks/order` | 重排：body `{ trackIds: [...] }`，必须恰好是歌单内全部曲目且不重复（否则 400）→ `Playlist` |
-| GET | `/api/v1/progress` | 最近播放进度（按 `updatedAt` 倒序，`limit` 默认 30、1–100）→ `{ total, list: [{ track: Track, positionMs, durationMs, updatedAt }] }`（各端「继续聆听」用） |
-| GET | `/api/v1/progress/{trackId}` | 单曲进度 → `{ trackId, positionMs, durationMs, updatedAt }`（无记录时 `positionMs=0, updatedAt=0`，`durationMs` 为曲目时长） |
-| PUT | `/api/v1/progress/{trackId}` | 上报进度：body `{ positionMs, durationMs?, updatedAt? }`（`updatedAt` 为客户端记录的 Unix 秒，可省略 = 服务端当前时间；比服务端已有记录旧则忽略本次写入——后写胜出；`positionMs` 钳制在 `[0, 曲目时长]`；每账号只保留最近 300 条）→ 返回当前生效的 `{ trackId, positionMs, durationMs, updatedAt }` |
 | GET | `/api/v1/recommend` | 推荐（`limit` 默认 30、最大 100）→ `{ list: Track[], total, algorithm: "affinity-v1" }`。综合收藏 / 播放历史（按 72 小时半衰期衰减）/ 全库播放热度的歌手·流派·专辑亲和度打分；最近 2 小时听过的强降权，同一歌手最多 2 首，每天稳定的轻微随机抖动；冷启动（无收藏 / 历史）按全库热度推荐 |
 | POST | `/api/v1/media/token` | 签发媒体短效令牌：body `{ ttl? }`（秒，默认 21600，钳制 60–604800）→ `{ token, expiresAt, ttl }`；令牌 `m1.<userId>.<exp>.<sig>` 只能访问 `stream / transcode / cover / lyrics`，过期或签名不符 401 |
 
 `GET /api/v1/search` 另有限流：同一来源 IP 60 秒内最多 120 次，超限返回 429 `42900`（`msg` 含剩余秒数）。
 
-## 4.2 扫码登录（0.3.12）
+## 4.2 扫码登录（0.3.12，0.3.13 边界修复）
 
-未登录端（网页 / TV / Windows 桌面端等）展示一次性登录二维码，手机端已登录后扫码确认授权（二维码内容 `qingning://login?code=<32 位十六进制登录码>`，**不含任何账号、密码或令牌**）。
+未登录端（网页 / TV / 平板 / 车机 / Windows 桌面端等）展示一次性登录二维码，手机端已登录后扫码确认授权（二维码内容 `qingning://login?code=<32 位十六进制登录码>`，**不含任何账号、密码或令牌**）。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/v1/auth/qr` | **公开**。生成登录码：body 可省略，或 `{ kind?: "web"\|"tv"\|"windows"\|"tablet"\|"car", device? }`（`device` 缺省按 User-Agent 识别为「Chrome · Windows」这类展示名）→ `{ code, qr, expiresAt, expiresIn, device, kind }`。登录码 128 bit 随机、默认 **120 秒**有效、用一次即废；同一来源 IP 每分钟最多 10 个，未确认的码总量上限 256（超限 429 `42900`） |
-| GET | `/api/v1/auth/qr/{code}` | **公开**（登录码本身即凭证）。轮询状态 → `{ status, device, kind, expiresAt, expiresIn }`：`pending`（等待扫码）→ `scanned`（已扫，附 `approver: { username }`，请在手机上确认）→ `approved`（一次性返回 `token` 与 `user`，**取走后登录码立即销毁**，再查为 `expired`）；`denied`（手机拒绝）；不存在 / 过期一律 `expired` |
-| POST | `/api/v1/auth/qr/{code}/scan` | **登录（手机端）**。扫到登录码后标记「已扫码待确认」→ `{ status: "scanned", kind, device, ip, expiresAt, expiresIn, approver }`（`device` / `kind` / `ip` 为发起端信息，供确认页展示）；过期 / 已用 404 |
-| POST | `/api/v1/auth/qr/{code}/approve` | **登录（手机端）**。确认授权：为发起端签发会话 token（账号 = 当前登录用户，写入同一套 `sessions` 表，与手机端会话互相独立）→ `{ status: "approved", device, kind }`。已被其他账号扫过 409；已确认 409；已拒绝 400；过期 / 不存在 404 |
-| POST | `/api/v1/auth/qr/{code}/deny` | **登录（手机端）**。拒绝这次登录 → `{ status: "denied" }`（发起端下一次轮询看到 `denied`）；已确认后不可再拒绝（409） |
+| POST | `/api/v1/auth/qr` | **公开**。生成登录码：body 可省略，或 `{ kind?: "web"\|"tv"\|"windows"\|"pad"\|"tablet"\|"car", device? }`（`device` 缺省按 User-Agent 识别为「Chrome · Windows」这类展示名）→ `{ code, qr, expiresAt, expiresIn, device, kind }`。登录码 128 bit 随机、默认 **120 秒**有效；同一来源 IP 每分钟最多 10 个；待确认码总量上限 256（满时**淘汰最早过期的码**，不会拒绝新请求） |
+| GET | `/api/v1/auth/qr/{code}` | **公开**（登录码本身即凭证）。轮询状态 → `{ status, device, kind, expiresAt, expiresIn }`：`pending` → `scanned`（附 `approver: { username }`）→ `approved`（返回 `token` + `user` + `device` + `kind`；**首次取走后默认 10 秒内重复轮询幂等返回同一个 token**，防止响应丢失；之后销毁登录码，再查 `expired`）；`denied`；不存在 / 过期一律 `expired` |
+| DELETE | `/api/v1/auth/qr/{code}` | **公开**（发起端刷新二维码 / 离开页面 / 关闭页面时调用）。立即撤销登录码：旧码后续 `scan` / `approve` 404、轮询 `expired`；**已确认但尚未被取走的会话一并撤销**；已被取走的会话不受影响 → `{ revoked: true }`（幂等） |
+| POST | `/api/v1/auth/qr/{code}/scan` | **登录（手机端）**。标记「已扫码待确认」→ `{ status: "scanned", kind, device, ip, expiresAt, expiresIn, approver }`；同一账号重复扫码幂等；**已被其他账号扫过 409**（不可抢占）；已确认 409；已拒绝 400；过期 / 不存在 404 |
+| POST | `/api/v1/auth/qr/{code}/approve` | **登录（手机端）**。确认授权：为发起端签发会话 token（账号 = 当前用户，写入同一套 `sessions` 表，与手机端会话互相独立）→ `{ status: "approved", device, kind }`。确认后有效期**顺延到 now + 交付宽限**（默认 30 秒），临近过期才确认也能让发起端取到；已被其他账号扫过 409；已确认 409；已拒绝 400；过期 / 不存在 404 |
+| POST | `/api/v1/auth/qr/{code}/deny` | **登录（手机端）**。仅扫码的账号本人可拒绝（未扫码 400、他账号扫过 409）；已确认 409；已拒绝再次调用幂等 200 → `{ status: "denied" }` |
 
-说明：登录码会话保存在内存里（服务重启即失效）；每次确认 / 拒绝 / 交付各记一条服务端日志 `扫码登录：…`；登录码不含任何账号信息，手机端确认页展示的发起端设备名 / 类型 / IP 来自服务端对该次出码请求的解析。
+说明：登录码会话保存在内存里（服务重启即失效）；**已确认但宽限期内从未被取走的码过期时，签发的会话会一并从 `sessions` 表撤销**（不留孤儿会话）。每次生成 / 扫码确认 / 拒绝 / 交付 / 重复交付 / 撤销 / 过期撤销都会记服务端日志「扫码登录：…」（登录码只记前 8 位）。测试可用环境变量 `QN_QR_TTL_SECS`（3–600，默认 120）、`QN_QR_GRACE_SECS`（1–300，默认 30）、`QN_QR_REPEAT_SECS`（0–60，默认 10）、`QN_QR_RATE_MAX`（默认 10 次/分钟）、`QN_QR_MAX_ACTIVE`（默认 256）调参。
 
 ## 5. 曲库任务
 

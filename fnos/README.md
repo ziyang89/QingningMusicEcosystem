@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.3.6`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `0.3.13`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -64,10 +64,25 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
 
+### 0.3.13 更新记录（2026-12-23 深夜）
+
+- **扫码登录边界修复**：确认后**交付宽限**（默认 30 秒，`QN_QR_GRACE_SECS`）保证临近过期确认也能取到 token；首次交付后默认 10 秒（`QN_QR_REPEAT_SECS`）内重复轮询**幂等返回同一 token**；已确认从未取走的会话在过期 / 被撤销 / 被淘汰时**同步从 `sessions` 表撤销**；`scan` 不允许其他账号抢占（409）、`deny` 仅扫码者本人（未扫码 400、他人 409）；新增 `DELETE /api/v1/auth/qr/{code}` 主动撤销（撤销未取走会话，已取走的不受影响）；待确认码满时淘汰最早过期的码（不再 429 挡所有人）；测试用 `QN_QR_RATE_MAX` / `QN_QR_MAX_ACTIVE` 可调。
+- **移除跨端播放进度同步（「继续聆听」下线）**：删除 `GET/PUT /api/v1/progress*` 路由与实现（`social.rs`）、`play_progress` 表（`db.rs` 启动时 `DROP TABLE IF EXISTS play_progress`）、删除账号时清理进度的语句；`social_test.py` 同步去掉进度用例。
+- 测试：Rust 单测 28 + 1、`qrlogin_test.py` 70 项（宽限 / 幂等 / 撤销 / 抢占 / 淘汰 / 限流）全绿。
+
+### 0.3.12 更新记录（2026-12-23 深夜）
+
+- **扫码登录**：新增 `server/src/qrlogin.rs` —— `POST /api/v1/auth/qr` 出一次性 32 位十六进制登录码（128 bit、120 秒、同 IP 10 次/分钟、待确认码上限 256）→ `GET /api/v1/auth/qr/{code}` 轮询 `pending / scanned / approved / denied / expired` → 手机端 `POST /api/v1/auth/qr/{code}/scan|approve|deny`（需登录）；approve 写入与密码登录同一 `sessions` 表（`device_id = qr:<设备>`），与手机端会话互相独立。网页登录页新增「密码登录 / 手机扫码」两个 tab（`qrcode.js` 绘制二维码、自动登录、拒绝 / 过期提示与刷新）；移除设置页「连接手机」地址码卡片。回归 `scripts/qrlogin_test.py` 47 项。
+- 服务端日志只记录登录码前 8 位（完整登录码不落日志）。
+
+### 0.3.11 更新记录（2026-12-23）
+
+- 实验性「连接手机」地址码（设置页出地址码、手机扫码回填服务器地址）；随后在 0.3.12 按产品方向整体废弃（设置页卡片与手机端「扫码连接」入口均已删除）。
+
 ### 0.3.10 更新记录（2026-12-23）
 
 - **歌单（按账号隔离）**：`GET/POST /api/v1/playlists`、`GET/PUT/DELETE /api/v1/playlists/{id}`、`POST /api/v1/playlists/{id}/tracks`（`trackId` 或 `trackIds`，去重/忽略已有）、`DELETE …/tracks/{trackId}`、`PUT …/tracks/order`（完整重排）；名称 1–60 字、简介 ≤200 字、每账号最多 200 个歌单；列表/详情带 `trackCount`、`coverTrackId`、`coverUri`。网页端新增「歌单」视图：新建歌单（网页弹窗）、歌单卡片、歌单详情（播放全部 / 删除歌单 / 移出曲目），歌曲行新增「＋ 添加到歌单」选择弹窗（可新建并添加）。
-- **跨端播放进度同步**：`PUT/GET /api/v1/progress/{trackId}`、`GET /api/v1/progress?limit=`；`positionMs` 钳制到曲目时长，客户端 `updatedAt` 旧于已有记录时忽略（后写胜出），每账号保留最近 300 条；列表返回完整曲目信息供各端「继续聆听」。
+- **跨端播放进度同步**：`PUT/GET /api/v1/progress/{trackId}`、`GET /api/v1/progress?limit=`；`positionMs` 钳制到曲目时长，客户端 `updatedAt` 旧于已有记录时忽略（后写胜出），每账号保留最近 300 条；列表返回完整曲目信息供各端「继续聆听」。（跨端播放进度同步已于 0.3.13 随「继续聆听」下线整体移除）
 - **用户自助改密**：`POST /api/v1/me/password`（旧密码 + 新密码 6–64 位、不能与旧密码相同）；成功后该账号其他会话全部失效、当前会话保留。网页「设置 → 账号」新增「修改密码」弹窗（当前密码 / 新密码、显示隐藏切换、即时校验）。
 - **推荐接口**：`GET /api/v1/recommend?limit=`（`affinity-v1`：收藏 + 播放历史衰减 + 全库热度的歌手/流派/专辑亲和度；最近 2 小时听过强降权、同歌手最多 2 首、每天稳定抖动）。
 - **P2 安全**：登录失败限流新增**按来源 IP**（5 分钟 20 次，与用户名 8 次并存）；搜索按来源 IP 限流（60 秒 120 次，超限 429 `42900`）；新增**媒体短效令牌** `POST /api/v1/media/token`（`m1.<userId>.<exp>.<sig>`，默认 6 小时、60 秒–7 天，只能用于 `stream/transcode/cover/lyrics`，过期/篡改/越权 401）；会话 token 仍可放 `?token=`。

@@ -1,6 +1,6 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-23 · 适用版本：服务端 0.3.12 起
+> 更新：2026-12-23 · 适用版本：服务端 0.3.13 起
 > 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态：
 > 先让现成的 TV / 平板 / 车机三端连上新服务端并功能对齐，再用 **Rust 核心 + Kotlin 界面**重做三端，
 > 最后补齐手机端与 Windows 端。
@@ -56,11 +56,13 @@
 | --- | --- | --- | --- | --- |
 | **M0 发布基线** | 新仓库上线、可复现构建 | GitHub `QingningMusicEcosystem`、LICENSE/NOTICE、CI、Release v0.3.5 | 克隆后按 README 可编译/测试通过；Release 附件可下载安装 | 0.5 天 |
 | **M1 服务端补齐** | 补齐客户端需要的接口 | 拼音/首字母搜索、客户端版本检查、歌单（P1）、播放进度同步（P1）、限流加固 | 新接口有测试与文档；旧测试全过 | 3–5 天 |
-| **M2 现成三端改造** | 现有 TV/平板/车机连上青柠服务端，功能对齐 | 共享 Kotlin 模块 `qn-client`；三端接入青柠服务端单后端（2026-12-21 决定移除飞牛 NAS 双后端） | 三端验收清单全过 | 8–12 天 |
+| **M2 现成三端改造** | 现有 TV/平板/车机连上青柠服务端，功能对齐 | 共享 Kotlin 模块 `qn-client`；三端接入青柠服务端单后端（2026-12-21 决定移除飞牛 NAS 双后端）；三端接入服务端统一扫码登录（TV 1.8.4 / 平板 1.0.12 / 车机 0.9.33；共享扫码 UI 模块 `qn-qr-ui`） | 三端验收清单全过 | 8–12 天 |
 | **M3 Rust 核心 + Kotlin 界面重做** | 三端换新架构（同一 Rust core + 共享 Compose UI） | `qn-core` + UniFFI、`ui-core`、TV/平板/车机新端 | 性能/内存不低于旧版；核心单测覆盖 ≥80%；灰度切换无回退 | 15–22 天 |
-| **M4 手机端** | 新增 Android 手机客户端 | **初版完成 2026-12-22**：`phone-app` 1.0.0（`dist/FnMusicPhone-1.0.0-release.apk`），竖屏 Compose，复用 `qn-client`；扫码连接待做 | 连接/播放/歌词/收藏/流转/后台播放验收通过（平板模拟手机屏已过） | 5–8 天 |
+| **M4 手机端** | 新增 Android 手机客户端 | **已完成**：`phone-app` 1.1.6（`dist/FnMusicPhone-1.1.6-release.apk`），竖屏 Compose，复用 `qn-client` + 共享扫码 UI `qn-qr-ui`；歌单 / 自助改密 / 扫一扫授权大屏登录；「继续聆听」（跨端进度同步）已于 1.1.6 整体下线 | 连接/播放/歌词/收藏/流转/扫码/后台播放验收通过 | 5–8 天 |
 | **M5 Windows 端** | 新增 Windows 桌面客户端 | MSI 正式安装包（Rust core + Kotlin 界面） | 局域网/外网连接、播放、歌词、托盘/媒体键、自动更新 | 8–12 天 |
 | **M6 收尾 1.0** | 跨端一致性与发布 | 统一更新检查、跨端同步、文档、1.0.0 发布 | 各端版本矩阵发布完成，回滚预案可用 | 3–5 天 |
+
+> 2026-12-23 深夜：M5 Windows 桌面端与 M3 Rust `qn-core` 仍按计划待开始（今天暂未排期，明天 2026-12-24 可优先评估先做 Windows 端）。
 
 > 合计约 **43–65 人日**（单人节奏约 2–3 个月；M1 与 M2 可并行）。
 
@@ -80,6 +82,11 @@
 
 > **0.3.12 扫码登录（2026-12-23 深夜）**：按产品方向重做扫码 —— **大屏出一次性登录码，手机（已登录）扫码确认授权**，替掉 0.3.11「设置页出地址码、手机扫来填服务器地址」那套（设置页「连接手机」卡片与手机端「扫码连接」入口均已删除；手机端回归手输地址 + 账号密码 + 局域网发现；`/qrcode.js` 留作登录二维码绘制）。服务端新增 `server/src/qrlogin.rs`：`POST /api/v1/auth/qr`（无需登录；`kind` web/tv/windows/tablet/car，`device` 缺省按 UA 识别为「Chrome · Windows」这类展示名；登录码 32 位十六进制 = 128 bit 随机、默认 120 秒有效、用一次即废；同 IP 每分钟 10 个、待确认码上限 256）→ `GET /api/v1/auth/qr/{code}` 轮询 `pending → scanned → approved`（一次性返回新签发的 `token` 与 `user`，取走即销毁；`denied` / `expired` 同样可辨）→ 手机端 `POST /api/v1/auth/qr/{code}/scan|approve|deny`（需登录）：approve 写入与密码登录同一套 `sessions` 表（device_id 记 `qr:<设备>`），与手机端会话互相独立；已被其他账号扫过不可替确认（409）、已确认 / 已拒绝 / 过期各有明确错误码；测试可用 `QN_QR_TTL_SECS` 调短有效期。Web 端：登录页新增「密码登录 / 手机扫码」两枚胶囊 tab（`#tabPwd` / `#tabQr`），扫码 tab 生成并展示二维码（208dp 白底圆角卡、`qrSvg` 单 path 自适应），文案「等待手机扫码…（N 秒后失效）」→「已扫码，请在手机上点「确认登录」（用户名）」→ 自动登录进主界面；拒绝 / 过期给出警示文案并停止轮询，可「刷新二维码」重新出码；切回密码 tab 即停止轮询。回归：`scripts/qrlogin_test.py` 47 项（出码形状 / 不含凭证 / pending 不泄露 token / 未登录 401 / 他账号不可确认 / 一次性交付且新 token 与手机 token 独立可登出 / 拒绝 / 直接确认 / 多码互不影响 / 过期 / 限流 429）；`tools/web_qr_ui.mjs` 重写为登录页扫码 UI 测试 37/37（桌面 1440 + 移动 390、SVG 与 node 端独立生成逐字符一致、扫码 → 确认 → 自动登录 → 刷新保持登录、拒绝 / 过期 / 切 tab 停轮询、刷新换新码、设置页无旧卡片、无原生 dialog、无横向溢出）。截图 `shots/web-qrlogin-{desktop,scanned,denied,mobile}.png`。产物 `dist/com.qingning.music_0.3.12_x86.fpk`。
 
+> **0.3.13 扫码登录边界修复 + 移除播放进度同步（2026-12-23 深夜）**：
+> - 扫码登录（`qrlogin.rs`）：① 确认后**交付宽限**（默认 30 秒，`QN_QR_GRACE_SECS`）——临近过期才确认也能让发起端取到 token；② 首次交付后默认 10 秒内（`QN_QR_REPEAT_SECS`）重复轮询**幂等返回同一 token**（发起端断网重试不再丢会话），之后销毁登录码；③ 已确认但从未取走的码过期 / 被撤销 / 被淘汰时**同步从 `sessions` 表撤销会话**（不留孤儿会话，`sweep` 返回待撤销 token 统一清理）；④ `qr_scan` 不允许被其他账号抢占（已扫 409）、`qr_deny` 仅扫码账号本人可拒绝（未扫码 400、他人 409、已拒绝幂等 200）；⑤ 新增 `DELETE /api/v1/auth/qr/{code}` 主动撤销（作废旧码 + 撤销未取走的会话，已取走的不受影响）；⑥ 待确认码总量达上限时**淘汰最早过期的码**（按 `expires_at, seq`）而不是 429 拒绝所有人；⑦ 二维码内容展示 `kind` 增加 `pad`。Rust 单测 28+1；`scripts/qrlogin_test.py` 扩到 **70 项**（宽限 / 幂等重试 / 重复窗口过期 / 撤销三种时机 / 抢占与代拒绝 409 / 未扫码拒绝 400 / 淘汰最旧 / 限流 10 每分钟）；`scripts/social_test.py` 去掉进度用例。
+> - **移除「继续聆听」与跨端播放进度**：服务端删 `GET/PUT /api/v1/progress*` 路由与实现（`social.rs`）、`play_progress` 表（`db.rs` 改为启动时 `DROP TABLE IF EXISTS play_progress`）、删除账号时清理进度的语句；`qn-client` 删 `PlayProgressItem / ProgressEntry`、`progressList / putProgress` 与相关测试；手机端删首页「继续聆听」卡片（`ResumeCard` / `resumeHidden`）、`progressList / resumeEntry / continuePlayback / loadProgress / reportProgress` 与全部上报调用（切歌 / 暂停 / 拖动 / 落盘），`LibraryRepository` 删对应封装。Web 首页的「最近播放→接着听」卡片用的是本地播放历史，与进度接口无关，保留。
+> - 产物 `dist/com.qingning.music_0.3.13_x86.fpk`、`dist/FnMusicPhone-1.1.6-release.apk`、`dist/FnMusicTV-1.8.4-release.apk`、`dist/FnMusicHD-1.0.12-release.apk`、`dist/FnMusicCar-0.9.33-release.apk`、`dist/FnMusicTV-1.7.4-legacy-release.apk`；`versions.json` 随 Release 上传（见 2.6）。
+
 > **0.3.10 真机快速验收（2026-12-23 晚，NAS donggua）**：`/api/v1/health` 版本 0.3.10、设置页显示「青柠音乐服务端 0.3.10」，老库升级自动建表正常（3594 首曲库保留）。用临时账号（验完已删）跑通 62 项：歌单 API（建/改名/加 3 首/重复忽略/重排/缺曲重排 400/移出/列表/删除、跨账号 404 隔离）、播放进度（后写胜出、钳制到时长、列表带完整曲目、按账号隔离）、推荐（`affinity-v1` 5 首不重复）、媒体短效令牌（`m1.` 流/封面 200、访问非媒体接口 401、篡改 401）、自助改密（旧密错/同密 400、成功后当前会话有效 + 其他会话 401、旧密码登录失败、新密码可登）；真实页面 UI：侧栏「歌单」、新建歌单网页弹窗（聚焦/禁用/确认）、曲库点＋打开选择弹窗（可新建并添加）、歌单卡片与详情（2 首 / 播放全部 / 移出）、删除歌单为网页内 alertdialog、修改密码弹窗（双输入/眼睛/即时「还差 3 位」提示/Esc 取消），全程无原生 dialog。注：验收时发现 NAS 的 `externalAccess` 为 **开启**（公网 IPv6 直连 200、域名 `nas.zhutihome.cn:58300` 200；`customPublicUrl` 等配置未丢，应为手动开启），验收未改动该开关。脚本 `tools/nas_accept_0310.mjs`，截图 `shots/nas-pl-{empty,new-dialog,picker,list,detail}.png`、`nas-pw-change.png`、`nas-settings-0310.png`。
 
 > **过审整改验收（2026-12-23，NAS donggua 真机，真实公网 IPv6 环境）**：安装向导含 IPv6 风险提示与 5 条访问控制措施；设置页「外网访问」开关、关闭确认弹窗（`role=alertdialog`、默认焦点「确认关闭」）、开启风险确认弹窗（沙色「公网暴露风险」+ 薄荷「访问控制措施」+ 脚注、默认焦点「取消」、Esc 取消、无原生 dialog）全部通过；关闭后立即只监听本机与局域网（公网 IPv6 直连 `ConnectionRefused`、域名 `nas.zhutihome.cn:58300` 不可达、局域网 `192.168.5.6:58300` 200），刷新后仍为关闭；重置密码网页输入弹窗（密码框自动聚焦、6 位校验「至少 6 位，还差 3 位」、保存禁用、眼睛切换明文、Esc 取消不改密码）通过。注：验收前 NAS 上 `externalAccess` 为开启状态（此前手动开过），验收后已保持关闭。截图 `shots/nas-ext-{before,close-dialog,after,open-dialog}.png`、`nas-pw-dialog.png`。
@@ -94,7 +101,7 @@
 **P1（体验增强，可与 M2 并行）**
 
 5. ✅ **歌单**（0.3.10）：`GET/POST/PUT/DELETE /api/v1/playlists`、`GET/PUT/DELETE /api/v1/playlists/{id}`、`POST /api/v1/playlists/{id}/tracks`、`DELETE …/tracks/{trackId}`、`PUT …/tracks/order`（按账号隔离）；网页端新增「歌单」视图与「＋ 添加到歌单」弹窗。
-6. ✅ **播放进度同步**（0.3.10）：`PUT/GET /api/v1/progress/{trackId}`（positionMs 钳制、updatedAt 后写胜出）+ `GET /api/v1/progress?limit=`（最近 N 首带完整 Track）；客户端本地仍优先（客户端接入见 M4/M6）。
+6. ~~**播放进度同步**~~（0.3.10 加入，**0.3.13 移除**）：`PUT/GET /api/v1/progress/{trackId}` + `GET /api/v1/progress?limit=` 与 `play_progress` 表已随手机端「继续聆听」下线一并删除（老库启动时自动 DROP）。
 7. ✅ **推荐接口**（0.3.10）：`GET /api/v1/recommend?limit=30`（`affinity-v1`：收藏 + 播放次数 + 72h 半衰期衰减 + 全库热度 + 同歌手限 2 首），客户端离线时仍用本地算法兜底。
 8. ✅ **用户自助改密**（0.3.10）：`POST /api/v1/me/password`（旧密码 + 新密码，成功后其他会话失效）；网页「设置 → 账号 → 修改密码」弹窗。
 
@@ -145,6 +152,37 @@
 - [x] 同 TV 项：`settings.gradle.kts` `includeBuild("../orange-music/clients/android/qn-client")` + `dependencySubstitution`；新增 `data/PrefsStores.kt`（`qn_session`/`qn_endpoints`）、`LibraryRepository` 切 `QnRouter(onPersist/onServerChanged)+QnBackend`、`Net.insecureClient` 虚拟域名改写 + Bearer、`LibraryCache` 走 `LibraryCacheCodec`（键 `qn:<serverId>`）、`Track` typealias 到 qn-client；删 `Auth.kt/FnMusicApi.kt`（旧数据层备份 `car-app/_archive_m2/`）。
 - [x] 转码改 progressive：`PlaybackBridge` 同平板版（`LibraryRepository.transcodePlayUrl` 直链、`needsServerTranscode`、`stopAndClear`）；`CarViewModel` 去掉 HLS 心跳（`heartbeatJob/startHeartbeat`），保留降档档位与离开时 `transcodeQuit`、`disconnect()` 调 `stopAndClear()`；快照保存/读取改 `cacheKey()`；`FnCarApp` 网络回调 + `MainActivity.onStart` → `onNetworkChanged()`。
 - [x] 文案：连接页「连接青柠音乐服务端 / 服务器地址 / 青柠音乐账号 / 登录密码」、首页 `${serverLabel} 已连接 · N 首 · 高音质优先`、歌词空态「该曲目在服务端没有歌词文件」、设置页「青柠音乐服务端 · host · user · 已连接 · 局域网直连」；`ChipTone.White` 同步（设置页已连接/重新扫描/下载安装白蒙皮）。
+
+**2.5 三端接入服务端统一扫码登录（2026-12-23 深夜）——已完成（TV 1.8.3 / 平板 1.0.11 / 车机 0.9.32）**
+
+方向与 0.3.12 服务端扫码登录一致：**大屏 / 未登录端出一次性登录码，已登录的手机端「我的 → 扫一扫」确认授权，服务端给发起端签发会话 token**；账号密码只在手机上输入，不经过电视 / 平板 / 车机。
+
+- [x] `qn-client`（单测 62 项）：`QrLoginPoll` 增加 `username`（解析 approved 返回的 user.username，发起端存为会话账号显示名）；新增 `QnBackend.loginWithToken(base, token)` —— 与密码登录相同的收尾（bind → `refreshNetwork` 拉端点 → 写入新 token（刷新期间若换服务端会清旧 token，故写在其后）→ `pickBest` 选路 → `onPersist` 落盘）。
+- [x] **TV 端 1.8.3**（`tv-app`，versionCode 43）：删掉旧的本地 HTTP 服务 `data/QrLoginServer.kt`（电视起随机端口网页、手机浏览器填密码回传电视那套），连接页扫码模式改为服务端扫码登录：
+  - 服务器来源：上次保存的地址 → 局域网 UDP 发现（58309，lan 线路优先），**逐个候选 probeHealth + qrLoginCreate**，旧版服务端（如 NAS 还是 0.3.10）没有扫码接口会自动跳到下一个候选；找不到时显示「未找到局域网内的青柠音乐服务端」并引导「重新查找」或「手动输入」；
+  - `POST /api/v1/auth/qr`（kind=tv，device=「青柠 TV」）→ 216dp 白底二维码（`QrCodeView` 渲染 `qingning://login?code=…`，与 zxing 解码互验）；每 1.2s 轮询：`pending` 等待手机扫码 /「已扫码，请在手机上确认登录（admin）」/ `approved` 调 `vm.connectWithToken(...)` 自动进首页 / `denied` 显示「手机上拒绝了这次登录，可点「刷新二维码」重新发起」/ `expired` 自动换新码；按钮「刷新二维码」「手动输入」保留；底部「登录码 120 秒内有效、扫一次即失效」；
+  - `LibraryRepository.connectWithToken(host, token, user)` + `TvViewModel.connectWithToken(...)`（与 connect 相同的后台拉库、接回队列 / 开播）；
+  - 真机（HK1 Box / Android 9 / 1920×1080，连接真实 NAS 0.3.12）：设置页断开 → 连接页自动出码（192.168.5.6:58300）→ 脚本模拟手机 scan 后 TV 显示「已扫码，请在手机上确认登录（admin）」→ approve 后自动进首页（donggua 已连接 · 3594 首，封面正常加载）；再断开出码 → deny → TV 显示拒绝提示、二维码置灰文案；重新出码确认后恢复登录。截图 `shots/tv-183-{connect-qr,scanned,denied,home}.png`。
+- [x] **平板端 1.0.11 / 车机端 0.9.32**（`pad-app` / `car-app`，versionCode 12 / 48）：`build.gradle.kts` 加 `com.google.zxing:core:3.5.3`；复制 `QrCodeView.kt`；`LibraryRepository.connectWithToken` + `HdViewModel/CarViewModel.connectWithToken`；连接页「连接」旁新增「**手机扫码登录**」玻璃胶囊按钮 → `ui/screens/QrLoginDialog.kt` 弹层（按已填「服务器地址」`POST /api/v1/auth/qr` kind=pad/car、device=「青柠音乐 平板 / 车机」；白底圆角二维码 + 服务器地址 + 状态胶囊「等待手机扫码… / 已扫码，请在手机上确认登录（admin）」+「刷新二维码」「取消」；拒绝 / 过期 / 出错各有文案，过期自动换新码；未填地址提示「请先填写服务器地址（例如 192.168.5.6:58300），再点「手机扫码登录」」；确认后 `vm.connectWithToken` 自动进入首页）。连接页底部提示补「也可点「手机扫码登录」，用已登录的手机端扫一扫授权登录」。
+  - 平板真机 `fa705e3e`：断开 donggua → 连接页出现「手机扫码登录」→ 按保存的 NAS 地址出码 → 模拟手机 scan 显示「已扫码，请在手机上确认登录（admin）」→ approve 后进入首页（donggua 已连接 · 3594 首，自动开播）。截图 `shots/pad-1011-{connect-qr,scanned,home}.png`。
+  - 车机（同一台平板 `fa705e3e` 安装 `com.qingning.carmusic` 0.9.32）：新装连接页 → 空地址点「手机扫码登录」→ 弹层提示先填服务器地址 → 填 `192.168.5.6:58300` → 出码（kind=car / device=「青柠音乐 车机」）→ scan → approve → 进入首页（donggua 已连接 · 3594 首）。截图 `shots/car-0932-{empty-host,qr,scanned,home}.png`。
+- [x] **真机相机实扫**（Redmi Note 12 Turbo 手机端 1.1.5，登录真实 NAS）：电脑整屏展示 NAS 生成的 kind=tv 登录码（`tools/show_login_qr.mjs`）→ 手机「我的」右上角扫一扫瞬间识别 → 确认弹层显示「请求登录的设备 青柠 TV / 类型 电视端 / 来源地址 ::ffff:192.168.5.17 / 还剩约 76 秒」→「确认登录」→ 手机 Toast「已授权「青柠 TV」登录」，发起端轮询收到 `approved` 与新 token。截图 `shots/phone-115-scan-tv-{confirm,approved}.png`。
+- 产物：`dist/FnMusicTV-1.8.3-release.apk`、`dist/FnMusicHD-1.0.11-release.apk`、`dist/FnMusicCar-0.9.32-release.apk`（同证书）。注：按用户要求，本轮改动**暂不提交 / 不发布 / 不同步 NAS**，等用户说「提交发布 / 传 NAS」时再一起做。
+
+**2.6 2026-12-23 深夜修复批次（服务端 0.3.13 / 手机 1.1.6 / TV 1.8.4 / 平板 1.0.12 / 车机 0.9.33 / TV 兼容版 1.7.4）**
+
+- **应用内更新检查修复（四端）**：TV / 平板 / 车机 / 手机 `AppUpdater` 的 `BASES` 从旧仓 `ziyang89/QingningMusic`（旧 `versions.json` 只有 tv 39 / car 46 / hd 4、没有 phone，且版本码都比现版小 → 永远「已是最新」）改为 `ziyang89/QingningMusicEcosystem` + gh-proxy 镜像；`tools/make_versions_json.py` 改为从 `orange-music/clients/android/*` 读取版本、输出 `orange-music/dist/versions.json`（键 `tv / tvLegacy / car / hd / phone`，`asset` 用现发布附件名 `FnMusicXX-x.y.z-release.apk`），发布时随 APK 一起 `gh release upload`。
+- **客户端轮询本地到期兜底 + 主动撤销**：`qn-client` 新增 `QrLoginFlow`（统一出码 / 轮询 / 本地到期自动换新码 / 取消或离开时 `DELETE` 撤销旧码）与 `QnBackend.qrLoginRevoke / connectWithLoginToken`；TV `ConnectScreen`、平板 / 车机连接页弹层、Web 登录页全部接入；Web `stopQrLogin` 在刷新 / 切 tab / 成功页收起 / `pagehide` 时撤销旧码，网络异常按本地截止时间判过期并停止轮询。
+- **手机确认弹层倒计时**：`QrApproveDialog` 按 `expiresIn` 每秒递减显示「还剩 N 秒」，到 0 显示「已过期，请重新扫码」并禁用「确认登录」。
+- **日志脱敏**：TV / 平板 / 车机扫码日志只打登录码前 8 位（`code.take(8)…`），与服务端日志一致。
+- **手机扫码体验**：`QrScanOverlay` 复用亮度 / 行缓冲（不再每帧分配数 MB）、相机打开失败给出提示 + 重试 / 返回（不再黑屏）；「我的」右上角扫码按钮触摸目标 42 → 48dp。
+- **二维码静区**：`QrCodeView` 静区 `MARGIN` 1 → 2（加外层 12dp 白底约 4 个模块）；`tools/show_login_qr.mjs` 的整屏测试二维码外扩 4 模块静区。
+- **共享扫码 UI 模块 `qn-qr-ui`**：新建 Android library（`orange-music/clients/android/qn-qr-ui`，group `com.qingning.eco`），内含 `QrCodeView`（TV / 平板 / 车机共用）与 `QrLoginDialog`（平板 / 车机共用，样式常量与原两端主题一致），三端 `settings.gradle.kts` 增加 `includeBuild("../qn-qr-ui")` 并移除各自的 `QrCodeView.kt` / `QrLoginDialog.kt` 与直连 zxing 依赖。
+- **三端源码纳入仓库**：`tv-app` / `pad-app` / `car-app` / `tv-app-legacy` 从工作区根目录移入 `orange-music/clients/android/`（`includeBuild` 路径改 `../qn-client`、`../qn-qr-ui`；`.gitignore` 增加 `_archive_*`），统一在一个 git 仓版本管理。
+- **TV 兼容版 1.7.4 修复**：`applicationId` 由 `com.qingning.tvmusic` 改为 `com.qingning.tvmusic.legacy`、应用名「青柠音乐 TV 兼容版」（与生态版 TV 共存不互覆盖）；`AppUpdater` 改生态版仓 + 通道 `tvLegacy`；versionCode 41。
+- **平板端「修改密码」**：设置页新增「账号 → 修改密码」入口 + `HdChangePasswordDialog`（旧密码 / 新密码 / 即时校验 / 眼睛明文 / 错误提示），`LibraryRepository.changePassword` + `HdViewModel.changePassword`（成功后其他设备被踢下线、Toasts 提示）；TV / 车机按产品要求不加此入口。
+- **文档 / 注释同步**：`docs/API.md` §4.2（新接口与规则）、`fnos/README.md`（版本 0.3.13 + 0.3.11/0.3.12/0.3.13 更新记录）、`README.md`、`qn-client/README.md`、`ci.yml`（64 项）、`NOTICE.md`（qrcode-generator MIT、zxing Apache-2.0）、`main.rs` / 手机 Manifest 注释；Web 登录页无障碍（`role=tabpanel` + tabs 方向键 / roving tabindex）。
+- **回归**：Rust 单测 28 + 1、`qrlogin_test.py` 70、`social_test.py` 66、`accounts_test.py` 53、`network_test.py` 112、`external_access_test.py` 24、`smoke_test.py` 71 全绿；qn-client 单测 **64 项**（含 `QrLoginFlowTest` 2 项）；四端 + legacy release APK 构建通过并真机验证（手机 1.1.6 首页无「继续聆听」、我的页扫码图标 48dp；平板 1.0.12 设置页「账号 → 修改密码」弹窗与即时校验「还差 4 位」；TV 1.8.4 / 车机 0.9.33 升级后正常进首页）；`tools/web_qr_ui.mjs` 37/37。
 
 **统一验收清单（三端逐项打勾）**
 

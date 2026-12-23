@@ -18,7 +18,13 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +38,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.qingning.eco.client.QrLoginScan
 import com.qingning.phonemusic.ui.theme.FnColor
 import com.qingning.phonemusic.ui.theme.FnShape
+import kotlinx.coroutines.delay
 
 /** 扫一扫得到的待确认登录：登录码 + 服务端返回的发起端信息（设备名 / 类型 / IP / 剩余有效期） */
 data class QrLoginTicket(val code: String, val scan: QrLoginScan)
@@ -61,7 +68,17 @@ fun QrApproveDialog(
     onDismiss: () -> Unit,
 ) {
     val s = ticket.scan
-    val remain = s.expiresIn.coerceAtLeast(0)
+    // 有效期倒计时：按扫码时服务端给的剩余秒数本地每秒递减，到 0 后显示「已过期」并禁用确认（避免停留久了点确认才报 404）
+    var remain by remember(ticket) { mutableStateOf(s.expiresIn.coerceAtLeast(0)) }
+    LaunchedEffect(ticket) {
+        val deadline = SystemClock.elapsedRealtime() + s.expiresIn.coerceAtLeast(0) * 1000L
+        remain = s.expiresIn.coerceAtLeast(0)
+        while (remain > 0) {
+            delay(250L)
+            remain = ((deadline - SystemClock.elapsedRealtime()) / 1000L).toInt().coerceAtLeast(0)
+        }
+    }
+    val expired = remain <= 0
     Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -106,7 +123,11 @@ fun QrApproveDialog(
                 QrInfoRow(Icons.Rounded.Devices, "请求登录的设备", s.device.ifBlank { qrKindLabel(s.kind) })
                 QrInfoRow(Icons.Rounded.QrCodeScanner, "类型", qrKindLabel(s.kind))
                 QrInfoRow(Icons.Rounded.Lan, "来源地址", s.ip.ifBlank { "未知" })
-                QrInfoRow(Icons.Rounded.Schedule, "有效期", "还剩约 $remain 秒")
+                QrInfoRow(
+                    Icons.Rounded.Schedule,
+                    "有效期",
+                    if (expired) "已过期，请重新扫码" else "还剩 $remain 秒",
+                )
             }
 
             Spacer(Modifier.height(12.dp))
@@ -132,12 +153,16 @@ fun QrApproveDialog(
                     onClick = if (busy) null else onDeny,
                 )
                 FnChip(
-                    if (busy) "授权中…" else "确认登录",
+                    when {
+                        busy -> "授权中…"
+                        expired -> "已过期"
+                        else -> "确认登录"
+                    },
                     modifier = Modifier.weight(1f),
                     tone = ChipTone.Brand,
                     height = 40.dp,
                     fontSize = 13.sp,
-                    onClick = if (busy) null else onApprove,
+                    onClick = if (busy || expired) null else onApprove,
                 )
             }
         }

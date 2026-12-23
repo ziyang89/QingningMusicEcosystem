@@ -132,24 +132,6 @@ data class PlaylistDetail(
     val tracks: List<Track> = emptyList(),
 )
 
-/** 最近播放进度条目（`GET /api/v1/progress` 列表项，各端「继续聆听」用） */
-@Serializable
-data class PlayProgressItem(
-    val track: Track,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
-    val updatedAt: Long = 0L,
-)
-
-/** `PUT /api/v1/progress/{trackId}` 返回（当前生效的进度；旧 updatedAt 被忽略时是服务端原值） */
-@Serializable
-data class ProgressEntry(
-    val trackId: String = "",
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
-    val updatedAt: Long = 0L,
-)
-
 /** 与服务端一致的封面配色索引（0..7） */
 fun paletteOf(key: String): Int {
     val h = key.hashCode()
@@ -272,7 +254,7 @@ data class QrLoginAction(
     val kind: String = "",
 )
 
-/** 未登录端 `GET /api/v1/auth/qr/{code}` 轮询结果：`approved` 时一次性带会话 [token]（随后登录码销毁） */
+/** 未登录端 `GET /api/v1/auth/qr/{code}` 轮询结果：`approved` 时一次性带会话 [token] 与被授权用户 [username]（随后登录码销毁） */
 @Serializable
 data class QrLoginPoll(
     val status: String = "",
@@ -282,4 +264,6 @@ data class QrLoginPoll(
     val expiresAt: Long = 0L,
     val expiresIn: Int = 0,
     val approver: QrLoginApprover? = null,
+    /** `approved` 时服务端返回的 user.username（发起端存为会话账号显示名） */
+    val username: String = "",
 )

@@ -87,7 +87,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Gradle test（55 项 MockWebServer 单测，无需 Android SDK）
+      - name: Gradle test（64 项 MockWebServer 单测，无需 Android SDK）
         working-directory: clients/android/qn-client
         run: |
           chmod +x gradlew

@@ -112,6 +112,38 @@ class QnBackend(
         t
     }
 
+    /**
+     * 扫码登录接管会话：发起端（TV / 平板 / 车机 / 桌面端）轮询拿到服务端签发的一次性会话 token 后调用，
+     * 收尾步骤与 [login] 一致（拉 `/api/v1/network` 端点 → 写入新 token → 并行探测选最快端点 → 回调落盘）。
+     * 密码不经过发起端。
+     */
+    suspend fun loginWithToken(base: String, token: String): String = withContext(Dispatchers.IO) {
+        val b = candidateBase(base)
+        if (b.isBlank()) throw QnException(ErrorKind.BadRequest, 0, 0, "请填写服务器地址")
+        if (token.isBlank()) throw QnException(ErrorKind.BadRequest, 0, 0, "登录令牌为空")
+        router.bind(b)
+        router.refreshNetwork(b)
+        // 与 login() 相同：新 token 在网络刷新之后再写入（刷新期间若发现换了服务端会清旧 token）
+        auth.token = token
+        auth.mediaBase = router.baseUrl.ifBlank { b }
+        router.pickBest(force = true)
+        if (router.baseUrl.isNotBlank()) auth.mediaBase = router.baseUrl
+        onPersist?.invoke()
+        token
+    }
+
+    /**
+     * 扫码登录接管会话（客户端统一入口）：候选地址规范化 → 健康检查确认是青柠服务端 → [loginWithToken]。
+     * TV / 平板 / 车机 / 桌面端的 `LibraryRepository.connectWithToken` 都走这里，避免各端重复拼装。
+     */
+    suspend fun connectWithLoginToken(base: String, token: String): String {
+        val b = candidateBase(base)
+        if (b.isBlank()) throw QnException(ErrorKind.BadRequest, 0, 0, "服务器地址格式不正确")
+        if (token.isBlank()) throw QnException(ErrorKind.BadRequest, 0, 0, "登录令牌为空")
+        if (!probeHealth(b)) throw QnException(ErrorKind.Network, 0, 0, "未找到青柠音乐服务端（请检查地址与端口，默认 58300）")
+        return loginWithToken(b, token)
+    }
+
     // ---------------------------------------------------------------- 网络发现 / 选路
 
     /** 拉取 `/api/v1/network`：serverId、显示名与全部端点 */
@@ -294,48 +326,6 @@ class QnBackend(
         return parsePlaylist(request("PUT", "/api/v1/playlists/${enc(id)}/tracks/order", body))
     }
 
-    // ---------------------------------------------------------------- 播放进度同步（0.3.10）
-
-    /** `GET /api/v1/progress?limit=`：最近播放进度（按 updatedAt 倒序，带完整曲目） */
-    suspend fun progressList(limit: Int = 30): List<PlayProgressItem> {
-        val data = request("GET", "/api/v1/progress?limit=${limit.coerceIn(1, 100)}")
-        val arr = data.arr("list") ?: return emptyList()
-        val out = ArrayList<PlayProgressItem>(arr.size)
-        for (el in arr) {
-            val o = el as? JsonObject ?: continue
-            val to = o.obj("track") ?: continue
-            val t = runCatching { parseTrack(to) }.getOrNull() ?: continue
-            out.add(
-                PlayProgressItem(
-                    track = t,
-                    positionMs = o.long("positionMs") ?: 0L,
-                    durationMs = o.long("durationMs") ?: 0L,
-                    updatedAt = o.long("updatedAt") ?: 0L,
-                )
-            )
-        }
-        return out
-    }
-
-    /**
-     * `PUT /api/v1/progress/{trackId}`：上报进度。
-     * `positionMs` 由服务端钳制到曲目时长；`updatedAt`（Unix 秒）比服务端已有记录旧时忽略本次写入（后写胜出）。
-     */
-    suspend fun putProgress(trackId: String, positionMs: Long, durationMs: Long? = null, updatedAt: Long? = null): ProgressEntry {
-        val body = buildJsonObject {
-            put("positionMs", positionMs.coerceAtLeast(0L))
-            if (durationMs != null && durationMs > 0L) put("durationMs", durationMs)
-            if (updatedAt != null) put("updatedAt", updatedAt)
-        }
-        val data = request("PUT", "/api/v1/progress/${enc(trackId)}", body)
-        return ProgressEntry(
-            trackId = data.str("trackId"),
-            positionMs = data.long("positionMs") ?: 0L,
-            durationMs = data.long("durationMs") ?: 0L,
-            updatedAt = data.long("updatedAt") ?: 0L,
-        )
-    }
-
     // ---------------------------------------------------------------- 账号安全（0.3.10）
 
     /** `POST /api/v1/me/password`：自助修改密码（成功后其他会话全部失效，当前会话保留）；返回被踢下线会话数 */
@@ -457,6 +447,7 @@ class QnBackend(
             expiresAt = data.long("expiresAt") ?: 0L,
             expiresIn = data.int("expiresIn") ?: 0,
             approver = data.obj("approver")?.let { QrLoginApprover(it.str("username")) },
+            username = data.obj("user")?.str("username").orEmpty(),
         )
     }
 
@@ -487,6 +478,13 @@ class QnBackend(
         if (code.isBlank()) throw QnException(ErrorKind.BadRequest, 0, 0, "登录码为空")
         val data = request("POST", "/api/v1/auth/qr/${enc(code)}/deny")
         return QrLoginAction(status = data.str("status"), device = data.str("device"), kind = data.str("kind"))
+    }
+
+    /** 未登录端 `DELETE /api/v1/auth/qr/{code}`：撤销登录码（刷新 / 离开页面时调用；已签发未取走的会话一并撤销） */
+    suspend fun qrLoginRevoke(code: String): Boolean {
+        if (code.isBlank()) return false
+        val data = request("DELETE", "/api/v1/auth/qr/${enc(code)}")
+        return data.bool("revoked") ?: true
     }
 
     // ---------------------------------------------------------------- 请求层

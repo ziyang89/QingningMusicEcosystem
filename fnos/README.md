@@ -73,6 +73,7 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 - **P2 安全**：登录失败限流新增**按来源 IP**（5 分钟 20 次，与用户名 8 次并存）；搜索按来源 IP 限流（60 秒 120 次，超限 429 `42900`）；新增**媒体短效令牌** `POST /api/v1/media/token`（`m1.<userId>.<exp>.<sig>`，默认 6 小时、60 秒–7 天，只能用于 `stream/transcode/cover/lyrics`，过期/篡改/越权 401）；会话 token 仍可放 `?token=`。
 - **数据库**：`playlists` / `playlist_tracks` / `play_progress` 三张新表（老库启动自动创建，`user_version = 5`）；删除账号时一并清理其歌单与进度。
 - **测试**：Rust 单测 26 + 1（含媒体令牌签名/过期/篡改单测）；新增 `scripts/social_test.py`（77 项，已接入 CI）；既有回归全部通过（accounts 53 / network 112 / external_access 24 / smoke 71）。
+- **真机验收（2026-12-23 晚，NAS donggua）**：临时账号跑通 62 项（歌单 API + 网页歌单视图全流程、播放进度、推荐、媒体短效令牌、自助改密、修改密码弹窗），老库自动建表、3594 首曲库无损；验收暂无问题。
 
 ### 0.3.9 更新记录（2026-12-22）
 

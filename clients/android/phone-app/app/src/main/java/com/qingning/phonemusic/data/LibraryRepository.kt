@@ -12,6 +12,8 @@ import com.qingning.eco.client.PlaylistDetail
 import com.qingning.eco.client.ProgressEntry
 import com.qingning.eco.client.QnBackend
 import com.qingning.eco.client.QnRouter
+import com.qingning.eco.client.QrLoginAction
+import com.qingning.eco.client.QrLoginScan
 import com.qingning.eco.client.SessionRecord
 import com.qingning.phonemusic.data.model.Track
 import kotlinx.coroutines.CoroutineScope
@@ -221,6 +223,17 @@ object LibraryRepository {
 
     /** 自助修改密码；返回被踢下线的其他会话数 */
     suspend fun changePassword(oldPassword: String, newPassword: String): Int = qn.changePassword(oldPassword, newPassword)
+
+    // ---- 扫码授权登录（服务端 0.3.12）：已登录的手机给网页 / 电视等大屏确认登录 ----
+
+    /** 扫到登录码后标记「已扫码待确认」，返回发起端设备信息（设备名 / 类型 / IP / 剩余秒数） */
+    suspend fun qrLoginScan(code: String): QrLoginScan = qn.qrLoginScan(code)
+
+    /** 确认授权：服务端给发起端签发与密码登录等价的会话 token */
+    suspend fun qrLoginApprove(code: String): QrLoginAction = qn.qrLoginApprove(code)
+
+    /** 拒绝这次登录：发起端立刻看到「已拒绝」 */
+    suspend fun qrLoginDeny(code: String): QrLoginAction = qn.qrLoginDeny(code)
 
     /** 系统网络变化（Wi-Fi ↔ 蜂窝）/ 回前台：重新发现与选路（后台进行，不阻塞） */
     fun onNetworkChanged() {

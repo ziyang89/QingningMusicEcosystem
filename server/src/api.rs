@@ -89,6 +89,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/tls", put(tls_upload).delete(tls_remove))
         .route("/api/v1/tls/status", get(tls_status))
         .merge(crate::social::router())
+        .merge(crate::qrlogin::router())
 }
 
 // ---------------------------------------------------------------- system
@@ -456,7 +457,7 @@ async fn logout(State(st): State<AppState>, headers: HeaderMap) -> AppResult<Res
 
 // ---------------------------------------------------------------- 账号与个人资料
 
-fn effective_display_name(stored: &str, username: &str) -> String {
+pub(crate) fn effective_display_name(stored: &str, username: &str) -> String {
     let t = stored.trim();
     if t.is_empty() { username.to_string() } else { t.to_string() }
 }

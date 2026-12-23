@@ -35,6 +35,9 @@ import com.qingning.phonemusic.ui.components.CoverSeed
 import com.qingning.phonemusic.ui.components.PhoneBottomNav
 import com.qingning.phonemusic.ui.components.PhoneMiniBar
 import com.qingning.phonemusic.ui.components.PlaylistPickerSheet
+import com.qingning.phonemusic.ui.components.QrApproveDialog
+import com.qingning.phonemusic.ui.components.QrLoginTicket
+import com.qingning.phonemusic.ui.components.QrScanOverlay
 import com.qingning.phonemusic.ui.components.QueueSheet
 import com.qingning.phonemusic.ui.screens.ConnectScreen
 import com.qingning.phonemusic.ui.screens.HomeScreen
@@ -91,10 +94,19 @@ fun AppRoot(vm: PhoneViewModel = viewModel()) {
     // 返回键先收起覆盖层（播放页/歌词/队列），再回到首页 tab
     BackHandler(enabled = vm.overlay != Overlay.None) { vm.closeOverlay() }
 
+    // 扫一扫（授权大屏登录）：「我的 → 扫一扫」→ 相机扫登录码 → 确认弹层（确认 / 拒绝）
+    var qrScanning by remember { mutableStateOf(false) }
+    var qrTicket by remember { mutableStateOf<QrLoginTicket?>(null) }
+    var qrBusy by remember { mutableStateOf(false) }
+    var qrError by remember { mutableStateOf("") }
+
     AmbientBackground(seed, Modifier.fillMaxSize()) {
 
         if (vm.link is LinkState.Online) {
-            MainFrame(vm)
+            MainFrame(vm, onScan = {
+                qrError = ""
+                qrScanning = true
+            })
         } else {
             ConnectScreen(vm)
         }
@@ -135,11 +147,66 @@ fun AppRoot(vm: PhoneViewModel = viewModel()) {
 
         // 「添加到歌单」底部弹层（歌曲行右侧「＋」点开）
         PlaylistPickerSheet(vm)
+
+        // 扫一扫：识别到登录码 → 先向服务端标记「已扫码」，拿到发起端信息后弹确认框
+        if (qrScanning) {
+            QrScanOverlay(
+                onCode = { code ->
+                    qrScanning = false
+                    vm.qrLoginScan(code) { info, err ->
+                        if (info != null) {
+                            qrError = ""
+                            qrTicket = QrLoginTicket(code, info)
+                        } else {
+                            vm.toast(err ?: "登录码校验失败")
+                        }
+                    }
+                },
+                onDismiss = { qrScanning = false },
+            )
+        }
+        qrTicket?.let { t ->
+            QrApproveDialog(
+                ticket = t,
+                account = (vm.link as? LinkState.Online)?.user.orEmpty(),
+                busy = qrBusy,
+                error = qrError,
+                onApprove = {
+                    if (!qrBusy) {
+                        qrBusy = true
+                        qrError = ""
+                        vm.qrLoginApprove(t.code, t.scan.device) { ok, msg ->
+                            qrBusy = false
+                            if (ok) {
+                                qrTicket = null
+                                vm.toast(msg)
+                            } else {
+                                qrError = msg
+                            }
+                        }
+                    }
+                },
+                onDeny = {
+                    if (!qrBusy) {
+                        val code = t.code
+                        qrTicket = null
+                        vm.qrLoginDeny(code) { msg -> vm.toast(msg) }
+                    }
+                },
+                onDismiss = {
+                    if (!qrBusy) {
+                        val code = t.code
+                        qrTicket = null
+                        vm.qrLoginDeny(code) { msg -> vm.toast(msg) }
+                    }
+                },
+            )
+        }
     }
 }
 
 @Composable
-private fun MainFrame(vm: PhoneViewModel) {
+private fun MainFrame(vm: PhoneViewModel, onScan: () -> Unit) {
     // 返回键：先关「添加到歌单」弹层 → 再关歌单详情 → 不在首页时回首页 tab
     val canBack = vm.overlay == Overlay.None &&
         (vm.dest != Dest.Home || vm.playlistDetail != null || vm.playlistPickerTrack != null)
@@ -165,7 +232,7 @@ private fun MainFrame(vm: PhoneViewModel) {
                 Dest.Home -> HomeScreen(vm)
                 Dest.Library -> LibraryScreen(vm)
                 Dest.Search -> SearchScreen(vm)
-                Dest.Settings -> MineScreen(vm)
+                Dest.Settings -> MineScreen(vm, onScan = onScan)
             }
         }
 

@@ -1,7 +1,7 @@
 # 青柠音乐生态版 · QingNing Music Ecosystem
 
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/License-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
-[![Server](https://img.shields.io/badge/server-v0.3.11-2ea043)](../../releases)
+[![Server](https://img.shields.io/badge/server-v0.3.12-2ea043)](../../releases)
 [![Platform](https://img.shields.io/badge/platform-fnOS%20%7C%20Web%20%7C%20Android%20%7C%20Windows-3DDC84)](docs/ROADMAP.md)
 
 > **青柠音乐生态版**是「青柠音乐」的独立演进分支：把自建音乐库做成**一个服务端 + 多端客户端**的完整生态。
@@ -9,7 +9,7 @@
 >
 > 与原来的「青柠音乐」（连接飞牛 NAS 的本地播放器客户端，仓库 [`ziyang89/QingningMusic`](https://github.com/ziyang89/QingningMusic)）区分：本仓库是**独立服务端 + 生态版客户端**，不共用版本号与发布包。
 
-- 当前版本：**0.3.11**（版本号在 `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 两处同步）
+- 当前版本：**0.3.12**（版本号在 `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 两处同步）
 - 技术栈：**Rust**（Axum + Tokio + rusqlite/SQLite WAL + Lofty + ffmpeg 子进程 + rustls）+ 原生 JS Web 端（`web/` 编译时嵌入二进制，无构建步骤）
 - 飞牛应用包：`com.qingning.music`，产物 `dist/com.qingning.music_<ver>_x86.fpk`
 - 文档：[`docs/API.md`](docs/API.md) 接口契约 · [`docs/NETWORK.md`](docs/NETWORK.md) 网络发现与客户端选路规范 · [`docs/ROADMAP.md`](docs/ROADMAP.md) 多端路线图与实施计划 · [`fnos/README.md`](fnos/README.md) 逐版本更新记录
@@ -22,7 +22,7 @@
 | M1 | 服务端补齐（拼音搜索、客户端版本检查、歌单 / 进度同步 / 推荐 / 自助改密 / 媒体短效令牌均已完成） | 已完成 |
 | M2 | 现成 TV / 平板 / 车机三端接入青柠服务端（共享 Kotlin 模块 `qn-client`，单后端） | 已完成（`qn-client` + TV 1.8.2 + 平板 1.0.10 + 车机 0.9.31，均含小爱流转） |
 | M3 | **Rust 核心 `qn-core` + Kotlin Compose 界面**重做三端 | 待开始 |
-| M4 | Android 手机端 | 1.1.2（`clients/android/phone-app`：歌单 / 跨端续播（继续聆听卡 20 秒自动隐藏）/ 自助改密 / 扫码连接（扫网页端「设置 → 连接手机」二维码自动填入地址）） |
+| M4 | Android 手机端 | 1.1.3（`clients/android/phone-app`：歌单 / 跨端续播（继续聆听卡 20 秒自动隐藏）/ 自助改密 / 扫一扫授权大屏登录（手机已登录后扫网页登录二维码确认，手机端本身直接手输地址 + 账号密码登录）） |
 | M5 | Windows 桌面端（MSI 正式安装版） | 待开始 |
 | M6 | 跨端同步与 1.0 发布 | 待开始 |
 
@@ -35,7 +35,7 @@
 │  └─ src/                 main / config / db / models / auth / library / cover / online / tidy
 │                          api / error / state / network / tls / xiaomi
 ├─ clients/android/        共享 Kotlin 客户端库 qn-client + 手机端 Compose 工程 phone-app
-├─ web/                    Web 端（index.html / style.css / app.js / qrcode.js（连接二维码，MIT） + fonts/ 自托管字体）
+├─ web/                    Web 端（index.html / style.css / app.js / qrcode.js（登录二维码，MIT） + fonts/ 自托管字体）
 ├─ scripts/
 │  ├─ env.sh               开发环境（cargo + 便携 mingw gcc）
 │  ├─ dev-run.sh           启动本地开发实例（devdata，admin/test1234，58300）

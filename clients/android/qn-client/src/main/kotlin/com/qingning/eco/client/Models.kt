@@ -235,3 +235,51 @@ data class CastPushResult(
     val lastCast: CastLast? = null,
     val status: CastStatusInfo? = null,
 )
+
+// ---------------------------------------------------------------- 扫码登录（服务端 0.3.12）
+
+/** `POST /api/v1/auth/qr`：未登录端生成的一次性登录码；`qr` 即二维码内容 `qingning://login?code=…` */
+@Serializable
+data class QrLoginCreate(
+    val code: String = "",
+    val qr: String = "",
+    val expiresAt: Long = 0L,
+    val expiresIn: Int = 0,
+    val device: String = "",
+    val kind: String = "",
+)
+
+@Serializable
+data class QrLoginApprover(val username: String = "")
+
+/** 手机端 `POST /api/v1/auth/qr/{code}/scan` 的返回：发起端设备信息（device/kind/ip），用于确认授权 */
+@Serializable
+data class QrLoginScan(
+    val status: String = "",
+    val kind: String = "",
+    val device: String = "",
+    val ip: String = "",
+    val expiresAt: Long = 0L,
+    val expiresIn: Int = 0,
+    val approver: QrLoginApprover? = null,
+)
+
+/** 手机端 `approve` / `deny` 的返回 */
+@Serializable
+data class QrLoginAction(
+    val status: String = "",
+    val device: String = "",
+    val kind: String = "",
+)
+
+/** 未登录端 `GET /api/v1/auth/qr/{code}` 轮询结果：`approved` 时一次性带会话 [token]（随后登录码销毁） */
+@Serializable
+data class QrLoginPoll(
+    val status: String = "",
+    val token: String = "",
+    val device: String = "",
+    val kind: String = "",
+    val expiresAt: Long = 0L,
+    val expiresIn: Int = 0,
+    val approver: QrLoginApprover? = null,
+)

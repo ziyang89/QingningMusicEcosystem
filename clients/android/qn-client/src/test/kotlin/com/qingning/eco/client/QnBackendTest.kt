@@ -143,6 +143,25 @@ class QnBackendTest {
                             MockResponse().setResponseCode(400).setBody("""{"code":40000,"msg":"当前密码不正确","data":null}""")
                         }
                     }
+                    // ---- 扫码登录（0.3.12）
+                    path == "/api/v1/auth/qr" && request.method == "POST" -> MockResponse().setBody(
+                        ok("""{"code":"0123456789abcdef0123456789abcdef","qr":"qingning://login?code=0123456789abcdef0123456789abcdef","expiresAt":1798000120,"expiresIn":120,"device":"Chromium · Windows","kind":"web"}"""),
+                    )
+                    path == "/api/v1/auth/qr/0123456789abcdef0123456789abcdef" && request.method == "GET" -> MockResponse().setBody(
+                        ok("""{"status":"approved","token":"tokQR","device":"Chromium · Windows","kind":"web","expiresAt":1798000120,"expiresIn":90,"approver":{"username":"admin"}}"""),
+                    )
+                    path == "/api/v1/auth/qr/0123456789abcdef0123456789abcdef/scan" && request.method == "POST" -> MockResponse().setBody(
+                        ok("""{"status":"scanned","kind":"web","device":"Chromium · Windows","ip":"192.168.5.17","expiresAt":1798000120,"expiresIn":100,"approver":{"username":"admin"}}"""),
+                    )
+                    path == "/api/v1/auth/qr/0123456789abcdef0123456789abcdef/approve" && request.method == "POST" -> MockResponse().setBody(
+                        ok("""{"status":"approved","device":"Chromium · Windows","kind":"web"}"""),
+                    )
+                    path == "/api/v1/auth/qr/0123456789abcdef0123456789abcdef/deny" && request.method == "POST" -> MockResponse().setBody(
+                        ok("""{"status":"denied"}"""),
+                    )
+                    path == "/api/v1/auth/qr/ffffffffffffffffffffffffffffffff/scan" && request.method == "POST" -> MockResponse().setResponseCode(404).setBody(
+                        """{"code":40400,"msg":"二维码已失效，请刷新后重新扫码","data":null}""",
+                    )
                     path.startsWith("/api/v1/history") -> MockResponse().setBody(ok("""{"list":[$trackJson]}"""))
                     path.startsWith("/api/v1/artists") -> MockResponse().setBody(ok("""[{"id":"a1","name":"周杰伦","trackCount":100,"albumCount":14,"avatarId":"av1"}]"""))
                     path.startsWith("/api/v1/albums") -> MockResponse().setBody(ok("""{"total":1,"page":1,"size":100,"list":[{"id":"al1","name":"叶惠美","artist":"周杰伦","year":2003,"trackCount":10,"durationMs":400000}]}"""))
@@ -480,5 +499,53 @@ class QnBackendTest {
         val body = putReq.body.readUtf8()
         assertTrue(body.contains("\"positionMs\":12345"))
         assertTrue(body.contains("\"updatedAt\":1798000000"))
+    }
+
+    @Test
+    fun qrLogin_createPollScanApproveDeny() = runBlocking {
+        val b = newBackend()
+        b.restoreSession(sid, "NAS", listOf(Endpoint("lan:1", "lan", url())), url(), "tok123")
+        val code = "0123456789abcdef0123456789abcdef"
+        // 生成 / 轮询
+        val c = b.qrLoginCreate("web")
+        assertEquals(code, c.code)
+        assertEquals("qingning://login?code=$code", c.qr)
+        assertEquals(120, c.expiresIn)
+        assertEquals("Chromium · Windows", c.device)
+        assertEquals("web", c.kind)
+        val p = b.qrLoginPoll(code)
+        assertEquals("approved", p.status)
+        assertEquals("tokQR", p.token)
+        assertEquals("admin", p.approver?.username)
+        // 手机端扫码：带回发起端设备信息供确认页展示
+        val sc = b.qrLoginScan(code)
+        assertEquals("scanned", sc.status)
+        assertEquals("Chromium · Windows", sc.device)
+        assertEquals("192.168.5.17", sc.ip)
+        assertEquals("web", sc.kind)
+        assertEquals(100, sc.expiresIn)
+        assertEquals("admin", sc.approver?.username)
+        // 确认 / 拒绝
+        val ap = b.qrLoginApprove(code)
+        assertEquals("approved", ap.status)
+        assertEquals("Chromium · Windows", ap.device)
+        val dn = b.qrLoginDeny(code)
+        assertEquals("denied", dn.status)
+        // 失效登录码：404 映射为 NotFound 并带回服务端文案
+        try {
+            b.qrLoginScan("ffffffffffffffffffffffffffffffff")
+            fail("失效登录码应抛 QnException")
+        } catch (e: QnException) {
+            assertEquals(ErrorKind.NotFound, e.kind)
+            assertTrue(e.message.orEmpty().contains("失效"))
+        }
+        // 请求方法 / 路径 / 请求体核对
+        val reqs = (0 until server.requestCount).map { server.takeRequest() }
+        val create = reqs.first { it.method == "POST" && it.path == "/api/v1/auth/qr" }
+        assertTrue(create.body.readUtf8().contains("\"kind\":\"web\""))
+        assertTrue(reqs.any { it.method == "GET" && it.path == "/api/v1/auth/qr/$code" })
+        assertTrue(reqs.any { it.method == "POST" && it.path == "/api/v1/auth/qr/$code/scan" })
+        assertTrue(reqs.any { it.method == "POST" && it.path == "/api/v1/auth/qr/$code/approve" })
+        assertTrue(reqs.any { it.method == "POST" && it.path == "/api/v1/auth/qr/$code/deny" })
     }
 }

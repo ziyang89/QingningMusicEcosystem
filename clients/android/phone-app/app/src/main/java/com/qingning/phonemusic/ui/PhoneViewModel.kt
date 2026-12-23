@@ -22,6 +22,7 @@ import com.qingning.eco.client.CastStatusInfo
 import com.qingning.eco.client.PlayProgressItem
 import com.qingning.eco.client.Playlist
 import com.qingning.eco.client.PlaylistDetail
+import com.qingning.eco.client.QrLoginScan
 import com.qingning.phonemusic.data.model.LinkState
 import com.qingning.phonemusic.data.model.groupByArtist
 import com.qingning.phonemusic.data.model.Track
@@ -927,7 +928,7 @@ class PhoneViewModel : ViewModel() {
 
     // ---- 歌单（服务端 0.3.10）----
 
-    private fun toast(msg: String) {
+    fun toast(msg: String) {
         appContext?.let { Toast.makeText(it, msg, Toast.LENGTH_SHORT).show() }
     }
 
@@ -1184,6 +1185,37 @@ class PhoneViewModel : ViewModel() {
                 .onFailure { e ->
                     onDone(false, e.message ?: "修改失败")
                 }
+        }
+    }
+
+    // ---- 扫码授权登录（服务端 0.3.12）：手机已登录后，给网页 / 电视等大屏扫一扫确认登录 ----
+
+    /** 手机端扫到登录码 → 标记已扫码，拿回发起端设备信息用于确认弹层 */
+    fun qrLoginScan(code: String, onResult: (QrLoginScan?, String?) -> Unit) {
+        viewModelScope.launch {
+            runCatching { LibraryRepository.qrLoginScan(code) }
+                .onSuccess { onResult(it, null) }
+                .onFailure { onResult(null, it.message ?: "登录码校验失败") }
+        }
+    }
+
+    /** 确认授权：弹层里点「确认登录」 */
+    fun qrLoginApprove(code: String, device: String, onDone: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { LibraryRepository.qrLoginApprove(code) }
+                .onSuccess {
+                    onDone(true, "已授权「${device.ifBlank { "该设备" }}」登录")
+                }
+                .onFailure { onDone(false, it.message ?: "授权失败，请重新扫码") }
+        }
+    }
+
+    /** 拒绝授权：弹层里点「拒绝」或关掉弹层时调用（失败不打扰，登录码到期自动作废） */
+    fun qrLoginDeny(code: String, onDone: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { LibraryRepository.qrLoginDeny(code) }
+                .onSuccess { onDone("已拒绝这次登录") }
+                .onFailure { onDone("已取消，未授权该设备") }
         }
     }
 

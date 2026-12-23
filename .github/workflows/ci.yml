@@ -48,6 +48,9 @@ jobs:
       - name: 回归 — 歌单 / 播放进度 / 自助改密 / 推荐 / 媒体令牌 / 限流（0.3.10）
         run: python3 scripts/social_test.py --bin server/target/release/qingning-music
 
+      - name: 回归 — 扫码登录（一次性登录码 / 手机确认授权 / 拒绝 / 过期 / 限流，0.3.12）
+        run: python3 scripts/qrlogin_test.py --bin server/target/release/qingning-music
+
       - name: 回归 — 账号与权限（自带服务端）
         run: python3 scripts/accounts_test.py
 

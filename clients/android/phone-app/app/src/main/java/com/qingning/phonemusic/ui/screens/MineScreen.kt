@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
@@ -61,10 +62,10 @@ import com.qingning.phonemusic.ui.theme.FnShape
 import com.qingning.phonemusic.update.AppUpdater
 
 /**
- * 「我的」页（原设置页）：账号与服务端、媒体库扫描、播放与缓存、关于。
+ * 「我的」页（原设置页）：账号与服务端、扫一扫（授权大屏登录）、媒体库扫描、播放与缓存、关于。
  */
 @Composable
-fun MineScreen(vm: PhoneViewModel) {
+fun MineScreen(vm: PhoneViewModel, onScan: () -> Unit = {}) {
     val ctx = LocalContext.current
     var showClearConfirm by remember { mutableStateOf(false) }
     var showPw by remember { mutableStateOf(false) }
@@ -180,6 +181,36 @@ fun MineScreen(vm: PhoneViewModel) {
                             height = 32.dp,
                             fontSize = 12.sp,
                             onClick = { showPw = true },
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    MineHairline()
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.QrCodeScanner, null, tint = FnColor.Fg2, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "扫一扫",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.W600,
+                                color = FnColor.Fg,
+                                maxLines = 1,
+                            )
+                            Text(
+                                "扫网页 / 电视登录页的二维码，授权它登录",
+                                fontSize = 11.5.sp,
+                                color = FnColor.Fg3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        FnChip(
+                            "扫一扫",
+                            tone = ChipTone.White,
+                            height = 32.dp,
+                            fontSize = 12.sp,
+                            onClick = onScan,
                         )
                     }
                 }

@@ -64,9 +64,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.qingning.eco.client.QrConnect
-import com.qingning.eco.client.QrConnectInfo
 import com.qingning.eco.client.QrDecoder
+import com.qingning.eco.client.QrLoginCode
 import com.qingning.phonemusic.ui.theme.FnColor
 import com.qingning.phonemusic.ui.theme.FnShape
 import kotlinx.coroutines.delay
@@ -74,15 +73,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 扫码连接（全屏覆盖在连接页之上）：
+ * 扫一扫（扫码授权登录，全屏覆盖）：
  * - CameraX 后置相机预览 + ImageAnalysis 取 Y 平面亮度 → [QrDecoder]（ZXing）解二维码
- * - 内容交给 [QrConnect.parse]：`qingning://connect?url=…&name=…`（网页端「设置 → 连接手机」生成），
- *   也兼容直接是地址的二维码；不是青柠音乐的内容不回调，只提示一下继续扫
- * - 识别成功 → [onResult]；返回键 / 关闭按钮 → [onDismiss]；没有相机权限时给出去授权 / 去设置的引导
+ * - 内容交给 [QrLoginCode.parse]：`qingning://login?code=<32 位登录码>`（网页 / 电视登录页「手机扫码」生成）；
+ *   不是青柠音乐登录二维码的内容不回调，只提示一下继续扫
+ * - 识别成功 → [onCode]（登录码）；返回键 / 关闭按钮 → [onDismiss]；没有相机权限时给出去授权 / 去设置的引导
  */
 @Composable
 fun QrScanOverlay(
-    onResult: (QrConnectInfo) -> Unit,
+    onCode: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -101,7 +100,7 @@ fun QrScanOverlay(
     }
     BackHandler { onDismiss() }
 
-    val currentOnResult by rememberUpdatedState(onResult)
+    val currentOnCode by rememberUpdatedState(onCode)
     val done = remember { AtomicBoolean(false) }
     var badMsg by remember { mutableStateOf("") }
     var torch by remember { mutableStateOf(false) }
@@ -145,14 +144,14 @@ fun QrScanOverlay(
                         if (now - lastAt[0] < 110L) return@setAnalyzer
                         lastAt[0] = now
                         val raw = decodeFrame(image) ?: return@setAnalyzer
-                        val info = QrConnect.parse(raw)
-                        if (info != null) {
+                        val code = QrLoginCode.parse(raw)
+                        if (code != null) {
                             if (done.compareAndSet(false, true)) {
-                                mainExecutor.execute { currentOnResult(info) }
+                                mainExecutor.execute { currentOnCode(code) }
                             }
                         } else if (now - lastBad[0] > 1800L) {
                             lastBad[0] = now
-                            mainExecutor.execute { badMsg = "这不是青柠音乐的连接二维码" }
+                            mainExecutor.execute { badMsg = "这不是青柠音乐的登录二维码" }
                         }
                     } catch (_: Throwable) {
                         // 单帧解码失败忽略，等下一帧
@@ -203,9 +202,9 @@ fun QrScanOverlay(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text("扫码连接", fontSize = 17.sp, fontWeight = FontWeight.W700, color = Color.White)
+                    Text("扫一扫", fontSize = 17.sp, fontWeight = FontWeight.W700, color = Color.White)
                     Text(
-                        "对准服务端页面上的连接二维码",
+                        "对准网页或电视登录页上的登录二维码",
                         fontSize = 12.sp,
                         color = Color.White.copy(alpha = 0.72f),
                     )
@@ -251,11 +250,11 @@ fun QrScanOverlay(
                     .padding(horizontal = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("需要相机权限才能扫码", fontSize = 17.sp, fontWeight = FontWeight.W700, color = FnColor.Fg)
+                Text("需要相机权限才能扫码登录", fontSize = 17.sp, fontWeight = FontWeight.W700, color = FnColor.Fg)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (asked) "请在系统弹窗里点「允许」；如果已拒绝过，可到系统设置 → 应用 → 青柠音乐 → 权限里打开相机"
-                    else "扫码连接会用相机读取服务端页面上的二维码，只在本机识别、不上传任何画面",
+                    else "扫码登录会用相机读取登录页上的二维码，只在本机识别、不上传任何画面",
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
                     color = FnColor.Fg2,
@@ -369,7 +368,7 @@ private fun ScannerFrame(badMsg: String) {
                 )
             } else {
                 Text(
-                    "把二维码放进框内，识别后自动填入服务器地址",
+                    "把二维码放进框内，扫到后在手机上确认即可登录",
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
                     fontWeight = FontWeight.W500,
@@ -378,7 +377,7 @@ private fun ScannerFrame(badMsg: String) {
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "二维码在电脑或平板浏览器：青柠音乐 → 设置 → 连接手机",
+                    "二维码在电脑或电视上：打开青柠音乐登录页 → 手机扫码",
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
                     color = Color.White.copy(alpha = 0.62f),

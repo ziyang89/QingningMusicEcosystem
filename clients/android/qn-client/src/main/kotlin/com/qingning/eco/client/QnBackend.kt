@@ -426,6 +426,69 @@ class QnBackend(
         return QnJson.decodeFromJsonElement(CastStatusInfo.serializer(), st)
     }
 
+    // ---------------------------------------------------------------- 扫码登录（服务端 0.3.12）
+
+    /** `POST /api/v1/auth/qr`：未登录端生成一次性登录码（按 IP 限流 10 次/分钟）；`kind` 如 web / tv / windows */
+    suspend fun qrLoginCreate(kind: String = "web", device: String? = null): QrLoginCreate {
+        val body = buildJsonObject {
+            if (kind.isNotBlank()) put("kind", kind)
+            if (!device.isNullOrBlank()) put("device", device)
+        }
+        val data = request("POST", "/api/v1/auth/qr", body)
+        return QrLoginCreate(
+            code = data.str("code"),
+            qr = data.str("qr"),
+            expiresAt = data.long("expiresAt") ?: 0L,
+            expiresIn = data.int("expiresIn") ?: 0,
+            device = data.str("device"),
+            kind = data.str("kind"),
+        )
+    }
+
+    /** `GET /api/v1/auth/qr/{code}`：未登录端轮询登录码状态（pending / scanned / approved / denied / expired） */
+    suspend fun qrLoginPoll(code: String): QrLoginPoll {
+        if (code.isBlank()) throw QnException(ErrorKind.BadRequest, 0, 0, "登录码为空")
+        val data = request("GET", "/api/v1/auth/qr/${enc(code)}")
+        return QrLoginPoll(
+            status = data.str("status"),
+            token = data.str("token"),
+            device = data.str("device"),
+            kind = data.str("kind"),
+            expiresAt = data.long("expiresAt") ?: 0L,
+            expiresIn = data.int("expiresIn") ?: 0,
+            approver = data.obj("approver")?.let { QrLoginApprover(it.str("username")) },
+        )
+    }
+
+    /** 手机端 `POST /api/v1/auth/qr/{code}/scan`：扫到登录码后标记「已扫码待确认」，返回发起端设备信息 */
+    suspend fun qrLoginScan(code: String): QrLoginScan {
+        if (code.isBlank()) throw QnException(ErrorKind.BadRequest, 0, 0, "登录码为空")
+        val data = request("POST", "/api/v1/auth/qr/${enc(code)}/scan")
+        return QrLoginScan(
+            status = data.str("status"),
+            kind = data.str("kind"),
+            device = data.str("device"),
+            ip = data.str("ip"),
+            expiresAt = data.long("expiresAt") ?: 0L,
+            expiresIn = data.int("expiresIn") ?: 0,
+            approver = data.obj("approver")?.let { QrLoginApprover(it.str("username")) },
+        )
+    }
+
+    /** 手机端 `POST /api/v1/auth/qr/{code}/approve`：确认授权；服务端给发起端签发与密码登录等价的会话 token */
+    suspend fun qrLoginApprove(code: String): QrLoginAction {
+        if (code.isBlank()) throw QnException(ErrorKind.BadRequest, 0, 0, "登录码为空")
+        val data = request("POST", "/api/v1/auth/qr/${enc(code)}/approve")
+        return QrLoginAction(status = data.str("status"), device = data.str("device"), kind = data.str("kind"))
+    }
+
+    /** 手机端 `POST /api/v1/auth/qr/{code}/deny`：拒绝这次登录 */
+    suspend fun qrLoginDeny(code: String): QrLoginAction {
+        if (code.isBlank()) throw QnException(ErrorKind.BadRequest, 0, 0, "登录码为空")
+        val data = request("POST", "/api/v1/auth/qr/${enc(code)}/deny")
+        return QrLoginAction(status = data.str("status"), device = data.str("device"), kind = data.str("kind"))
+    }
+
     // ---------------------------------------------------------------- 请求层
 
     /** 发请求拿 `data` 对象（业务失败抛 [QnException]）；GET 网络层失败自动重选端点并重试一次 */

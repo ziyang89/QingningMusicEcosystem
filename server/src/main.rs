@@ -9,6 +9,7 @@ mod models;
 mod network;
 mod netbind;
 mod pinyin;
+mod qrlogin;
 mod social;
 mod state;
 mod tidy;
@@ -245,6 +246,7 @@ async fn main() -> anyhow::Result<()> {
         xiaomi: Arc::new(tokio::sync::Mutex::new(crate::xiaomi::XiaomiState::load(&data_dir))),
         net,
         bind: Arc::new(std::sync::OnceLock::new()),
+        qr_login: Arc::new(Mutex::new(crate::qrlogin::QrState::default())),
     };
     network::spawn_beacon(state.clone());
 

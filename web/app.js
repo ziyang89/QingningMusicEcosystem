@@ -1486,6 +1486,8 @@
   }
   function showLogin() {
     syncLoginTitle();
+    stopQrLogin();
+    switchLoginTab('pwd');
     $('loginView').classList.remove('hidden');
     $('appView').classList.add('hidden');
     closeUserMenu();
@@ -1533,16 +1535,104 @@
     $('loginBtn').disabled = true;
     try {
       const data = await api('/api/v1/auth/login', { method: 'POST', body: { username, password, deviceId: 'web-' + navigator.userAgent.slice(0, 40) } });
-      state.token = data.token;
-      state.user = data.user;
-      localStorage.setItem(TOKEN_KEY, data.token);
-      showApp();
-      await enterApp();
+      await afterLogin(data);
     } catch (e) {
       $('loginErr').textContent = e.message || '登录失败';
     } finally {
       $('loginBtn').disabled = false;
     }
+  }
+  /* 密码登录与扫码登录成功后共用：写入会话并进入主界面 */
+  async function afterLogin(data) {
+    state.token = data.token;
+    state.user = data.user;
+    localStorage.setItem(TOKEN_KEY, data.token);
+    showApp();
+    await enterApp();
+  }
+
+  // ------------------------------------------------------------ 扫码登录（服务端 0.3.12）
+  // 本页出一次性登录码（qingning://login?code=…，不含账号密码）→ 手机端已登录后「我的 → 扫一扫」确认 → 本页轮询取回会话 token
+  const QR_POLL_MS = 1500;
+  const qrLogin = { code: '', timer: 0, expiresAt: 0, gen: 0 };
+  function stopQrLogin() {
+    qrLogin.gen += 1;
+    if (qrLogin.timer) { clearTimeout(qrLogin.timer); qrLogin.timer = 0; }
+    qrLogin.code = '';
+  }
+  function switchLoginTab(mode) {
+    const qr = mode === 'qr';
+    const tp = $('tabPwd'), tq = $('tabQr'), form = $('loginForm'), pane = $('loginQrPane');
+    if (!tp || !tq || !form || !pane) return;
+    tp.classList.toggle('is-on', !qr); tq.classList.toggle('is-on', qr);
+    tp.setAttribute('aria-selected', String(!qr)); tq.setAttribute('aria-selected', String(qr));
+    form.classList.toggle('hidden', qr);
+    pane.classList.toggle('hidden', !qr);
+    const sub = $('loginSub');
+    if (sub) sub.textContent = qr ? '用已登录的青柠音乐手机端扫一扫，确认后这台设备自动登录' : '用服务端账号密码登录，或让已登录的手机扫一扫授权';
+    if (qr) startQrLogin(); else stopQrLogin();
+    if (!qr) { $('loginErr').textContent = ''; $('loginUser').focus(); }
+  }
+  function setQrStatus(text, tone) {
+    const el = $('loginQrStatus');
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'login-qr__status' + (tone ? ' is-' + tone : '');
+  }
+  async function startQrLogin() {
+    stopQrLogin();
+    const gen = qrLogin.gen;
+    const box = $('loginQrCode');
+    if (box) box.innerHTML = '';
+    setQrStatus('正在生成登录二维码…', '');
+    $('loginQrRefresh').disabled = true;
+    let d;
+    try {
+      d = await api('/api/v1/auth/qr', { method: 'POST', body: { kind: 'web' } });
+    } catch (e) {
+      if (gen !== qrLogin.gen) return;
+      setQrStatus((e.message || '生成二维码失败'), 'bad');
+      $('loginQrRefresh').disabled = false;
+      return;
+    }
+    if (gen !== qrLogin.gen) return; // 期间切回密码登录或已重新生成
+    qrLogin.code = d.code;
+    qrLogin.expiresAt = d.expiresAt || 0;
+    if (box) box.innerHTML = qrSvg(d.qr || '');
+    setQrStatus('等待手机扫码…（' + (d.expiresIn || 0) + ' 秒后失效）', '');
+    $('loginQrRefresh').disabled = false;
+    qrLogin.timer = setTimeout(() => pollQrLogin(gen), QR_POLL_MS);
+  }
+  async function pollQrLogin(gen) {
+    qrLogin.timer = 0;
+    if (gen !== qrLogin.gen || !qrLogin.code) return;
+    let d;
+    try {
+      d = await api('/api/v1/auth/qr/' + encodeURIComponent(qrLogin.code));
+    } catch (e) {
+      if (gen !== qrLogin.gen) return;
+      qrLogin.timer = setTimeout(() => pollQrLogin(gen), 2500);
+      return;
+    }
+    if (gen !== qrLogin.gen) return;
+    const st = d.status;
+    if (st === 'approved' && d.token) {
+      stopQrLogin();
+      const box = $('loginQrCode');
+      if (box) box.innerHTML = '';
+      setQrStatus('已确认，正在进入…', 'ok');
+      await afterLogin(d);
+      return;
+    }
+    if (st === 'denied') { setQrStatus('手机上拒绝了这次登录 · 可点「刷新二维码」重新发起', 'warn'); return; }
+    if (st === 'expired') { setQrStatus('二维码已过期，请点「刷新二维码」重新生成', 'warn'); return; }
+    if (st === 'scanned') {
+      setQrStatus('已扫码，请在手机上点「确认登录」' + (d.approver && d.approver.username ? '（' + d.approver.username + '）' : ''), 'ok');
+    } else {
+      const left = Math.max(0, (qrLogin.expiresAt || 0) - Math.floor(Date.now() / 1000));
+      setQrStatus('等待手机扫码…（' + left + ' 秒后失效）', '');
+    }
+    qrLogin.timer = setTimeout(() => pollQrLogin(gen), QR_POLL_MS);
   }
   function logout(silent) {
     if (state.queue.length) { savePlaybackPos(); savePlaybackState(); }
@@ -3071,6 +3161,9 @@
   // ------------------------------------------------------------ 事件绑定
   function bindNavEvents() {
     $('loginForm').addEventListener('submit', doLogin);
+    $('tabPwd').addEventListener('click', () => switchLoginTab('pwd'));
+    $('tabQr').addEventListener('click', () => switchLoginTab('qr'));
+    $('loginQrRefresh').addEventListener('click', () => startQrLogin());
     $('logoutBtn').addEventListener('click', () => logout(false));
     $('navSettings').addEventListener('click', () => setView('settings'));
 
@@ -3797,7 +3890,7 @@
     try {
       // 非管理员：设置页只保留「自己的账号」与「关于」，其余管理项不请求也不渲染
       const wantAdminData = !!(state.user && state.user.isAdmin);
-      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD, qrNet] = await Promise.all([
+      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         wantAdminData ? api('/api/v1/library/stats').catch(() => state.stats) : Promise.resolve(null),
@@ -3808,14 +3901,12 @@
         wantAdminData ? api('/api/v1/cast/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/tls/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/network/settings').catch(() => null) : Promise.resolve(null),
-        // /api/v1/network 直接返回网络信息本体（没有 code/data 包装），给「连接手机」二维码挑地址用
-        fetch('/api/v1/network', { headers: state.token ? { Authorization: 'Bearer ' + state.token } : {} }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       if (seq !== state.navSeq) return;
       state.health = health;
       if (me && me.user) { state.user = me.user; applyUserChip(); }
       if (me && me.user && !!me.user.isAdmin !== wantAdminData) return loadSettings();
-      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD, qrNet);
+      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
       if (seq !== state.navSeq) return;
@@ -4273,34 +4364,6 @@
     if (es) es.addEventListener('click', cancelEnrich);
   }
 
-  // ------------------------------------------------------------ 连接手机（扫码连接二维码）
-  // 二维码内容由手机端 QrConnect 解析：qingning://connect?url=<服务器地址>&name=<服务端名称>（不含账号密码）
-  function qrPayload(url, name) {
-    return 'qingning://connect?url=' + encodeURIComponent(url) + (name ? '&name=' + encodeURIComponent(name) : '');
-  }
-
-  // 可选地址：优先局域网；当前页面本身（非本机回环）也算一个候选；最后公网
-  function qrConnectCandidates(netInfo) {
-    const eps = (netInfo && Array.isArray(netInfo.endpoints)) ? netInfo.endpoints : [];
-    const out = [];
-    const add = (url, kind, label) => {
-      url = String(url || '').trim().replace(/\/+$/, '');
-      if (!/^https?:\/\//i.test(url) || out.some((x) => x.url === url)) return;
-      out.push({ url: url, kind: kind, label: label });
-    };
-    let local = true;
-    try { local = /^(localhost|127\.|\[::1\]|0\.0\.0\.0$)/i.test(location.hostname) || location.protocol === 'file:'; } catch (e) { /* ignore */ }
-    if (!local && location.protocol === 'https:') add(location.origin, 'current', '当前地址');
-    // 局域网网卡：有 IPv4 时只列 IPv4（一长串 IPv6 地址既难扫又少用，和手机端「扫描局域网服务器」同一策略）
-    const isV6 = (u) => /^https?:\/\/\[/i.test(u);
-    const lans = eps.filter((e) => e.kind === 'lan');
-    const v4l = lans.filter((e) => !isV6(e.url));
-    (v4l.length ? v4l : lans).forEach((e) => add(e.url, 'lan', '局域网'));
-    if (!local) add(location.origin, 'current', '当前地址');
-    eps.filter((e) => e.kind === 'wan').forEach((e) => add(e.url, 'wan', '公网'));
-    return out;
-  }
-
   // 用 qrcode-generator（MIT）把内容画成自适应 SVG：单一 path 拼深色模块，边缘锐利、任意缩放不糊
   function qrSvg(text) {
     if (typeof qrcode !== 'function') return '';
@@ -4313,72 +4376,13 @@
       for (let r = 0; r < n; r++) {
         for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += 'M' + c + ' ' + r + 'h1v1h-1z';
       }
-      return '<svg viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges" role="img" aria-label="青柠音乐手机端连接二维码" data-modules="' + n + '"><rect width="' + n + '" height="' + n + '" fill="#fff"/><path d="' + d + '" fill="#15121A"/></svg>';
+      return '<svg viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges" role="img" aria-label="青柠音乐登录二维码" data-modules="' + n + '"><rect width="' + n + '" height="' + n + '" fill="#fff"/><path d="' + d + '" fill="#15121A"/></svg>';
     } catch (e) {
       return '';
     }
   }
 
-  function connectPhoneCardHtml(netInfo) {
-    const cands = qrConnectCandidates(netInfo);
-    const name = (netInfo && netInfo.name) || '';
-    const main = cands[0] || null;
-    const payload = main ? qrPayload(main.url, name) : '';
-    const chips = cands.length > 1
-      ? '<div class="set-qr-chips" role="group" aria-label="选择二维码里的服务器地址">' + cands.map((c, i) => '<button type="button" class="set-qr-chip' + (i === 0 ? ' is-on' : '') + '" data-qr-i="' + i + '" aria-pressed="' + (i === 0) + '"><span class="set-qr-kind">' + esc(c.label) + '</span>' + esc(c.url.replace(/^https?:\/\//, '')) + '</button>').join('') + '</div>'
-      : '';
-    return '<section class="set-card" aria-labelledby="setHConnect"><div class="set-h"><h2 id="setHConnect">连接手机</h2><span class="s">用青柠音乐手机端扫码，自动填入服务器地址</span></div>'
-      + '<div class="set-qr">'
-      + '<div class="set-qr-code' + (main ? '' : ' is-off') + '" id="setQr" data-payload="' + esc(payload) + '">' + (main ? qrSvg(payload) : '') + '</div>'
-      + '<div class="set-qr-info">'
-      + '<b>手机扫码连接</b>'
-      + '<span>打开手机端连接页，点「扫码连接」，把取景框对准这个二维码即可自动填入服务器地址。二维码里只有服务器地址，不包含账号和密码，登录仍由你在手机上自己输入。</span>'
-      + (main ? '<code class="set-qr-url" id="setQrUrl">' + esc(main.url) + '</code>' : '<span class="set-qr-none">当前没有可用的服务器地址（服务端未检测到局域网网卡）</span>')
-      + chips
-      + (main ? '<div class="set-qr-actions"><button type="button" class="set-btn" id="setQrCopy"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>复制地址</span></button><span class="set-qr-tip">手机与服务器需在同一 Wi-Fi / 局域网</span></div>' : '')
-      + '</div></div></section>';
-  }
-
-  function bindQrCard(netInfo) {
-    const box = $('setQr');
-    if (!box) return;
-    const cands = qrConnectCandidates(netInfo);
-    const name = (netInfo && netInfo.name) || '';
-    const wrap = box.closest('.set-qr');
-    const paint = (i) => {
-      const c = cands[i];
-      if (!c) return;
-      const payload = qrPayload(c.url, name);
-      box.innerHTML = qrSvg(payload);
-      box.dataset.payload = payload;
-      const u = $('setQrUrl');
-      if (u) u.textContent = c.url;
-      if (wrap) wrap.querySelectorAll('[data-qr-i]').forEach((b) => {
-        const on = b.dataset.qrI === String(i);
-        b.classList.toggle('is-on', on);
-        b.setAttribute('aria-pressed', String(on));
-      });
-    };
-    if (wrap) wrap.querySelectorAll('[data-qr-i]').forEach((b) => b.addEventListener('click', () => paint(Number(b.dataset.qrI))));
-    const cp = $('setQrCopy');
-    if (cp) cp.addEventListener('click', async () => {
-      const u = $('setQrUrl');
-      const text = u ? u.textContent : '';
-      if (!text) return;
-      let ok = false;
-      try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { /* 非安全上下文回退 */ }
-      if (!ok) {
-        try {
-          const ta = document.createElement('textarea');
-          ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
-          document.body.appendChild(ta); ta.select(); ok = document.execCommand('copy'); ta.remove();
-        } catch (e) { ok = false; }
-      }
-      toast(ok ? '已复制服务器地址' : '复制失败，请手动长按地址复制');
-    });
-  }
-
-  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD, qrNet) {
+  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD) {
     const user = (me && me.user) || state.user || {};
     const isAdmin = !!user.isAdmin;
     const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
@@ -4407,8 +4411,6 @@
       + adminHtml
       + '</div></section>'
 
-      + connectPhoneCardHtml(qrNet)
-
       + adminCards
 
       + '<section class="set-card" aria-labelledby="setHAbout"><div class="set-h"><h2 id="setHAbout">关于</h2></div><div class="set-list">'
@@ -4421,7 +4423,6 @@
       + '</div></section>';
 
     bindSettingsEvents(castD);
-    bindQrCard(qrNet);
     syncVolumeUi();
     paintSetScan(st);
     paintSetEnrich(en);

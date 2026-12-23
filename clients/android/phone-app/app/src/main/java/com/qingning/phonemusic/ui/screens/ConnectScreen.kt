@@ -21,7 +21,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -53,14 +52,14 @@ import com.qingning.phonemusic.data.LibraryRepository
 import com.qingning.phonemusic.data.model.LinkState
 import com.qingning.phonemusic.ui.PhoneViewModel
 import com.qingning.phonemusic.ui.components.Glass
-import com.qingning.phonemusic.ui.components.QrScanOverlay
 import com.qingning.phonemusic.ui.theme.FnColor
 import com.qingning.phonemusic.ui.theme.FnShape
 import kotlinx.coroutines.launch
 
 /**
  * 连接页：未连上青柠音乐服务端时的唯一入口，不显示任何播放 UI。
- * 手输地址 + 「扫码连接」（扫网页端「设置 → 连接手机」的二维码，自动填入服务器地址）+「扫描局域网服务器」（UDP 58309 自动发现同 Wi-Fi 下的青柠服务端）。
+ * 手机端直接手输服务器地址 + 账号密码登录（可选「扫描局域网服务器」UDP 58309 自动发现同 Wi-Fi 下的青柠服务端）；
+ * 扫码只用于「已登录的手机给网页 / 电视等大屏授权登录」（在「我的 → 扫一扫」）。
  */
 @Composable
 fun ConnectScreen(vm: PhoneViewModel) {
@@ -79,11 +78,6 @@ fun ConnectScreen(vm: PhoneViewModel) {
     var findMsg by remember { mutableStateOf("") }
     // 家宽/局域网里 IPv6 ULA 地址一串很长又难用：有 IPv4 地址时只列 IPv4（按局域网/公网排序）
     val shownFound = remember(found) { pickEndpoints(found) }
-    // 扫码连接：全屏相机取景层 + 识别后填回的结果提示
-    var scanning by remember { mutableStateOf(false) }
-    var scanMsg by remember { mutableStateOf("") }
-
-    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -138,86 +132,48 @@ fun ConnectScreen(vm: PhoneViewModel) {
 
         Spacer(Modifier.height(10.dp))
 
-        // 二级入口：扫码连接（扫网页端二维码自动填地址）+ 局域网自动发现（UDP 58309）
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                Modifier
-                    .weight(1f)
-                    .height(46.dp)
-                    .clip(FnShape.Full)
-                    .background(Glass.Fill)
-                    .background(Glass.TopSheen)
-                    .border(1.dp, Glass.StrokePill, FnShape.Full)
-                    .clickable(enabled = !busy) {
-                        findMsg = ""
-                        scanning = true
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.QrCodeScanner,
-                    contentDescription = null,
-                    tint = FnColor.BrandSoft,
-                    modifier = Modifier.size(17.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "扫码连接",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.W600,
-                    color = FnColor.Fg,
-                    maxLines = 1,
-                )
-            }
-            Row(
-                Modifier
-                    .weight(1f)
-                    .height(46.dp)
-                    .clip(FnShape.Full)
-                    .background(Glass.Fill)
-                    .background(Glass.TopSheen)
-                    .border(1.dp, Glass.StrokePill, FnShape.Full)
-                    .clickable(enabled = !discovering && !busy) {
-                        discovering = true
-                        scanMsg = ""
-                        findMsg = "正在搜索局域网内的青柠音乐服务端…"
-                        found = emptyList()
-                        scope.launch {
-                            val r = runCatching { UdpDiscovery.discover() }.getOrDefault(emptyList())
-                            found = r
-                            discovering = false
-                            findMsg = if (r.isEmpty()) {
-                                "没有发现局域网内的服务端 · 请确认手机和服务器在同一 Wi-Fi，或手动填地址"
-                            } else {
-                                "发现 ${pickEndpoints(r).size} 个服务器地址，点一下填入"
-                            }
+        // 局域网自动发现（UDP 58309）：同 Wi-Fi 下的青柠服务端
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(FnShape.Full)
+                .background(Glass.Fill)
+                .background(Glass.TopSheen)
+                .border(1.dp, Glass.StrokePill, FnShape.Full)
+                .clickable(enabled = !discovering && !busy) {
+                    discovering = true
+                    findMsg = "正在搜索局域网内的青柠音乐服务端…"
+                    found = emptyList()
+                    scope.launch {
+                        val r = runCatching { UdpDiscovery.discover() }.getOrDefault(emptyList())
+                        found = r
+                        discovering = false
+                        findMsg = if (r.isEmpty()) {
+                            "没有发现局域网内的服务端 · 请确认手机和服务器在同一 Wi-Fi，或手动填地址"
+                        } else {
+                            "发现 ${pickEndpoints(r).size} 个服务器地址，点一下填入"
                         }
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.WifiTethering,
-                    contentDescription = null,
-                    tint = FnColor.Mint,
-                    modifier = Modifier.size(17.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (discovering) "搜索中…" else "扫描局域网服务器",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.W600,
-                    color = FnColor.Mint,
-                    maxLines = 1,
-                )
-            }
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                Icons.Rounded.WifiTethering,
+                contentDescription = null,
+                tint = FnColor.Mint,
+                modifier = Modifier.size(17.dp),
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                if (discovering) "搜索中…" else "扫描局域网服务器",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = FnColor.Mint,
+            )
         }
 
-        if (scanMsg.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Text(scanMsg, fontSize = 12.sp, lineHeight = 18.sp, color = FnColor.Mint)
-        }
         if (findMsg.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(findMsg, fontSize = 12.sp, lineHeight = 18.sp, color = FnColor.Fg3)
@@ -265,20 +221,6 @@ fun ConnectScreen(vm: PhoneViewModel) {
         )
     }
 
-        // 扫码连接：全屏取景层盖在连接页之上；识别成功就把地址填进输入框并关闭取景
-        if (scanning) {
-            QrScanOverlay(
-                onResult = { info ->
-                    host = info.url
-                    scanning = false
-                    findMsg = ""
-                    found = emptyList()
-                    scanMsg = "已扫码填入 ${info.url}" + (if (info.name.isNotBlank()) "（${info.name}）" else "") + "，填写账号和密码后点「连接」"
-                },
-                onDismiss = { scanning = false },
-            )
-        }
-    }
 }
 
 @Composable

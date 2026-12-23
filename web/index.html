@@ -72,7 +72,11 @@
 
     <section class="login__card" aria-label="登录">
       <h2>登录到音乐库</h2>
-      <p class="login__sub">使用服务端的账号与密码</p>
+      <p class="login__sub" id="loginSub">用服务端账号密码登录，或让已登录的手机扫一扫授权</p>
+      <div class="login-tabs" role="tablist" aria-label="登录方式">
+        <button type="button" class="login-tab is-on" id="tabPwd" role="tab" aria-selected="true" aria-controls="loginForm">密码登录</button>
+        <button type="button" class="login-tab" id="tabQr" role="tab" aria-selected="false" aria-controls="loginQrPane">手机扫码</button>
+      </div>
       <form id="loginForm" novalidate>
         <div class="field">
           <label for="loginUser">用户名</label>
@@ -88,6 +92,12 @@
           <span>登录</span>
         </button>
       </form>
+      <div id="loginQrPane" class="login-qr hidden" role="tabpanel" aria-labelledby="tabQr">
+        <div class="login-qr__code" id="loginQrCode" aria-hidden="true"></div>
+        <p class="login-qr__status" id="loginQrStatus" role="status" aria-live="polite">正在生成登录二维码…</p>
+        <p class="login-qr__hint">打开青柠音乐手机端 →「我的」→「扫一扫」，对准上面的二维码并确认登录。二维码里不含账号和密码。</p>
+        <button type="button" class="btn-ghost login-qr__refresh" id="loginQrRefresh"><span>刷新二维码</span></button>
+      </div>
       <p class="login__foot">凭据只保存在这台设备的浏览器里，不会上传到别处。</p>
     </section>
   </div>

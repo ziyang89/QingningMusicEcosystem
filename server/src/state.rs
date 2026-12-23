@@ -80,6 +80,8 @@ pub struct AppState {
     pub net: crate::network::NetState,
     /// 监听控制器（main 里创建并放入；设置页切换「外网访问」时调它重绑监听地址）
     pub bind: Arc<std::sync::OnceLock<Arc<crate::netbind::BindCtl>>>,
+    /// 扫码登录一次性登录码会话与生成限流（内存态，重启即清空）
+    pub qr_login: Arc<Mutex<crate::qrlogin::QrState>>,
 }
 
 fn dir_key(p: &Path) -> String {

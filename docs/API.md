@@ -142,6 +142,20 @@
 
 `GET /api/v1/search` 另有限流：同一来源 IP 60 秒内最多 120 次，超限返回 429 `42900`（`msg` 含剩余秒数）。
 
+## 4.2 扫码登录（0.3.12）
+
+未登录端（网页 / TV / Windows 桌面端等）展示一次性登录二维码，手机端已登录后扫码确认授权（二维码内容 `qingning://login?code=<32 位十六进制登录码>`，**不含任何账号、密码或令牌**）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/v1/auth/qr` | **公开**。生成登录码：body 可省略，或 `{ kind?: "web"\|"tv"\|"windows"\|"tablet"\|"car", device? }`（`device` 缺省按 User-Agent 识别为「Chrome · Windows」这类展示名）→ `{ code, qr, expiresAt, expiresIn, device, kind }`。登录码 128 bit 随机、默认 **120 秒**有效、用一次即废；同一来源 IP 每分钟最多 10 个，未确认的码总量上限 256（超限 429 `42900`） |
+| GET | `/api/v1/auth/qr/{code}` | **公开**（登录码本身即凭证）。轮询状态 → `{ status, device, kind, expiresAt, expiresIn }`：`pending`（等待扫码）→ `scanned`（已扫，附 `approver: { username }`，请在手机上确认）→ `approved`（一次性返回 `token` 与 `user`，**取走后登录码立即销毁**，再查为 `expired`）；`denied`（手机拒绝）；不存在 / 过期一律 `expired` |
+| POST | `/api/v1/auth/qr/{code}/scan` | **登录（手机端）**。扫到登录码后标记「已扫码待确认」→ `{ status: "scanned", kind, device, ip, expiresAt, expiresIn, approver }`（`device` / `kind` / `ip` 为发起端信息，供确认页展示）；过期 / 已用 404 |
+| POST | `/api/v1/auth/qr/{code}/approve` | **登录（手机端）**。确认授权：为发起端签发会话 token（账号 = 当前登录用户，写入同一套 `sessions` 表，与手机端会话互相独立）→ `{ status: "approved", device, kind }`。已被其他账号扫过 409；已确认 409；已拒绝 400；过期 / 不存在 404 |
+| POST | `/api/v1/auth/qr/{code}/deny` | **登录（手机端）**。拒绝这次登录 → `{ status: "denied" }`（发起端下一次轮询看到 `denied`）；已确认后不可再拒绝（409） |
+
+说明：登录码会话保存在内存里（服务重启即失效）；每次确认 / 拒绝 / 交付各记一条服务端日志 `扫码登录：…`；登录码不含任何账号信息，手机端确认页展示的发起端设备名 / 类型 / IP 来自服务端对该次出码请求的解析。
+
 ## 5. 曲库任务
 
 | 方法 | 路径 | 权限 | 说明 |

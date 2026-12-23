@@ -22,7 +22,7 @@ class FnPhoneApp : Application() {
         LibraryRepository.init(this)
         AudioCache.init(this)
         OnlineAssets.init(this)
-        // 启动静默检查一次更新（24h 节流、失败无感），结果进设置页「应用更新」行
+        // 启动静默检查一次更新（24h 节流、失败无感），结果进「我的 → 关于 → 应用更新」行
         AppUpdater.autoCheck(this)
         // 网络变化（Wi-Fi ↔ 蜂窝 / 无网 → 有网）：青柠服务端自动重探选路
         runCatching {

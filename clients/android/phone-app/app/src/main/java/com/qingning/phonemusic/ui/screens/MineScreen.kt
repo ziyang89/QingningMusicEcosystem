@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -77,6 +78,19 @@ fun MineScreen(vm: PhoneViewModel, onScan: () -> Unit = {}) {
     val assets = remember(cleared) { OnlineAssets.cacheStats() }
     val link = vm.link
     val curVer = remember { AppUpdater.currentVersionName(ctx) }
+    val upd = AppUpdater.state
+    val updInfo: Triple<String, String, ChipTone> = when (upd.phase) {
+        AppUpdater.Phase.IDLE -> Triple("当前版本 $curVer · 点击检查更新", "检查", ChipTone.Neutral)
+        AppUpdater.Phase.CHECKING -> Triple("正在检查更新…", "…", ChipTone.Neutral)
+        AppUpdater.Phase.UP_TO_DATE -> Triple("当前版本 $curVer · 已是最新版本", "已是最新", ChipTone.Neutral)
+        AppUpdater.Phase.AVAILABLE -> Triple("发现新版本 ${upd.latestVersion}", "下载", ChipTone.White)
+        AppUpdater.Phase.DOWNLOADING -> Triple("正在下载 ${upd.latestVersion} · ${upd.progress}%", "${upd.progress}%", ChipTone.White)
+        AppUpdater.Phase.READY -> Triple(
+            if (upd.message.isNotEmpty()) upd.message else "新版本 ${upd.latestVersion} 已下载，点击安装",
+            "安装", ChipTone.White,
+        )
+        AppUpdater.Phase.ERROR -> Triple("更新失败：${upd.message}", "重试", ChipTone.Brand)
+    }
     val online = link is LinkState.Online
 
     Column(
@@ -270,6 +284,27 @@ fun MineScreen(vm: PhoneViewModel, onScan: () -> Unit = {}) {
                     subtitle = "版本 $curVer · 青柠音乐生态版手机客户端",
                 ) {
                     Spacer(Modifier.width(1.dp))
+                }
+                MineHairline()
+                MineRow(
+                    icon = Icons.Rounded.SystemUpdate,
+                    title = "应用更新",
+                    subtitle = updInfo.first,
+                ) {
+                    FnChip(
+                        updInfo.second,
+                        tone = updInfo.third,
+                        height = 32.dp,
+                        fontSize = 12.sp,
+                        onClick = {
+                            when (upd.phase) {
+                                AppUpdater.Phase.AVAILABLE -> AppUpdater.download(ctx)
+                                AppUpdater.Phase.READY -> AppUpdater.install(ctx)
+                                AppUpdater.Phase.CHECKING, AppUpdater.Phase.DOWNLOADING -> {}
+                                else -> AppUpdater.check(ctx)
+                            }
+                        },
+                    )
                 }
             }
         }

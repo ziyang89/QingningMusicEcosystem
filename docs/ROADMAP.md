@@ -78,6 +78,8 @@
 
 ### M1 服务端补齐（3–5 天）
 
+> **过审整改验收（2026-12-23，NAS donggua 真机，真实公网 IPv6 环境）**：安装向导含 IPv6 风险提示与 5 条访问控制措施；设置页「外网访问」开关、关闭确认弹窗（`role=alertdialog`、默认焦点「确认关闭」）、开启风险确认弹窗（沙色「公网暴露风险」+ 薄荷「访问控制措施」+ 脚注、默认焦点「取消」、Esc 取消、无原生 dialog）全部通过；关闭后立即只监听本机与局域网（公网 IPv6 直连 `ConnectionRefused`、域名 `nas.zhutihome.cn:58300` 不可达、局域网 `192.168.5.6:58300` 200），刷新后仍为关闭；重置密码网页输入弹窗（密码框自动聚焦、6 位校验「至少 6 位，还差 3 位」、保存禁用、眼睛切换明文、Esc 取消不改密码）通过。注：验收前 NAS 上 `externalAccess` 为开启状态（此前手动开过），验收后已保持关闭。截图 `shots/nas-ext-{before,close-dialog,after,open-dialog}.png`、`nas-pw-dialog.png`。
+
 **P0（客户端必需）**
 
 1. ✅ **中文拼音 / 首字母搜索**（0.3.6）：`GET /api/v1/search`、`/api/v1/tracks?q=` 支持拼音全拼与首字母（如 `zhoujielun` / `zjl`）；入库时生成 `title_py` / `artist_py` / `album_py`（全拼连写 + 空格 + 首字母连写）存表，`artists.name_py`、`albums.name_py/artist_py` 同步；旧库启动时按 `user_version=4` 一次性回填；`LIKE` 匹配，不引入 FTS5。

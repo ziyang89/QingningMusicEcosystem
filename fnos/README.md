@@ -64,6 +64,16 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
 
+### 0.3.10 更新记录（2026-12-23）
+
+- **歌单（按账号隔离）**：`GET/POST /api/v1/playlists`、`GET/PUT/DELETE /api/v1/playlists/{id}`、`POST /api/v1/playlists/{id}/tracks`（`trackId` 或 `trackIds`，去重/忽略已有）、`DELETE …/tracks/{trackId}`、`PUT …/tracks/order`（完整重排）；名称 1–60 字、简介 ≤200 字、每账号最多 200 个歌单；列表/详情带 `trackCount`、`coverTrackId`、`coverUri`。网页端新增「歌单」视图：新建歌单（网页弹窗）、歌单卡片、歌单详情（播放全部 / 删除歌单 / 移出曲目），歌曲行新增「＋ 添加到歌单」选择弹窗（可新建并添加）。
+- **跨端播放进度同步**：`PUT/GET /api/v1/progress/{trackId}`、`GET /api/v1/progress?limit=`；`positionMs` 钳制到曲目时长，客户端 `updatedAt` 旧于已有记录时忽略（后写胜出），每账号保留最近 300 条；列表返回完整曲目信息供各端「继续聆听」。
+- **用户自助改密**：`POST /api/v1/me/password`（旧密码 + 新密码 6–64 位、不能与旧密码相同）；成功后该账号其他会话全部失效、当前会话保留。网页「设置 → 账号」新增「修改密码」弹窗（当前密码 / 新密码、显示隐藏切换、即时校验）。
+- **推荐接口**：`GET /api/v1/recommend?limit=`（`affinity-v1`：收藏 + 播放历史衰减 + 全库热度的歌手/流派/专辑亲和度；最近 2 小时听过强降权、同歌手最多 2 首、每天稳定抖动）。
+- **P2 安全**：登录失败限流新增**按来源 IP**（5 分钟 20 次，与用户名 8 次并存）；搜索按来源 IP 限流（60 秒 120 次，超限 429 `42900`）；新增**媒体短效令牌** `POST /api/v1/media/token`（`m1.<userId>.<exp>.<sig>`，默认 6 小时、60 秒–7 天，只能用于 `stream/transcode/cover/lyrics`，过期/篡改/越权 401）；会话 token 仍可放 `?token=`。
+- **数据库**：`playlists` / `playlist_tracks` / `play_progress` 三张新表（老库启动自动创建，`user_version = 5`）；删除账号时一并清理其歌单与进度。
+- **测试**：Rust 单测 26 + 1（含媒体令牌签名/过期/篡改单测）；新增 `scripts/social_test.py`（77 项，已接入 CI）；既有回归全部通过（accounts 53 / network 112 / external_access 24 / smoke 71）。
+
 ### 0.3.9 更新记录（2026-12-22）
 
 - **真机验收（2026-12-23，NAS donggua）**：安装向导 IPv6 风险提示与访问控制措施正常；设置页外网访问开关默认关闭（开启需风险确认、关闭需确认），关闭后公网 IPv6 直连被拒、域名不可达，局域网访问正常（刷新/重启后保持）；重置密码网页输入弹窗（校验提示、显示/隐藏、Esc 取消）正常。

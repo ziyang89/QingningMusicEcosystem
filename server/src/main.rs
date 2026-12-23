@@ -9,6 +9,7 @@ mod models;
 mod network;
 mod netbind;
 mod pinyin;
+mod social;
 mod state;
 mod tidy;
 mod tls;
@@ -207,6 +208,18 @@ async fn main() -> anyhow::Result<()> {
     // 音乐目录 = 启动参数/环境变量给的初始目录 + 设置页里添加的目录 − 设置页里移除的目录
     let dir_prefs = crate::state::load_dir_prefs(&data_dir);
     let dirs = crate::state::resolve_dirs(&cfg.music_dirs, &dir_prefs);
+    // 媒体短效令牌签名密钥：持久化在 data_dir/media_secret（首次启动生成），重启后已签发令牌仍有效
+    let media_secret = {
+        let p = data_dir.join("media_secret");
+        match std::fs::read_to_string(&p) {
+            Ok(s) if s.trim().len() >= 32 => s.trim().to_string(),
+            _ => {
+                let s = crate::auth::new_token();
+                let _ = std::fs::write(&p, &s);
+                s
+            }
+        }
+    };
     let state = AppState {
         cfg: Arc::new(cfg.clone()),
         db,
@@ -221,6 +234,9 @@ async fn main() -> anyhow::Result<()> {
         artist_enrich: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         artist_inflight: Arc::new(Mutex::new(std::collections::HashSet::new())),
         login_fail: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        login_fail_ip: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        search_rate: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        media_secret,
         xiaomi: Arc::new(tokio::sync::Mutex::new(crate::xiaomi::XiaomiState::load(&data_dir))),
         net,
         bind: Arc::new(std::sync::OnceLock::new()),

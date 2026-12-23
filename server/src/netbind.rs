@@ -261,13 +261,14 @@ async fn serve_listener(listener: TcpListener, app: Router, allow_external: bool
         }
         let _ = stream.set_nodelay(true);
         let app = app.clone();
+        let peer_ip = peer.ip().to_string();
         tokio::spawn(async move {
-            handle_conn(stream, app).await;
+            handle_conn(stream, app, peer_ip).await;
         });
     }
 }
 
-async fn handle_conn(stream: TcpStream, app: Router) {
+async fn handle_conn(stream: TcpStream, app: Router, peer_ip: String) {
     let mut first = [0u8; 1];
     match stream.peek(&mut first).await {
         Ok(0) => return,
@@ -280,7 +281,7 @@ async fn handle_conn(stream: TcpStream, app: Router) {
             match acceptor.accept(stream).await {
                 Ok(tls_stream) => {
                     let io = hyper_util::rt::TokioIo::new(tls_stream);
-                    serve_io(io, app, true).await;
+                    serve_io(io, app, true, peer_ip).await;
                 }
                 Err(e) => tracing::debug!("TLS 握手失败：{e}"),
             }
@@ -288,22 +289,28 @@ async fn handle_conn(stream: TcpStream, app: Router) {
         }
     }
     let io = hyper_util::rt::TokioIo::new(stream);
-    serve_io(io, app, false).await;
+    serve_io(io, app, false, peer_ip).await;
 }
 
-async fn serve_io<I>(io: I, app: Router, is_tls: bool)
+async fn serve_io<I>(io: I, app: Router, is_tls: bool, peer_ip: String)
 where
     I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
 {
     use tower::ServiceExt;
     let svc = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
         let app = app.clone();
+        let peer_ip = peer_ip.clone();
         async move {
             let mut req = req.map(Body::new);
             // 连接层事实：是否 TLS。先清掉客户端可能伪造的同名头，再按真实连接写入（网络发现据此学习 https 公网地址）
             req.headers_mut().remove("x-qn-tls");
             if is_tls {
                 req.headers_mut().insert("x-qn-tls", HeaderValue::from_static("1"));
+            }
+            // 连接层事实：真实对端 IP（登录 / 搜索限流按 IP 计数；客户端伪造的同名头一律清掉）
+            req.headers_mut().remove("x-qn-peer");
+            if let Ok(v) = HeaderValue::from_str(&peer_ip) {
+                req.headers_mut().insert("x-qn-peer", v);
             }
             app.oneshot(req).await
         }

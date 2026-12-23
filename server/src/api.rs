@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::io::ReaderStream;
 
-use crate::auth::{hash_password, new_token, prune_sessions, session_valid, token_from_headers, verify_password, AdminUser, AuthUser};
+use crate::auth::{client_ip, hash_password, new_token, prune_sessions, session_valid, token_from_headers, verify_password, AdminUser, AuthUser};
 use crate::cover::{find_cover_file, is_valid_cover_id, make_thumb};
 use crate::error::{AppError, AppResult};
 use crate::library;
@@ -88,6 +88,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/cast/audio/{token}", get(cast_audio))
         .route("/api/v1/tls", put(tls_upload).delete(tls_remove))
         .route("/api/v1/tls/status", get(tls_status))
+        .merge(crate::social::router())
 }
 
 // ---------------------------------------------------------------- system
@@ -357,16 +358,43 @@ async fn login(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<L
             }
         }
     }
+    // 同一来源 IP 5 分钟内连续失败 20 次也锁定（防换用户名撞库 / 分布式猜同一个词表）
+    const LOGIN_IP_MAX_FAIL: u32 = 20;
+    let ip = client_ip(&headers);
+    {
+        let mut m = st.login_fail_ip.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&(cnt, first)) = m.get(&ip) {
+            if now - first >= LOGIN_WINDOW_SECS {
+                m.remove(&ip);
+            } else if cnt >= LOGIN_IP_MAX_FAIL {
+                let wait = (LOGIN_WINDOW_SECS - (now - first)).max(1);
+                return Err(AppError::too_many_requests(format!("该网络登录尝试过于频繁，请 {} 秒后再试", wait)));
+            }
+        }
+    }
     let note_fail = |st: &AppState| {
-        let mut m = st.login_fail.lock().unwrap_or_else(|e| e.into_inner());
-        if m.len() > 2000 {
-            m.retain(|_, (_, first)| now - *first < LOGIN_WINDOW_SECS);
+        {
+            let mut m = st.login_fail.lock().unwrap_or_else(|e| e.into_inner());
+            if m.len() > 2000 {
+                m.retain(|_, (_, first)| now - *first < LOGIN_WINDOW_SECS);
+            }
+            let e = m.entry(username.clone()).or_insert((0, now));
+            if now - e.1 >= LOGIN_WINDOW_SECS {
+                *e = (0, now);
+            }
+            e.0 += 1;
         }
-        let e = m.entry(username.clone()).or_insert((0, now));
-        if now - e.1 >= LOGIN_WINDOW_SECS {
-            *e = (0, now);
+        {
+            let mut m = st.login_fail_ip.lock().unwrap_or_else(|e| e.into_inner());
+            if m.len() > 5000 {
+                m.retain(|_, (_, first)| now - *first < LOGIN_WINDOW_SECS);
+            }
+            let e = m.entry(ip.clone()).or_insert((0, now));
+            if now - e.1 >= LOGIN_WINDOW_SECS {
+                *e = (0, now);
+            }
+            e.0 += 1;
         }
-        e.0 += 1;
     };
     let row = st
         .db
@@ -390,6 +418,7 @@ async fn login(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<L
         return Err(AppError::unauthorized("用户名或密码错误"));
     }
     st.login_fail.lock().unwrap_or_else(|e| e.into_inner()).remove(&username);
+    st.login_fail_ip.lock().unwrap_or_else(|e| e.into_inner()).remove(&ip);
     let token = new_token();
     let now = now_secs();
     // 设备标识只做展示/排障用：限制长度与字符集，避免任意大字段入库
@@ -444,7 +473,7 @@ fn validate_username(raw: &str) -> Result<String, String> {
     Ok(u.to_string())
 }
 
-fn validate_password(raw: &str) -> Result<(), String> {
+pub(crate) fn validate_password(raw: &str) -> Result<(), String> {
     let n = raw.chars().count();
     if !(6..=64).contains(&n) {
         return Err("密码长度需为 6–64 位".into());
@@ -741,6 +770,9 @@ async fn delete_user(State(st): State<AppState>, admin: AdminUser, Path(id): Pat
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&uid])?;
         tx.execute("DELETE FROM favorites WHERE user_id = ?1", [&uid])?;
         tx.execute("DELETE FROM play_history WHERE user_id = ?1", [&uid])?;
+        tx.execute("DELETE FROM playlist_tracks WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = ?1)", [&uid])?;
+        tx.execute("DELETE FROM playlists WHERE user_id = ?1", [&uid])?;
+        tx.execute("DELETE FROM play_progress WHERE user_id = ?1", [&uid])?;
         tx.execute("DELETE FROM users WHERE id = ?1", [&uid])?;
         tx.commit()?;
         Ok(())
@@ -1051,7 +1083,27 @@ struct SearchQuery {
     size: Option<i64>,
 }
 
-async fn search(State(st): State<AppState>, user: AuthUser, Query(q): Query<SearchQuery>) -> AppResult<Json<JsonValue>> {
+async fn search(State(st): State<AppState>, user: AuthUser, headers: HeaderMap, Query(q): Query<SearchQuery>) -> AppResult<Json<JsonValue>> {
+    // 搜索限流（按来源 IP）：同一 IP 60 秒内最多 120 次，超出返回 429
+    {
+        const SEARCH_MAX: u32 = 120;
+        const SEARCH_WINDOW_SECS: i64 = 60;
+        let ip = client_ip(&headers);
+        let now = now_secs();
+        let mut m = st.search_rate.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() > 5000 {
+            m.retain(|_, (_, first)| now - *first < SEARCH_WINDOW_SECS);
+        }
+        let e = m.entry(ip).or_insert((0, now));
+        if now - e.1 >= SEARCH_WINDOW_SECS {
+            *e = (0, now);
+        }
+        if e.0 >= SEARCH_MAX {
+            let wait = (SEARCH_WINDOW_SECS - (now - e.1)).max(1);
+            return Err(AppError::too_many_requests(format!("搜索过于频繁，请 {} 秒后再试", wait)));
+        }
+        e.0 += 1;
+    }
     let raw = q.q.unwrap_or_default().trim().to_string();
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let kind = match q.kind.as_deref().unwrap_or("all").trim() {

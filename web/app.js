@@ -1743,6 +1743,7 @@
     else if (view === 'albums') await loadAlbums();
     else if (view === 'artists') await loadArtists();
     else if (view === 'favorites') await loadFavorites();
+    else if (view === 'playlists') await loadPlaylists();
     else if (view === 'history') await loadHistory();
     else if (view === 'settings') await loadSettings();
     $('content').scrollTop = 0;
@@ -1794,7 +1795,11 @@
       + '<td class="col-album">' + esc(t.album || '—') + '</td>'
       + '<td><span class="col-fmt' + (isLossless(t) ? ' lossless' : '') + '">' + esc(fl.f) + (fl.extra ? ' <span class="fmt-x">' + esc(fl.extra) + '</span>' : '') + '</span></td>'
       + '<td class="col-dur num">' + fmtTime((t.durationMs || 0) / 1000) + '</td>'
-      + '<td><div class="row-acts"><button type="button" class="icon-btn row-fav' + (fav ? ' liked' : '') + '" data-fav="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-pressed="' + fav + '" aria-label="' + (fav ? '取消收藏 ' : '收藏 ') + esc(t.title) + '" title="' + (fav ? '取消收藏' : '收藏') + '">'
+      + '<td><div class="row-acts">'
+      + (opts.inPlaylist
+        ? '<button type="button" class="icon-btn row-plrm" data-pl-remove="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-label="把 ' + esc(t.title) + ' 移出歌单" title="移出歌单">' + ICON('close') + '</button>'
+        : '<button type="button" class="icon-btn row-pladd" data-pl-add="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-label="把 ' + esc(t.title) + ' 添加到歌单" title="添加到歌单">' + ICON('plus') + '</button>')
+      + '<button type="button" class="icon-btn row-fav' + (fav ? ' liked' : '') + '" data-fav="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-pressed="' + fav + '" aria-label="' + (fav ? '取消收藏 ' : '收藏 ') + esc(t.title) + '" title="' + (fav ? '取消收藏' : '收藏') + '">'
       + ICON(fav ? 'heart-fill' : 'heart') + '</button></div></td></tr>';
   }
   function tblHtml(tracks, opts) {
@@ -1872,6 +1877,244 @@
       $('content').scrollTop = 0;
       rememberView('history');
     } catch (e) { if (seq === state.navSeq && !hadCache) toast(e.message); }
+  }
+
+  // ------------------------------------------------------------ 歌单（0.3.10）
+  function playlistCoverHtml(p, cls, size, seed) {
+    if (p && p.coverUri) return '<span class="cv' + (cls ? ' ' + cls : '') + '"><img loading="lazy" decoding="async" src="' + esc(p.coverUri) + '" alt=""></span>';
+    return coverHtml({}, cls || '', size || 320, (p && p.name) || seed || '歌单');
+  }
+  function playlistCard(p) {
+    return '<button type="button" class="al" data-playlist="' + esc(p.id) + '">'
+      + '<span class="al-wrap">' + playlistCoverHtml(p, '', 320) + '<span class="al-play" aria-hidden="true">' + ICON('play') + '</span></span>'
+      + '<span class="al-t">' + esc(p.name) + '</span>'
+      + '<span class="al-a">' + p.trackCount + ' 首' + (p.description ? ' · ' + esc(p.description) : '') + '</span></button>';
+  }
+  async function loadPlaylists() {
+    document.title = '歌单 - 青柠音乐';
+    const seq = state.navSeq;
+    const hadCache = paintCachedView('playlists');
+    try {
+      const d = await api('/api/v1/playlists');
+      if (seq !== state.navSeq) return;
+      const list = d.list || [];
+      const cnt = $('countPlaylists');
+      if (cnt) cnt.textContent = d.total ? fmtNum(d.total) : '';
+      $('content').innerHTML = '<section class="view" id="view-playlists">'
+        + '<div class="sec-h"><h2>我的歌单</h2><span class="s">共 ' + fmtNum(list.length) + ' 个 · 按最近更新排序</span>'
+        + '<div class="sec-actions"><button type="button" class="btn-primary" data-pl-new>' + ICON('plus') + '<span>新建歌单</span></button></div></div>'
+        + (list.length ? '<div class="album-grid">' + list.map(playlistCard).join('') + '</div>'
+          : emptyHtml('note', '还没有歌单', '点右上角「新建歌单」，再把喜欢的歌加进来。'))
+        + '</section>';
+      $('content').scrollTop = 0;
+      rememberView('playlists');
+    } catch (e) { if (seq === state.navSeq && !hadCache) toast(e.message); }
+  }
+  async function openPlaylist(id) {
+    const seq = ++state.navSeq;
+    try {
+      const d = await api('/api/v1/playlists/' + encodeURIComponent(id));
+      if (seq !== state.navSeq) return;
+      const tracks = d.tracks || [];
+      state.view = 'playlist';
+      state.currentPlaylistId = id;
+      state.viewTracks = tracks;
+      setActiveNav('playlists');
+      document.title = d.name + ' - 青柠音乐';
+      const totalMs = tracks.reduce((n, t) => n + (t.durationMs || 0), 0);
+      const meta = [tracks.length + ' 首', totalMs > 0 ? fmtLong(totalMs) : ''].filter(Boolean).map((x) => '<span>' + esc(x) + '</span>').join('');
+      $('content').innerHTML = '<section class="view" id="view-playlist">'
+        + '<button type="button" class="backpill" id="backBtn">' + ICON('back') + '<span>歌单</span></button>'
+        + '<div class="detail">'
+        + playlistCoverHtml(d, 'detail__cover', 640)
+        + '<div class="detail__info"><p class="detail__eyebrow">歌单</p>'
+        + '<h1 class="detail__title">' + esc(d.name) + '</h1>'
+        + '<p class="detail__sub">' + esc(d.description || '还没有简介') + '</p>'
+        + '<p class="detail__meta">' + meta + '</p>'
+        + '<div class="detail__actions">'
+        + '<button type="button" class="btn-primary" id="plPlayBtn">' + ICON('play') + '<span>播放全部</span></button>'
+        + '<button type="button" class="btn-ghost" data-pl-del>' + ICON('trash') + '<span>删除歌单</span></button>'
+        + '</div></div></div>'
+        + '<div class="tbl-wrap"><div class="sec-h"><h2>曲目</h2><span class="s">共 ' + tracks.length + ' 首 · 点右侧 × 可移出歌单</span></div>'
+        + (tracks.length ? tblHtml(tracks, { plain: true, inPlaylist: true }) : emptyHtml('note', '歌单还是空的', '在歌曲列表右侧点「＋」把歌曲加进来。'))
+        + '</div></section>';
+      $('content').scrollTop = 0;
+      $('backBtn').onclick = () => { setView('playlists'); };
+      $('plPlayBtn').onclick = () => { if (tracks.length) playListAt(tracks, 0); };
+    } catch (e) { toast(e.message); }
+  }
+  async function createPlaylistFlow() {
+    const name = await qnPrompt({
+      eyebrow: '歌单', icon: 'note', title: '新建歌单',
+      lead: '给歌单起个名字，之后可以随时把喜欢的歌加进来。',
+      placeholder: '歌单名称（最多 60 个字符）', hint: '1–60 个字符', minLen: 1, maxLen: 60, confirmText: '创建歌单',
+    });
+    if (name === null) return;
+    try {
+      const d = await api('/api/v1/playlists', { method: 'POST', body: { name } });
+      toast('已创建歌单「' + d.name + '」');
+      await openPlaylist(d.id);
+    } catch (e) { toast(e.message); }
+  }
+  async function openPlaylistPicker(trackId, title) {
+    let list = [];
+    try { list = (await api('/api/v1/playlists')).list || []; } catch (e) { toast(e.message); return; }
+    const scrim = document.createElement('div');
+    scrim.className = 'dlg-scrim';
+    scrim.innerHTML = '<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="qnDlgTitle" tabindex="-1">'
+      + '<div class="dlg__top"><span class="dlg__ico" aria-hidden="true">' + ICON('note') + '</span><div class="dlg__head"><span class="dlg__eyebrow">添加到歌单</span><h2 class="dlg__title" id="qnDlgTitle">' + esc(title || '选择歌单') + '</h2></div></div>'
+      + '<div class="dlg__body scroll"><div class="pl-pick">'
+      + (list.length ? list.map((p) => '<button type="button" class="pl-pick__item" data-pick="' + esc(p.id) + '"><span class="pl-pick__name">' + esc(p.name) + '</span><span class="pl-pick__sub">' + p.trackCount + ' 首</span></button>').join('')
+        : '<p class="dlg-lead">还没有歌单，点下面「新建歌单」创建一个。</p>')
+      + '</div></div><div class="dlg__foot"><button type="button" class="btn-ghost" data-dlg="cancel">取消</button><button type="button" class="btn-primary" data-dlg="new">新建歌单</button></div></div>';
+    document.body.appendChild(scrim);
+    requestAnimationFrame(() => scrim.classList.add('is-open'));
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      scrim.classList.remove('is-open');
+      document.removeEventListener('keydown', onKey, true);
+      setTimeout(() => scrim.remove(), 320);
+    };
+    document.addEventListener('keydown', onKey, true);
+    scrim.addEventListener('click', async (e) => {
+      if (e.target === scrim) { close(); return; }
+      if (e.target.closest('[data-dlg="cancel"]')) { close(); return; }
+      if (e.target.closest('[data-dlg="new"]')) {
+        close();
+        const name = await qnPrompt({
+          eyebrow: '歌单', icon: 'note', title: '新建歌单并添加',
+          lead: '新歌单创建后会自动把这首歌加进去。',
+          placeholder: '歌单名称（最多 60 个字符）', hint: '1–60 个字符', minLen: 1, maxLen: 60, confirmText: '创建并添加',
+        });
+        if (name === null) return;
+        try {
+          const d = await api('/api/v1/playlists', { method: 'POST', body: { name } });
+          await api('/api/v1/playlists/' + encodeURIComponent(d.id) + '/tracks', { method: 'POST', body: { trackId } });
+          toast('已添加到歌单「' + d.name + '」');
+        } catch (err) { toast(err.message); }
+        return;
+      }
+      const pick = e.target.closest('[data-pick]');
+      if (pick) {
+        const pname = (pick.querySelector('.pl-pick__name') || {}).textContent || '';
+        try {
+          await api('/api/v1/playlists/' + encodeURIComponent(pick.dataset.pick) + '/tracks', { method: 'POST', body: { trackId } });
+          toast('已添加到歌单「' + pname + '」');
+          close();
+        } catch (err) { toast(err.message); }
+      }
+    });
+  }
+  async function removeFromPlaylist(plId, trackId) {
+    if (!plId) return;
+    try {
+      await api('/api/v1/playlists/' + encodeURIComponent(plId) + '/tracks/' + encodeURIComponent(trackId), { method: 'DELETE' });
+      toast('已移出歌单');
+      await openPlaylist(plId);
+    } catch (e) { toast(e.message); }
+  }
+  async function deletePlaylistFlow(plId) {
+    if (!plId) return;
+    const ok = await qnDialog({
+      eyebrow: '歌单', icon: 'warn', tone: 'warn', title: '删除这个歌单？',
+      lead: '歌单删除后无法恢复；曲库里的歌曲不受影响。',
+      confirmText: '删除歌单',
+    });
+    if (!ok) return;
+    try {
+      await api('/api/v1/playlists/' + encodeURIComponent(plId), { method: 'DELETE' });
+      toast('已删除歌单');
+      state.currentPlaylistId = '';
+      await setView('playlists');
+    } catch (e) { toast(e.message); }
+  }
+
+  // 修改自己的密码（旧密码 + 新密码；网页内验证，不用原生 prompt）
+  function qnChangePassword() {
+    return new Promise((resolve) => {
+      const scrim = document.createElement('div');
+      scrim.className = 'dlg-scrim';
+      scrim.innerHTML = '<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="qnDlgTitle" tabindex="-1">'
+        + '<div class="dlg__top"><span class="dlg__ico" aria-hidden="true">' + ICON('shield') + '</span>'
+        + '<div class="dlg__head"><span class="dlg__eyebrow">账号安全</span><h2 class="dlg__title" id="qnDlgTitle">修改登录密码</h2></div></div>'
+        + '<div class="dlg__body">'
+        + '<p class="dlg-lead">修改后，这台设备保持登录，其他设备的登录会立即失效。</p>'
+        + '<div class="dlg-field"><div class="dlg-field__box"><input class="dlg-input" id="pwOld" type="password" autocomplete="current-password" placeholder="当前密码" aria-label="当前密码"></div></div>'
+        + '<div class="dlg-field"><div class="dlg-field__box"><input class="dlg-input" id="pwNew" type="password" autocomplete="new-password" placeholder="新密码（6–64 位）" aria-label="新密码"><button type="button" class="dlg-eye" id="pwEye" aria-label="显示密码" aria-pressed="false">' + ICON('eye') + '</button></div></div>'
+        + '<p class="dlg-hint" id="pwHint" role="status">新密码至少 6 位，最多 64 位</p>'
+        + '</div>'
+        + '<div class="dlg__foot"><button type="button" class="btn-ghost" data-dlg="cancel">取消</button><button type="button" class="btn-primary" data-dlg="ok" disabled>保存新密码</button></div></div>';
+      document.body.appendChild(scrim);
+      requestAnimationFrame(() => scrim.classList.add('is-open'));
+      const oldI = scrim.querySelector('#pwOld');
+      const newI = scrim.querySelector('#pwNew');
+      const hint = scrim.querySelector('#pwHint');
+      const okBtn = scrim.querySelector('[data-dlg="ok"]');
+      const cancelBtn = scrim.querySelector('[data-dlg="cancel"]');
+      const eye = scrim.querySelector('#pwEye');
+      let done = false;
+      let busy = false;
+      const close = (val) => {
+        if (done) return;
+        done = true;
+        scrim.classList.remove('is-open');
+        document.removeEventListener('keydown', onKey, true);
+        setTimeout(() => scrim.remove(), 320);
+        resolve(val);
+      };
+      const validate = () => {
+        const n = newI.value.length;
+        if (!oldI.value) { hint.textContent = '请输入当前密码'; hint.classList.add('is-bad'); okBtn.disabled = true; return; }
+        if (n > 0 && n < 6) { hint.textContent = '新密码至少 6 位，还差 ' + (6 - n) + ' 位'; hint.classList.add('is-bad'); okBtn.disabled = true; return; }
+        if (n > 64) { hint.textContent = '新密码最多 64 位'; hint.classList.add('is-bad'); okBtn.disabled = true; return; }
+        if (n >= 6 && oldI.value === newI.value) { hint.textContent = '新密码不能与当前密码相同'; hint.classList.add('is-bad'); okBtn.disabled = true; return; }
+        if (n >= 6) { hint.textContent = '长度符合要求'; hint.classList.remove('is-bad'); okBtn.disabled = false; return; }
+        hint.textContent = '新密码至少 6 位，最多 64 位'; hint.classList.remove('is-bad'); okBtn.disabled = true;
+      };
+      const submit = async () => {
+        if (busy || okBtn.disabled) return;
+        busy = true;
+        okBtn.disabled = true;
+        try {
+          const d = await api('/api/v1/me/password', { method: 'POST', body: { oldPassword: oldI.value, newPassword: newI.value } });
+          toast('密码已修改' + (d.revokedSessions ? '，其他 ' + d.revokedSessions + ' 个设备已退出登录' : ''));
+          close(true);
+        } catch (e) {
+          busy = false;
+          hint.textContent = e.message || '修改失败';
+          hint.classList.add('is-bad');
+          okBtn.disabled = newI.value.length < 6;
+        }
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); close(false); return; }
+        if (e.key === 'Tab') {
+          const list = [oldI, newI, eye, cancelBtn, okBtn];
+          const i = list.indexOf(document.activeElement);
+          e.preventDefault();
+          const next = e.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : (i < 0 || i >= list.length - 1 ? 0 : i + 1);
+          list[next].focus();
+        }
+      };
+      scrim.addEventListener('click', (e) => { if (e.target === scrim) close(false); });
+      cancelBtn.addEventListener('click', () => close(false));
+      okBtn.addEventListener('click', submit);
+      oldI.addEventListener('input', validate);
+      newI.addEventListener('input', validate);
+      [oldI, newI].forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }));
+      eye.addEventListener('click', () => {
+        const show = newI.type === 'password';
+        newI.type = show ? 'text' : 'password';
+        eye.setAttribute('aria-pressed', String(show));
+        eye.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+        eye.innerHTML = ICON(show ? 'eye-off' : 'eye');
+      });
+      document.addEventListener('keydown', onKey, true);
+      requestAnimationFrame(() => oldI.focus());
+    });
   }
 
   // ------------------------------------------------------------ 专辑 / 艺术家 / 详情
@@ -2929,6 +3172,16 @@
       if (album) { openAlbum(album.dataset.album); return; }
       const artist = e.target.closest('[data-artist]');
       if (artist) { openArtist(artist.dataset.artist, artist.dataset.name || ''); return; }
+      const plNew = e.target.closest('[data-pl-new]');
+      if (plNew) { createPlaylistFlow(); return; }
+      const plCard = e.target.closest('[data-playlist]');
+      if (plCard) { openPlaylist(plCard.dataset.playlist); return; }
+      const plAdd = e.target.closest('[data-pl-add]');
+      if (plAdd) { e.stopPropagation(); openPlaylistPicker(plAdd.dataset.plAdd, plAdd.dataset.title || ''); return; }
+      const plRm = e.target.closest('[data-pl-remove]');
+      if (plRm) { e.stopPropagation(); removeFromPlaylist(state.currentPlaylistId, plRm.dataset.plRemove); return; }
+      const plDel = e.target.closest('[data-pl-del]');
+      if (plDel) { deletePlaylistFlow(state.currentPlaylistId); return; }
       const row = e.target.closest('tr.trk');
       if (row) {
         const idx = Number(row.dataset.idx);
@@ -3991,6 +4244,8 @@
       }
     });
 
+    const pwc = $('setPwChange');
+    if (pwc) pwc.addEventListener('click', () => { qnChangePassword(); });
     const so = $('setLogout');
     if (so) so.addEventListener('click', () => logout(false));
     const sc = $('setScan');
@@ -4039,6 +4294,7 @@
       + '<span class="set-profile-role">@' + esc(user.username || '未登录') + ' · ' + esc(role) + ' · 已收藏 ' + fmtNum(favCount) + ' 首</span></div>'
       + '<div class="v"><button type="button" class="set-btn" id="setAvatarPick"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>' + (user.avatar ? '更换头像' : '设置头像') + '</span></button>'
       + (user.avatar ? '<button type="button" class="set-btn" id="setAvatarClear"><span>移除头像</span></button>' : '')
+      + '<button type="button" class="set-btn" id="setPwChange"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>修改密码</span></button>'
       + '<button type="button" class="set-btn" id="setLogout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button></div>'
       + '<input type="file" id="setAvatarFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></div></div>'
       + adminHtml

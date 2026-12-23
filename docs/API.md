@@ -17,7 +17,7 @@
 | 404 | `40400` | 不存在 | 曲目/专辑/艺术家/歌词对象不存在 | 刷新列表，提示 `msg` |
 | 409 | `40900` | 冲突 / 占用 | 小爱音箱正被其他用户占用（`/cast/play`） | 提示占用者昵称，禁用推送按钮 |
 | 416 | —（非信封） | Range 越界 | `Range: bytes=…` 超出文件大小 | 去掉 Range 重新请求整文件 |
-| 429 | `42900` | 请求过于频繁 | 登录失败次数过多（`msg` 含剩余秒数） | 倒计时后重试 |
+| 429 | `42900` | 请求过于频繁 | 登录失败过多（同一用户名 8 次 / 5 分钟，或同一来源 IP 20 次 / 5 分钟）；搜索超过 120 次 / 分钟（均按 IP） | 倒计时后重试（`msg` 含剩余秒数） |
 | 500 | `50000` | 内部错误 | 数据库 / IO 异常 | 提示 `msg`，可稍后重试 |
 | 501 | `50100` | 未实现 / 未启用 | 服务端未启用转码（`/transcode`） | 回退原始流或提示不支持 |
 | 502 | `50200` | 上游错误 | 小米账号 / 小爱云端 / 音箱调用失败 | 提示 `msg`，允许重试 |
@@ -28,6 +28,7 @@
   1. `Authorization: Bearer <token>`
   2. `Cookie: qn_token=<token>`（登录响应自动 `Set-Cookie`，`HttpOnly; SameSite=Lax; Max-Age=1年`）
   3. 查询参数 `?token=<token>`（给 `<audio>`/`<img>` 等不能带头部的场景）
+- **媒体短效令牌（0.3.10）**：`POST /api/v1/media/token` 签发 `m1.<userId>.<exp>.<sig>`（默认 6 小时，60 秒 ~ 7 天可调）；可直接用作 `?token=` 或 `Authorization: Bearer` 访问 `stream / transcode / cover / lyrics`，到期自动失效，**不能访问其他接口**（返回 401）。会话 token 仍可照常放在 `?token=` 里。
 - 二进制接口（`stream` / `transcode` / `cover`）成功时直接返回字节流，不套信封；失败仍是 JSON 信封。
 - 媒体路径返回**相对路径**（如 `/api/v1/stream/<id>`）；客户端自行拼上服务端 base。
 
@@ -40,9 +41,10 @@
 | GET | `/api/v1/tls/status` | 登录 | HTTPS 状态 → `{ enabled, certPath, keyPath, certExists, keyExists }` |
 | PUT | `/api/v1/tls` | 管理员 | body `{ cert: "<PEM 证书链>", key: "<PEM 私钥>" }`：校验证书与私钥匹配后写入 data 目录 `cert.pem` / `key.pem` 并立即启用 HTTPS（热生效，无需重启）→ `{ enabled: true }`；内容无效 400 |
 | DELETE | `/api/v1/tls` | 管理员 | 关闭 HTTPS 并删除保存的证书与私钥 → `{ enabled: false }`（仅提供 HTTP） |
-| POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, displayName, avatar, isAdmin, isOwner } }` + `Set-Cookie: qn_token` |
+| POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, displayName, avatar, isAdmin, isOwner } }` + `Set-Cookie: qn_token`。失败限流：同一用户名 5 分钟内 8 次；同一来源 IP 5 分钟内 20 次（超限 429 `42900`） |
 | POST | `/api/v1/auth/logout` | 删除当前 token 会话并清 Cookie |
 | GET | `/api/v1/me` | `{ user: {...}, favoriteCount }` |
+| POST | `/api/v1/me/password` | **登录（0.3.10）**。用户自助修改密码：body `{ oldPassword, newPassword }`（新密码 6–64 位、不能与旧密码相同）→ `{ ok: true, revokedSessions }`。旧密码错误 / 校验不过 400；成功后该账号**其他会话全部失效**（当前会话保留） |
 | POST | `/api/v1/me/profile` | 登录 | 改自己的资料：body `{ displayName?, avatar? }`。`displayName` 最多 24 字符（空串=显示用户名）；`avatar` 为前端裁成 160×160 后的 `data:image/(png\|jpeg\|webp);base64,...`（≤ 约 300KB，空串=用昵称首字渐变头像）→ `{ user }` |
 | GET | `/api/v1/users` | 管理员 | 账号列表（最高权限管理员排第一）→ `{ users: [{ id, username, displayName, avatar, isAdmin, isOwner, createdAt, favoriteCount, playCount, lastSeenAt }], total }`（非管理员 403）。`isOwner=true` 的账号是最早创建的最高权限管理员 |
 | POST | `/api/v1/users` | 管理员 | 新增账号：body `{ username, password, displayName?, isAdmin? }`；用户名 2–24 位无空格/特殊符号、唯一；密码 6–64 位 → `{ user }`。`isAdmin=true` 只有最高权限管理员可传（其他人 403） |
@@ -118,6 +120,28 @@
 | GET | `/api/v1/history` | `limit`(50) → `{ list: Track[] }` 按最近播放去重排序 |
 | POST | `/api/v1/history/{trackId}` | 记录一次播放 |
 
+## 4.1 歌单 / 播放进度 / 推荐（0.3.10）
+
+全部需要登录，**按账号隔离**；他人的歌单 / 进度一律 404 或不可见。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/playlists` | 我的歌单列表（按 `updatedAt` 倒序）→ `{ total, list: Playlist[] }`；`Playlist = { id, name, description, trackCount, coverTrackId, coverUri, createdAt, updatedAt }`（`coverUri` 取歌单第一首有封面的歌，没有为 `null`） |
+| POST | `/api/v1/playlists` | 新建：body `{ name, description? }`；名称 1–60 字（去首尾空白、不能含控制字符）、简介 ≤200 字；每个账号最多 200 个 → `Playlist`（`trackCount: 0`） |
+| GET | `/api/v1/playlists/{id}` | 歌单详情 → `Playlist` + `tracks: Track[]`（按 `position` 顺序，隐藏已缺失文件，`isFavorite` 按当前账号标记） |
+| PUT | `/api/v1/playlists/{id}` | 改歌单：body `{ name?, description? }`（至少传一个，否则 400）→ `Playlist` |
+| DELETE | `/api/v1/playlists/{id}` | 删除歌单（同时清掉歌单内曲目）→ `{ deleted: id }` |
+| POST | `/api/v1/playlists/{id}/tracks` | 加歌：body `{ trackId }` 或 `{ trackIds: [...] }`（去重保持顺序，一次最多 500 首；不存在的曲目 404）；追加到末尾，已在歌单里的静默忽略 → `{ playlist: Playlist, added }` |
+| DELETE | `/api/v1/playlists/{id}/tracks/{trackId}` | 移出歌单（幂等）→ `{ playlist, removed }` |
+| PUT | `/api/v1/playlists/{id}/tracks/order` | 重排：body `{ trackIds: [...] }`，必须恰好是歌单内全部曲目且不重复（否则 400）→ `Playlist` |
+| GET | `/api/v1/progress` | 最近播放进度（按 `updatedAt` 倒序，`limit` 默认 30、1–100）→ `{ total, list: [{ track: Track, positionMs, durationMs, updatedAt }] }`（各端「继续聆听」用） |
+| GET | `/api/v1/progress/{trackId}` | 单曲进度 → `{ trackId, positionMs, durationMs, updatedAt }`（无记录时 `positionMs=0, updatedAt=0`，`durationMs` 为曲目时长） |
+| PUT | `/api/v1/progress/{trackId}` | 上报进度：body `{ positionMs, durationMs?, updatedAt? }`（`updatedAt` 为客户端记录的 Unix 秒，可省略 = 服务端当前时间；比服务端已有记录旧则忽略本次写入——后写胜出；`positionMs` 钳制在 `[0, 曲目时长]`；每账号只保留最近 300 条）→ 返回当前生效的 `{ trackId, positionMs, durationMs, updatedAt }` |
+| GET | `/api/v1/recommend` | 推荐（`limit` 默认 30、最大 100）→ `{ list: Track[], total, algorithm: "affinity-v1" }`。综合收藏 / 播放历史（按 72 小时半衰期衰减）/ 全库播放热度的歌手·流派·专辑亲和度打分；最近 2 小时听过的强降权，同一歌手最多 2 首，每天稳定的轻微随机抖动；冷启动（无收藏 / 历史）按全库热度推荐 |
+| POST | `/api/v1/media/token` | 签发媒体短效令牌：body `{ ttl? }`（秒，默认 21600，钳制 60–604800）→ `{ token, expiresAt, ttl }`；令牌 `m1.<userId>.<exp>.<sig>` 只能访问 `stream / transcode / cover / lyrics`，过期或签名不符 401 |
+
+`GET /api/v1/search` 另有限流：同一来源 IP 60 秒内最多 120 次，超限返回 429 `42900`（`msg` 含剩余秒数）。
+
 ## 5. 曲库任务
 
 | 方法 | 路径 | 权限 | 说明 |
@@ -183,7 +207,6 @@
 ## 7. 尚未实现（明确边界）
 
 - HLS 转码会话（`heartbeat`/`quit`）；当前先走 progressive。
-- 歌单 CRUD、用户自助改密、播放进度跨端同步、推荐算法接口（当前客户端本地 For You 可继续用客户端数据；后续可下沉到服务端）。
 - 搜索：已支持中文子串、拼音全拼、首字母（0.3.6）；暂不做模糊纠错 / 同音字纠错 / FTS5 分词排序。
 - `clients.json` 目前由管理员手动维护（服务端只读不写）；后续可加管理接口或从 GitHub Release 自动同步。
 

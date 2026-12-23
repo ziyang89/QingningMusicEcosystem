@@ -139,6 +139,35 @@ CREATE TABLE IF NOT EXISTS track_plays (
   track_id TEXT PRIMARY KEY,
   plays INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS playlists (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+  playlist_id TEXT NOT NULL,
+  track_id TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY (playlist_id, track_id)
+);
+CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pl ON playlist_tracks(playlist_id, position, added_at);
+
+CREATE TABLE IF NOT EXISTS play_progress (
+  user_id TEXT NOT NULL,
+  track_id TEXT NOT NULL,
+  position_ms INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, track_id)
+);
+CREATE INDEX IF NOT EXISTS idx_progress_user ON play_progress(user_id, updated_at DESC);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
@@ -202,6 +231,11 @@ fn migrate(conn: &Connection) {
     if ver < 4 {
         backfill_pinyin(conn);
         let _ = conn.execute_batch("PRAGMA user_version = 4;");
+    }
+    // v5（0.3.10）：歌单 / 播放进度 / 推荐（新表由 SCHEMA 的 CREATE TABLE IF NOT EXISTS 创建，这里只更新版本标记）
+    let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+    if ver < 5 {
+        let _ = conn.execute_batch("PRAGMA user_version = 5;");
     }
 }
 
@@ -418,7 +452,7 @@ mod tests {
             .unwrap();
         assert_eq!((tp.as_str(), ap.as_str(), alp.as_str()), ("qingtian qt", "zhoujielun zjl", "yehuimei yhm"));
         assert_eq!((np.as_str(), anp.as_str(), aap.as_str()), ("zhoujielun zjl", "yehuimei yhm", "zhoujielun zjl"));
-        assert_eq!(ver, 4);
+        assert_eq!(ver, 5);
         drop(db);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("db-wal"));

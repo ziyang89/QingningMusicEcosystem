@@ -1,6 +1,6 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-21 · 适用版本：服务端 0.3.6 起
+> 更新：2026-12-23 · 适用版本：服务端 0.3.10 起
 > 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态：
 > 先让现成的 TV / 平板 / 车机三端连上新服务端并功能对齐，再用 **Rust 核心 + Kotlin 界面**重做三端，
 > 最后补齐手机端与 Windows 端。
@@ -89,10 +89,10 @@
 
 **P1（体验增强，可与 M2 并行）**
 
-5. **歌单**：`GET/POST/PUT/DELETE /api/v1/playlists`、`/playlists/{id}/tracks`（按账号隔离，含「稍后播放」队列）。
-6. **播放进度同步**：`PUT /api/v1/progress/{trackId}`（positionMs、updatedAt）+ `GET /api/v1/progress`（最近 N 首），支持跨端续播；客户端本地仍优先。
-7. **推荐接口（可选）**：`GET /api/v1/recommend?limit=30`（按收藏 + 播放次数 + 时间衰减），客户端离线时仍用本地算法兜底。
-8. **用户自助改密**：`POST /api/v1/me/password`（旧密码 + 新密码）。
+5. ✅ **歌单**（0.3.10）：`GET/POST/PUT/DELETE /api/v1/playlists`、`GET/PUT/DELETE /api/v1/playlists/{id}`、`POST /api/v1/playlists/{id}/tracks`、`DELETE …/tracks/{trackId}`、`PUT …/tracks/order`（按账号隔离）；网页端新增「歌单」视图与「＋ 添加到歌单」弹窗。
+6. ✅ **播放进度同步**（0.3.10）：`PUT/GET /api/v1/progress/{trackId}`（positionMs 钳制、updatedAt 后写胜出）+ `GET /api/v1/progress?limit=`（最近 N 首带完整 Track）；客户端本地仍优先（客户端接入见 M4/M6）。
+7. ✅ **推荐接口**（0.3.10）：`GET /api/v1/recommend?limit=30`（`affinity-v1`：收藏 + 播放次数 + 72h 半衰期衰减 + 全库热度 + 同歌手限 2 首），客户端离线时仍用本地算法兜底。
+8. ✅ **用户自助改密**（0.3.10）：`POST /api/v1/me/password`（旧密码 + 新密码，成功后其他会话失效）；网页「设置 → 账号 → 修改密码」弹窗。
 
 **P2（运维与安全）**
 

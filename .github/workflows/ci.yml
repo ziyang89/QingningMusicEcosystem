@@ -45,6 +45,9 @@ jobs:
       - name: 回归 — 外网访问开关（默认关闭只监听局域网 / 开关即时切换 / 持久化 / 权限）
         run: python3 scripts/external_access_test.py --bin server/target/release/qingning-music
 
+      - name: 回归 — 歌单 / 播放进度 / 自助改密 / 推荐 / 媒体令牌 / 限流（0.3.10）
+        run: python3 scripts/social_test.py --bin server/target/release/qingning-music
+
       - name: 回归 — 账号与权限（自带服务端）
         run: python3 scripts/accounts_test.py
 

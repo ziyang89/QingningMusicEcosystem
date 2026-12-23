@@ -4,6 +4,7 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap};
 use rusqlite::OptionalExtension;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::AppError;
@@ -92,6 +93,74 @@ pub fn prune_sessions(state: &AppState, user_id: &str) {
     });
 }
 
+/// 真实对端 IP（由连接层注入的 x-qn-peer；客户端伪造的同名头已在连接层清掉）。取不到时返回 "unknown"。
+pub fn client_ip(headers: &HeaderMap) -> String {
+    headers
+        .get("x-qn-peer")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+// ---------------------------------------------------------------- 媒体短效令牌（?token= 用）
+
+/// 媒体短效令牌：`m1.<userId>.<exp>.<sig>`，sig = hex(sha256("qn-media-v1:<userId>:<exp>:<secret>"))
+/// 只能访问媒体接口（stream / transcode / cover / lyrics），到期自动失效；会话 token 仍可照常放在 ?token= 里使用。
+pub fn media_sign(secret: &str, user_id: &str, exp: i64) -> String {
+    let mut h = Sha256::new();
+    h.update(format!("qn-media-v1:{user_id}:{exp}:{secret}").as_bytes());
+    hex::encode(h.finalize())
+}
+
+pub fn new_media_token(secret: &str, user_id: &str, exp: i64) -> String {
+    format!("m1.{}.{}.{}", user_id, exp, media_sign(secret, user_id, exp))
+}
+
+fn is_hex_str(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// 校验媒体短效令牌：返回 user_id；格式不对 / 过期 / 签名不符返回 None
+pub fn verify_media_token(secret: &str, token: &str) -> Option<String> {
+    let mut it = token.split('.');
+    if it.next()? != "m1" {
+        return None;
+    }
+    let uid = it.next()?;
+    let exp_s = it.next()?;
+    let sig = it.next()?;
+    if it.next().is_some() || !is_hex_str(uid) || uid.len() > 64 || sig.len() != 64 || !is_hex_str(sig) {
+        return None;
+    }
+    let exp: i64 = exp_s.parse().ok()?;
+    if exp <= now_secs() {
+        return None;
+    }
+    let expect = media_sign(secret, uid, exp);
+    // 定长十六进制签名逐字节比较（避免提前返回泄露前缀信息）
+    let (a, b) = (sig.as_bytes(), expect.as_bytes());
+    if a.len() != b.len() {
+        return None;
+    }
+    let mut diff = 0u8;
+    for i in 0..a.len() {
+        diff |= a[i] ^ b[i];
+    }
+    if diff != 0 {
+        return None;
+    }
+    Some(uid.to_string())
+}
+
+/// 媒体令牌只允许访问这些路径前缀
+fn is_media_path(path: &str) -> bool {
+    path.starts_with("/api/v1/stream/")
+        || path.starts_with("/api/v1/transcode/")
+        || path.starts_with("/api/v1/cover/")
+        || path.starts_with("/api/v1/lyrics/")
+}
+
 /// 已登录用户（支持 Authorization: Bearer、Cookie qn_token、?token= 三种方式）
 pub struct AuthUser {
     pub user_id: String,
@@ -106,6 +175,21 @@ impl FromRequestParts<AppState> for AuthUser {
         let qt = query_token(parts);
         let token = token_from_headers(&parts.headers, qt.as_deref())
             .ok_or_else(|| AppError::unauthorized("未登录"))?;
+        // 媒体短效令牌（m1.…）：只放行媒体接口，不查会话表、不续期
+        if token.starts_with("m1.") {
+            if !is_media_path(parts.uri.path()) {
+                return Err(AppError::unauthorized("该令牌仅用于媒体访问"));
+            }
+            let uid = verify_media_token(&state.media_secret, &token).ok_or_else(|| AppError::unauthorized("媒体令牌无效或已过期"))?;
+            let uname: Option<String> = state
+                .db
+                .call(|c| c.query_row("SELECT username FROM users WHERE id = ?1", [&uid], |r| r.get(0)).optional())
+                .map_err(AppError::from)?;
+            let Some(username) = uname else {
+                return Err(AppError::unauthorized("媒体令牌无效或已过期"));
+            };
+            return Ok(AuthUser { user_id: uid, username, is_admin: false });
+        }
         let row = state
             .db
             .call(|c| {
@@ -148,5 +232,34 @@ impl FromRequestParts<AppState> for AdminUser {
             return Err(AppError::forbidden("需要管理员权限"));
         }
         Ok(AdminUser(u))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_token_sign_verify_and_expiry() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let exp = now_secs() + 600;
+        let t = new_media_token(secret, "abc123", exp);
+        assert!(t.starts_with("m1.abc123."));
+        assert_eq!(verify_media_token(secret, &t).as_deref(), Some("abc123"));
+        // 密钥不同 / 篡改用户 / 篡改过期时间 → 拒绝
+        assert!(verify_media_token("ffffffffffffffffffffffffffffffff", &t).is_none());
+        assert!(verify_media_token(secret, &t.replacen("abc123", "abc124", 1)).is_none());
+        let mut bad = t.clone().into_bytes();
+        let last = bad.len() - 1;
+        bad[last] = if bad[last] == b'0' { b'1' } else { b'0' };
+        assert!(verify_media_token(secret, &String::from_utf8(bad).unwrap()).is_none());
+        // 过期 → 拒绝
+        let expired = new_media_token(secret, "abc", now_secs() - 5);
+        assert!(verify_media_token(secret, &expired).is_none());
+        // 畸形 / 非媒体令牌 → 拒绝
+        assert!(verify_media_token(secret, "m1.abc.9999999999999.deadbeef").is_none());
+        assert!(verify_media_token(secret, "plain-session-token").is_none());
+        assert!(verify_media_token(secret, &new_media_token(secret, "../x", exp)).is_none());
+        assert!(verify_media_token(secret, &format!("{}.extra", t)).is_none());
     }
 }

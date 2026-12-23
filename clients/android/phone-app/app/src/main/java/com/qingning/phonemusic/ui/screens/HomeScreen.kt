@@ -1,6 +1,10 @@
 package com.qingning.phonemusic.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,7 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +75,12 @@ import java.util.Calendar
  */
 @Composable
 fun HomeScreen(vm: PhoneViewModel) {
+    // 「继续聆听」卡限时 20 秒：进入首页开始计时，到时自动隐藏（离开首页再回来重新计时）
+    var resumeHidden by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(20_000L)
+        resumeHidden = true
+    }
     val recent = remember(vm.tracks) { vm.recentTracks }
     val favList = remember(vm.tracks, vm.favorites) { vm.favoriteTracks }
     val rec = vm.recommended
@@ -146,10 +158,18 @@ fun HomeScreen(vm: PhoneViewModel) {
             }
         }
 
-        // 跨端续播：服务端有一条未听完的进度 → 「继续聆听」卡（点按从上次听到的位置接着播）
+        // 跨端续播：服务端有一条未听完的进度 → 「继续聆听」卡（点按从上次听到的位置接着播）；显示 20 秒后自动隐藏
         vm.resumeEntry?.let { entry ->
             item(key = "resume-${entry.track.id}") {
-                ResumeCard(vm, entry)
+                AnimatedVisibility(
+                    visible = !resumeHidden,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(180)),
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "resumeCard",
+                ) {
+                    ResumeCard(vm, entry)
+                }
             }
         }
 

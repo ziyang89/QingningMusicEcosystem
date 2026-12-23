@@ -217,7 +217,7 @@ QingningMusicEcosystem/
 - **Windows 端（M5）**：播放页 / 迷你播放条 / 托盘菜单入口 + 弹层；`qn-core` 提供同一组 `cast_*` 封装（Rust），界面复用同一套交互。
 - **服务端**：绑定小米账号与选择音箱仍在网页端「设置 → 小爱音箱」完成（管理操作仅管理员）；客户端只做推送与控制（占用锁 `/cast/status`、实时 `/cast/live`、`/cast/play|pause|resume|stop`）。
 
-### M4 手机端（5–8 天）——已完成初版（2026-12-22，phone-app 1.0.0 → 1.1.0）
+### M4 手机端（5–8 天）——已完成初版（2026-12-22，phone-app 1.0.0 → 1.1.1）
 
 - [x] 竖屏 Compose 客户端 `phone-app`（包名 `com.qingning.phonemusic`，versionCode 1 / versionName 1.0.0，产物 `dist/FnMusicPhone-1.0.0-release.apk`）：底部导航（首页 / 音乐库 / 搜索 / 我的）+ 迷你播放条 + 全屏播放页（旋转光盘封面、滚动歌词预览、队列弹层、音质 / 音效 / 歌曲信息弹层）；独立歌词页、队列底部弹层。
 - [x] 连接：手输地址 + 账号密码；**扫描局域网服务器**（`qn-client UdpDiscovery`，UDP 58309；结果有 IPv4 时只列 IPv4、局域网优先，点选填入）；预填上次保存的地址/账号。
@@ -234,13 +234,15 @@ QingningMusicEcosystem/
 - [x] 1.0.6 半卡封面点缀（2026-12-23 凌晨真机实测）：新增 `MiniCover`（圆角 16dp + 细白边 + 柔投影）；「TOP歌曲」右上角出血倾斜一张最常播放歌曲封面（68dp、顺时针 12°）；「漫游」右上角扇形散开三张随机封面（54/54/58dp、-16°/14°/-4°，`remember(vm.tracks) { shuffled().take(3) }`），卡片保留图标圆 + 标题/副标题居中。产物 `dist/FnMusicPhone-1.0.6-release.apk`（versionCode 7，同证书）。
 - [x] 真手机装包验收：Redmi Note 12 Turbo（Android 15）已装 1.0.1，真实 NAS（donggua 3594 首）实测首页/播放页/歌词页/流转均通过；USB 连接不稳、微信输入法偶发卡死（强停后可恢复）、密码框会切小米安全输入法（安全窗口截屏全黑属正常）。
 - [x] 1.0.7 半卡改为整卡三封面扇形叠放（2026-12-23 凌晨真机实测）：`HalfTile` 去掉图标圆与副标题提示（「最常播放」「随机播放」），卡面由三张 `MiniCover` 铺满——左后/右后各 122dp 旋转 -16°/16° 出血，中间 128dp 旋转 -2° 压前；底部 78% 渐变压暗 + 左下白字标题（16sp）。TOP歌曲取最常播放前 3 首封面（不足用曲库补齐），漫游取随机 3 张。产物 `dist/FnMusicPhone-1.0.7-release.apk`（versionCode 8，同证书）。
-- [x] 1.0.8 播放页/歌词页过渡动画（2026-12-23 凌晨真机实测）：`AppRoot` 的播放层由单个 `AnimatedContent`（淡入淡出 + 歌词/播放共用层）改为两层独立 `AnimatedVisibility` 纵向层叠——播放页在 `overlay ∈ {Player, PlayerQueue, Lyrics}` 时保持挂载（不销毁、不淡出），歌词页叠在其上；打开播放页/歌词页 = 自底部 `slideInVertically` 320ms `FnMotion.EaseEmphasized`，收起 = `slideOutVertically` 280/300ms `FnMotion.EaseEmphasizedIn`；全程不做透明度渐变、两层都是不透明整页，播放页↔歌词页切换不再透出主界面，返回时歌词页滑下露出底下的播放页。截图过渡中间帧 `shots/phone-108-lyrics-mid.png`、`phone-108-back-mid.png`。产物 `dist/FnMusicPhone-1.0.8-release.apk`（versionCode 9，同证书）。- [x] 1.1.0 服务端 0.3.10 新能力接入（2026-12-23 晚真机实测，Redmi Note 12 Turbo / 真实 NAS donggua）：
+- [x] 1.0.8 播放页/歌词页过渡动画（2026-12-23 凌晨真机实测）：`AppRoot` 的播放层由单个 `AnimatedContent`（淡入淡出 + 歌词/播放共用层）改为两层独立 `AnimatedVisibility` 纵向层叠——播放页在 `overlay ∈ {Player, PlayerQueue, Lyrics}` 时保持挂载（不销毁、不淡出），歌词页叠在其上；打开播放页/歌词页 = 自底部 `slideInVertically` 320ms `FnMotion.EaseEmphasized`，收起 = `slideOutVertically` 280/300ms `FnMotion.EaseEmphasizedIn`；全程不做透明度渐变、两层都是不透明整页，播放页↔歌词页切换不再透出主界面，返回时歌词页滑下露出底下的播放页。截图过渡中间帧 `shots/phone-108-lyrics-mid.png`、`phone-108-back-mid.png`。产物 `dist/FnMusicPhone-1.0.8-release.apk`（versionCode 9，同证书）。
+- [x] 1.1.0 服务端 0.3.10 新能力接入（2026-12-23 晚真机实测，Redmi Note 12 Turbo / 真实 NAS donggua）：
   - `qn-client` 新增 `Playlist / PlaylistDetail / PlayProgressItem / ProgressEntry` 模型与 `QnBackend` 方法：`playlists / playlist / createPlaylist / updatePlaylist / deletePlaylist / addPlaylistTracks / removePlaylistTrack / reorderPlaylistTracks / progressList / putProgress / changePassword`（MockWebServer 单测 +1，共 50 项全过）。
   - 歌单：音乐库分类胶囊新增「歌单」→ `PlaylistsPane`（两列封面网格、我的歌单数、新建歌单网页内输入弹窗 `PhoneInputDialog`）；歌曲行（首页最近添加 / 音乐库 / 搜索）新增「＋」打开 `PlaylistPickerSheet` 底部弹层（我的歌单列表点即添加、底部「新建歌单并添加」）；`PlaylistDetailPane` 歌单详情（返回、封面/名称/曲目数/总时长、播放全部、删除歌单 `PhoneConfirmDialog` 确认、曲目行右侧 × 移出歌单）；返回键依次关弹层 → 关歌单详情 → 回首页。
   - 跨端续播：首页推荐区下方「继续聆听」卡（取服务端 `/progress` 最近一条 ≥5s 且离结尾 >8s、非正在播放曲；显示封面、上次听到 m:ss / 总时长、细进度条与播放圆钮），点按从记录位置接着播（`continuePlayback`，流转中先停音箱）；进度每 5s 落盘时 `PUT /progress/{trackId}`（节流）并在切歌 / 暂停 / 拖动时立即上报。
   - 自助改密：「我的」页账号卡新增「修改密码」行 → `PhoneChangePasswordDialog`（当前密码 / 新密码双玻璃输入框、自动聚焦、新密码 6–64 位即时校验「还差 N 位」与同旧密码校验、眼睛切换明文、错误显示在提示行、成功关闭并 toast 其他设备退出数）。
   - 搜索：纯空白 query 不再出现「找到 0 首」与空列表，按 `trim()` 后为空仍显示「按歌手浏览」；匹配与空态文案使用 trim 后的词。
   - 真机实测：新建歌单 → 加 2 首（封面自动取第一首）→ 详情（播放全部致迷你条切曲 / × 移出 1 首 / 删除歌单确认 → 空态）→「新建歌单并添加」→ 列表 1 首 → 删除清空；NAS 写入「想你」60s 进度 → 冷重启首页显示「继续聆听 · 上次听到 1:00 / 4:59」→ 点卡片后播放页 1:13 继续播；修改密码弹窗（旧密 abc / 新密 abc → 红字「新密码至少 6 位，还差 3 位」、保存禁用、眼睛切明文）；搜索两个空格仍显示「按歌手浏览」、「love」找到 72 首。截图 `shots/phone-110-*.png`。产物 `dist/FnMusicPhone-1.1.0-release.apk`（versionCode 10，同证书）。
+- [x] 1.1.1 「继续聆听」卡限时 20 秒（2026-12-23 晚真机实测）：`HomeScreen` 新增 `resumeHidden` 状态 + `LaunchedEffect(Unit) { delay(20_000L); resumeHidden = true }`，首页进入即开始计时，到时卡片经 `AnimatedVisibility(fadeOut(tween(180)))` 淡出隐藏（离开首页再回来重新计时）；冷启动截屏 5.2s / 9.0s / 14.2s / 20.1s 卡片仍在、25.0s 已隐去（第二次冷启动 21.4s 已隐，取决于进首页耗时）；冷启动快照恢复为当前播放曲时按既有规则排除「正在播的那首」，卡片顺延显示下一条未听完进度（「突然好想你」1:00 / 4:25）。截图 `shots/phone-111-resume-show.png`、`phone-111-resume-hidden.png`。产物 `dist/FnMusicPhone-1.1.1-release.apk`（versionCode 11，同证书）。
 
 ### M5 Windows 端
 （8–12 天）

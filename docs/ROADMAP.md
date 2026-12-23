@@ -1,6 +1,6 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-23 · 适用版本：服务端 0.3.10 起
+> 更新：2026-12-23 · 适用版本：服务端 0.3.11 起
 > 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态：
 > 先让现成的 TV / 平板 / 车机三端连上新服务端并功能对齐，再用 **Rust 核心 + Kotlin 界面**重做三端，
 > 最后补齐手机端与 Windows 端。
@@ -77,6 +77,8 @@
 - [ ] Release 规范：服务端 `server-vX.Y.Z`（附 `.fpk`）、Android `android-vX.Y.Z`（附 APK）、Windows `windows-vX.Y.Z`（附 MSI）；`releases/latest` 仅用于服务端更新检查，客户端更新走各自 tag。
 
 ### M1 服务端补齐（3–5 天）
+
+> **0.3.11 网页端「连接手机」二维码（2026-12-23 晚）**：设置页新增「连接手机」卡片（所有登录用户可见，紧跟「账号」卡片之后），内置 qrcode-generator 1.4.4（MIT，`web/qrcode.js`，经 `/qrcode.js` 路由内嵌提供）把 `qingning://connect?url=<服务器地址>&name=<服务端名称>` 画成单一 path 的自适应 SVG 二维码（深色模块 `#15121A` 压白底圆角卡片）；地址候选顺序：https 下的当前地址 → 局域网网卡（有 IPv4 时只列 IPv4，不列公网 IPv6 长地址）→ 当前地址 → 公网地址，多地址时显示胶囊切换二维码与文本，附「复制地址」（剪贴板 API + 旧浏览器回退）；二维码只含服务器地址与服务端显示名，不含账号密码。`/api/v1/network` 无 code/data 包装，前端直接 `fetch` 取 `endpoints / name / tls`。Web UI 测试 `tools/web_qr_ui.mjs` 12/12（1440 桌面 + 390 移动：卡片位置、文案、SVG 136×136、白底、payload、复制进剪贴板、SVG path 与 node 端独立生成逐字符一致、无原生 dialog、无横向溢出）。截图 `shots/web-qr-desktop.png`、`shots/web-qr-mobile.png`。产物 `dist/com.qingning.music_0.3.11_x86.fpk`。
 
 > **0.3.10 真机快速验收（2026-12-23 晚，NAS donggua）**：`/api/v1/health` 版本 0.3.10、设置页显示「青柠音乐服务端 0.3.10」，老库升级自动建表正常（3594 首曲库保留）。用临时账号（验完已删）跑通 62 项：歌单 API（建/改名/加 3 首/重复忽略/重排/缺曲重排 400/移出/列表/删除、跨账号 404 隔离）、播放进度（后写胜出、钳制到时长、列表带完整曲目、按账号隔离）、推荐（`affinity-v1` 5 首不重复）、媒体短效令牌（`m1.` 流/封面 200、访问非媒体接口 401、篡改 401）、自助改密（旧密错/同密 400、成功后当前会话有效 + 其他会话 401、旧密码登录失败、新密码可登）；真实页面 UI：侧栏「歌单」、新建歌单网页弹窗（聚焦/禁用/确认）、曲库点＋打开选择弹窗（可新建并添加）、歌单卡片与详情（2 首 / 播放全部 / 移出）、删除歌单为网页内 alertdialog、修改密码弹窗（双输入/眼睛/即时「还差 3 位」提示/Esc 取消），全程无原生 dialog。注：验收时发现 NAS 的 `externalAccess` 为 **开启**（公网 IPv6 直连 200、域名 `nas.zhutihome.cn:58300` 200；`customPublicUrl` 等配置未丢，应为手动开启），验收未改动该开关。脚本 `tools/nas_accept_0310.mjs`，截图 `shots/nas-pl-{empty,new-dialog,picker,list,detail}.png`、`nas-pw-change.png`、`nas-settings-0310.png`。
 
@@ -217,11 +219,11 @@ QingningMusicEcosystem/
 - **Windows 端（M5）**：播放页 / 迷你播放条 / 托盘菜单入口 + 弹层；`qn-core` 提供同一组 `cast_*` 封装（Rust），界面复用同一套交互。
 - **服务端**：绑定小米账号与选择音箱仍在网页端「设置 → 小爱音箱」完成（管理操作仅管理员）；客户端只做推送与控制（占用锁 `/cast/status`、实时 `/cast/live`、`/cast/play|pause|resume|stop`）。
 
-### M4 手机端（5–8 天）——已完成初版（2026-12-22，phone-app 1.0.0 → 1.1.1）
+### M4 手机端（5–8 天）——已完成初版（2026-12-22，phone-app 1.0.0 → 1.1.2）
 
 - [x] 竖屏 Compose 客户端 `phone-app`（包名 `com.qingning.phonemusic`，versionCode 1 / versionName 1.0.0，产物 `dist/FnMusicPhone-1.0.0-release.apk`）：底部导航（首页 / 音乐库 / 搜索 / 我的）+ 迷你播放条 + 全屏播放页（旋转光盘封面、滚动歌词预览、队列弹层、音质 / 音效 / 歌曲信息弹层）；独立歌词页、队列底部弹层。
 - [x] 连接：手输地址 + 账号密码；**扫描局域网服务器**（`qn-client UdpDiscovery`，UDP 58309；结果有 IPv4 时只列 IPv4、局域网优先，点选填入）；预填上次保存的地址/账号。
-- [ ] 扫码连接（扫 Web 端/桌面端展示的连接二维码）：**待做** —— 当前 Web 端没有面向客户端的「连接二维码」入口，且扫码相机依赖（CameraX 等）本地 Gradle 缓存未备；后续先定二维码载体（Web 设置页/连接页展示 `http://ip:58300` 二维码）再接。
+- [x] 扫码连接（1.1.2，2026-12-23 晚真机实测）：连接页二级入口一排两枚胶囊「扫码连接」（二维码图标）与「扫描局域网服务器」；点「扫码连接」→ 全屏 `QrScanOverlay`（CameraX 1.3.4 后置相机预览铺满 + `ImageAnalysis` 取 Y 平面亮度 → `qn-client` `QrDecoder`（ZXing core 3.5.3，110ms 节流、普通解不出再试反色）→ `QrConnect.parse`）：顶部关闭 + 「扫码连接 / 对准服务端页面上的连接二维码」，中间 256dp 四角括线取景框 + 四周压暗遮罩，框下提示「把二维码放进框内… / 二维码在电脑或平板浏览器：青柠音乐 → 设置 → 连接手机」，底部手电筒开关（`cameraControl.enableTorch`，开启变薄荷色「手电筒已开」）；识别 `qingning://connect?url=…&name=…` 成功 → 关闭取景页、把地址填进「服务器地址」并提示「已扫码填入 <地址>（<服务端名>），填写账号和密码后点「连接」」；扫到非青柠音乐二维码只提示「这不是青柠音乐的连接二维码」2.4 秒继续扫；也兼容纯地址二维码（`http(s)://host:port` / `host:port`，只取 origin）。权限：首次自动请求 `CAMERA`，拒绝后显示「需要相机权限才能扫码」引导（「允许使用相机」/「返回」，已永久拒绝则跳应用详情页）；无相机硬件声明为非必需。`qn-client` 新增 `QrConnect`（encode / parse / normalizeUrl）与 `QrDecoder`（decodeLuma 含反色），`QrConnectTest` 10 项单测（含真实 QR 编码→亮度帧解码、Round-trip、IPv6、恶意内容拒绝）。真机（Redmi Note 12 Turbo / Android 15）实测：连接页入口 → 系统权限弹窗「拒绝」→ 被拒引导页 → 「允许使用相机」→「仅在使用中允许」→ 相机预览 + 取景框 + 手电筒开/关 → 对电脑显示器上服务端设置页整屏展示的真实二维码扫码成功 → 地址填回 `http://192.168.5.17:58300`（DONGGUA）→ 输入账号密码点「连接」登录成功（测试服务端 6 首）→ 再断开改回 `http://192.168.5.6:58300` 登录真实 NAS（3594 首）；测试中临时停用系统输入法后已恢复。截图 `shots/phone-112-{connect-entry,scan-denied,scan-preview,scan-filled,scanned-connected}.png`。产物 `dist/FnMusicPhone-1.1.2-release.apk`（versionCode 12，同证书；+CameraX/ZXing 后约 17.6 MB）。
 - [x] 能力：曲库 / 专辑（推荐卡、收藏、最近添加）/ 歌手浏览 / 搜索（歌名+歌手本地即时）/ 收藏 / 历史 / 后台播放（MediaSession + 通知栏，`PlaybackService` 复用）/ 蓝牙耳机与系统媒体键（媒体键 85 实测暂停/继续）/ 离线缓存开关（自动缓存 + 清除缓存确认弹窗）/ 断开重连 / 冷启动快照 0ms 续播。
 - [ ] 歌单：随 M1 P1 歌单接口一起做（跳过）。
 - [x] 小爱音箱流转（重点端）：和平板同一套交互 —— 入口为播放页选项胶囊行（整行居中）+ 迷你播放条两处流转图标（只图标，流转中亮白）→ 底部流转弹层（当前曲目 + 上一首/播放暂停/下一首、进度只读、本机音量/小爱音量条、输出设备「本机 / 客厅小爱」点选切换）；mock 小米云端实测推送成功（本机静音、切歌推送、自动续播）。
@@ -243,6 +245,7 @@ QingningMusicEcosystem/
   - 搜索：纯空白 query 不再出现「找到 0 首」与空列表，按 `trim()` 后为空仍显示「按歌手浏览」；匹配与空态文案使用 trim 后的词。
   - 真机实测：新建歌单 → 加 2 首（封面自动取第一首）→ 详情（播放全部致迷你条切曲 / × 移出 1 首 / 删除歌单确认 → 空态）→「新建歌单并添加」→ 列表 1 首 → 删除清空；NAS 写入「想你」60s 进度 → 冷重启首页显示「继续聆听 · 上次听到 1:00 / 4:59」→ 点卡片后播放页 1:13 继续播；修改密码弹窗（旧密 abc / 新密 abc → 红字「新密码至少 6 位，还差 3 位」、保存禁用、眼睛切明文）；搜索两个空格仍显示「按歌手浏览」、「love」找到 72 首。截图 `shots/phone-110-*.png`。产物 `dist/FnMusicPhone-1.1.0-release.apk`（versionCode 10，同证书）。
 - [x] 1.1.1 「继续聆听」卡限时 20 秒（2026-12-23 晚真机实测）：`HomeScreen` 新增 `resumeHidden` 状态 + `LaunchedEffect(Unit) { delay(20_000L); resumeHidden = true }`，首页进入即开始计时，到时卡片经 `AnimatedVisibility(fadeOut(tween(180)))` 淡出隐藏（离开首页再回来重新计时）；冷启动截屏 5.2s / 9.0s / 14.2s / 20.1s 卡片仍在、25.0s 已隐去（第二次冷启动 21.4s 已隐，取决于进首页耗时）；冷启动快照恢复为当前播放曲时按既有规则排除「正在播的那首」，卡片顺延显示下一条未听完进度（「突然好想你」1:00 / 4:25）。截图 `shots/phone-111-resume-show.png`、`phone-111-resume-hidden.png`。产物 `dist/FnMusicPhone-1.1.1-release.apk`（versionCode 11，同证书）。
+- [x] 1.1.2 扫码连接 + 服务端 0.3.11 网页端「连接手机」二维码（2026-12-23 晚真机实测，Redmi Note 12 Turbo / 真实 NAS donggua + 本机 dev 服务端）：连接页新增「扫码连接」胶囊入口与全屏取景层 `QrScanOverlay`（CameraX 预览 + ZXing 亮度帧解码 + `QrConnect.parse`，含权限被拒引导与手电筒）；扫码成功自动填入服务器地址并可直接登录。`qn-client` 新增 `QrConnect` / `QrDecoder` 与 `QrConnectTest` 10 项（单测总数 50 → 60）；`androidx.camera:camera-{core,camera2,lifecycle,view}:1.3.4`、`com.google.zxing:core:3.5.3`；`AndroidManifest` 新增 `CAMERA` 权限与 `camera / camera.any / autofocus` 均为 `required=false`。详见上方 M1「0.3.11」与 M4 扫码连接条目。截图 `shots/phone-112-*.png`。产物 `dist/FnMusicPhone-1.1.2-release.apk`（versionCode 12，同证书）。
 
 ### M5 Windows 端
 （8–12 天）

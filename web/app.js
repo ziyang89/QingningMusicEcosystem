@@ -3797,7 +3797,7 @@
     try {
       // 非管理员：设置页只保留「自己的账号」与「关于」，其余管理项不请求也不渲染
       const wantAdminData = !!(state.user && state.user.isAdmin);
-      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD] = await Promise.all([
+      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD, qrNet] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         wantAdminData ? api('/api/v1/library/stats').catch(() => state.stats) : Promise.resolve(null),
@@ -3808,12 +3808,14 @@
         wantAdminData ? api('/api/v1/cast/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/tls/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/network/settings').catch(() => null) : Promise.resolve(null),
+        // /api/v1/network 直接返回网络信息本体（没有 code/data 包装），给「连接手机」二维码挑地址用
+        fetch('/api/v1/network', { headers: state.token ? { Authorization: 'Bearer ' + state.token } : {} }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       if (seq !== state.navSeq) return;
       state.health = health;
       if (me && me.user) { state.user = me.user; applyUserChip(); }
       if (me && me.user && !!me.user.isAdmin !== wantAdminData) return loadSettings();
-      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD);
+      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD, qrNet);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
       if (seq !== state.navSeq) return;
@@ -4271,7 +4273,112 @@
     if (es) es.addEventListener('click', cancelEnrich);
   }
 
-  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD) {
+  // ------------------------------------------------------------ 连接手机（扫码连接二维码）
+  // 二维码内容由手机端 QrConnect 解析：qingning://connect?url=<服务器地址>&name=<服务端名称>（不含账号密码）
+  function qrPayload(url, name) {
+    return 'qingning://connect?url=' + encodeURIComponent(url) + (name ? '&name=' + encodeURIComponent(name) : '');
+  }
+
+  // 可选地址：优先局域网；当前页面本身（非本机回环）也算一个候选；最后公网
+  function qrConnectCandidates(netInfo) {
+    const eps = (netInfo && Array.isArray(netInfo.endpoints)) ? netInfo.endpoints : [];
+    const out = [];
+    const add = (url, kind, label) => {
+      url = String(url || '').trim().replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(url) || out.some((x) => x.url === url)) return;
+      out.push({ url: url, kind: kind, label: label });
+    };
+    let local = true;
+    try { local = /^(localhost|127\.|\[::1\]|0\.0\.0\.0$)/i.test(location.hostname) || location.protocol === 'file:'; } catch (e) { /* ignore */ }
+    if (!local && location.protocol === 'https:') add(location.origin, 'current', '当前地址');
+    // 局域网网卡：有 IPv4 时只列 IPv4（一长串 IPv6 地址既难扫又少用，和手机端「扫描局域网服务器」同一策略）
+    const isV6 = (u) => /^https?:\/\/\[/i.test(u);
+    const lans = eps.filter((e) => e.kind === 'lan');
+    const v4l = lans.filter((e) => !isV6(e.url));
+    (v4l.length ? v4l : lans).forEach((e) => add(e.url, 'lan', '局域网'));
+    if (!local) add(location.origin, 'current', '当前地址');
+    eps.filter((e) => e.kind === 'wan').forEach((e) => add(e.url, 'wan', '公网'));
+    return out;
+  }
+
+  // 用 qrcode-generator（MIT）把内容画成自适应 SVG：单一 path 拼深色模块，边缘锐利、任意缩放不糊
+  function qrSvg(text) {
+    if (typeof qrcode !== 'function') return '';
+    try {
+      const q = qrcode(0, 'M');
+      q.addData(text);
+      q.make();
+      const n = q.getModuleCount();
+      let d = '';
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += 'M' + c + ' ' + r + 'h1v1h-1z';
+      }
+      return '<svg viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges" role="img" aria-label="青柠音乐手机端连接二维码" data-modules="' + n + '"><rect width="' + n + '" height="' + n + '" fill="#fff"/><path d="' + d + '" fill="#15121A"/></svg>';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function connectPhoneCardHtml(netInfo) {
+    const cands = qrConnectCandidates(netInfo);
+    const name = (netInfo && netInfo.name) || '';
+    const main = cands[0] || null;
+    const payload = main ? qrPayload(main.url, name) : '';
+    const chips = cands.length > 1
+      ? '<div class="set-qr-chips" role="group" aria-label="选择二维码里的服务器地址">' + cands.map((c, i) => '<button type="button" class="set-qr-chip' + (i === 0 ? ' is-on' : '') + '" data-qr-i="' + i + '" aria-pressed="' + (i === 0) + '"><span class="set-qr-kind">' + esc(c.label) + '</span>' + esc(c.url.replace(/^https?:\/\//, '')) + '</button>').join('') + '</div>'
+      : '';
+    return '<section class="set-card" aria-labelledby="setHConnect"><div class="set-h"><h2 id="setHConnect">连接手机</h2><span class="s">用青柠音乐手机端扫码，自动填入服务器地址</span></div>'
+      + '<div class="set-qr">'
+      + '<div class="set-qr-code' + (main ? '' : ' is-off') + '" id="setQr" data-payload="' + esc(payload) + '">' + (main ? qrSvg(payload) : '') + '</div>'
+      + '<div class="set-qr-info">'
+      + '<b>手机扫码连接</b>'
+      + '<span>打开手机端连接页，点「扫码连接」，把取景框对准这个二维码即可自动填入服务器地址。二维码里只有服务器地址，不包含账号和密码，登录仍由你在手机上自己输入。</span>'
+      + (main ? '<code class="set-qr-url" id="setQrUrl">' + esc(main.url) + '</code>' : '<span class="set-qr-none">当前没有可用的服务器地址（服务端未检测到局域网网卡）</span>')
+      + chips
+      + (main ? '<div class="set-qr-actions"><button type="button" class="set-btn" id="setQrCopy"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>复制地址</span></button><span class="set-qr-tip">手机与服务器需在同一 Wi-Fi / 局域网</span></div>' : '')
+      + '</div></div></section>';
+  }
+
+  function bindQrCard(netInfo) {
+    const box = $('setQr');
+    if (!box) return;
+    const cands = qrConnectCandidates(netInfo);
+    const name = (netInfo && netInfo.name) || '';
+    const wrap = box.closest('.set-qr');
+    const paint = (i) => {
+      const c = cands[i];
+      if (!c) return;
+      const payload = qrPayload(c.url, name);
+      box.innerHTML = qrSvg(payload);
+      box.dataset.payload = payload;
+      const u = $('setQrUrl');
+      if (u) u.textContent = c.url;
+      if (wrap) wrap.querySelectorAll('[data-qr-i]').forEach((b) => {
+        const on = b.dataset.qrI === String(i);
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+    };
+    if (wrap) wrap.querySelectorAll('[data-qr-i]').forEach((b) => b.addEventListener('click', () => paint(Number(b.dataset.qrI))));
+    const cp = $('setQrCopy');
+    if (cp) cp.addEventListener('click', async () => {
+      const u = $('setQrUrl');
+      const text = u ? u.textContent : '';
+      if (!text) return;
+      let ok = false;
+      try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { /* 非安全上下文回退 */ }
+      if (!ok) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+          document.body.appendChild(ta); ta.select(); ok = document.execCommand('copy'); ta.remove();
+        } catch (e) { ok = false; }
+      }
+      toast(ok ? '已复制服务器地址' : '复制失败，请手动长按地址复制');
+    });
+  }
+
+  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD, qrNet) {
     const user = (me && me.user) || state.user || {};
     const isAdmin = !!user.isAdmin;
     const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
@@ -4300,6 +4407,8 @@
       + adminHtml
       + '</div></section>'
 
+      + connectPhoneCardHtml(qrNet)
+
       + adminCards
 
       + '<section class="set-card" aria-labelledby="setHAbout"><div class="set-h"><h2 id="setHAbout">关于</h2></div><div class="set-list">'
@@ -4312,6 +4421,7 @@
       + '</div></section>';
 
     bindSettingsEvents(castD);
+    bindQrCard(qrNet);
     syncVolumeUi();
     paintSetScan(st);
     paintSetEnrich(en);

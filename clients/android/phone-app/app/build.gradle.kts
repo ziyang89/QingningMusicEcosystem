@@ -22,8 +22,8 @@ android {
         applicationId = "com.qingning.phonemusic"
         minSdk = 24
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.1.1"
+        versionCode = 12
+        versionName = "1.1.2"
         // 手机竖屏，不做多语言；文案全部中文硬编码在 Compose 里
         resourceConfigurations += listOf("zh", "en")
     }
@@ -99,6 +99,12 @@ dependencies {
     // 共享客户端模块（青柠音乐生态版）：后端 / 选路 / 会话 / 快照
     implementation("com.qingning.eco:qn-client:0.1.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // 扫码连接（1.1.2）：CameraX 相机预览 + 分析；二维码解码（ZXing）走 qn-client 的 QrDecoder
+    implementation("androidx.camera:camera-core:1.3.4")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.ui:ui-tooling-preview")

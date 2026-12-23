@@ -36,6 +36,8 @@ use crate::state::AppState;
 
 const WEB_INDEX: &str = include_str!("../../web/index.html");
 const WEB_JS: &str = include_str!("../../web/app.js");
+// QR 码生成库（qrcode-generator 1.4.4，MIT，Kazuhiko Arase）：网页端「连接手机」卡片用
+const WEB_QR: &str = include_str!("../../web/qrcode.js");
 const WEB_CSS: &str = include_str!("../../web/style.css");
 const FONT_POPPINS_400: &[u8] = include_bytes!("../../web/fonts/poppins-400.woff2");
 const FONT_POPPINS_500: &[u8] = include_bytes!("../../web/fonts/poppins-500.woff2");
@@ -97,6 +99,9 @@ async fn web_index() -> Response {
 }
 async fn web_js() -> Response {
     text_resp(WEB_JS, "application/javascript; charset=utf-8")
+}
+async fn web_qr() -> Response {
+    text_resp(WEB_QR, "application/javascript; charset=utf-8")
 }
 async fn web_css() -> Response {
     text_resp(WEB_CSS, "text/css; charset=utf-8")
@@ -254,6 +259,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/", get(web_index))
         .route("/index.html", get(web_index))
         .route("/app.js", get(web_js))
+        .route("/qrcode.js", get(web_qr))
         .route("/style.css", get(web_css))
         .route("/fonts/{name}", get(web_font))
         .route("/favicon.ico", get(favicon_ico))

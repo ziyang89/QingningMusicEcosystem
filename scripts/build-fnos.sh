@@ -64,6 +64,6 @@ rm -f "$ROOT/fnos/${APPNAME}.fpk" "$ROOT/fnos/qingningmusic.fpk"
 ( cd "$ROOT/fnos" && "$TOOL/fnpack.exe" build "${SIGN_ARGS[@]}" -d "$PKG" )
 FPK="$ROOT/fnos/${APPNAME}.fpk"
 [ -f "$FPK" ] || { echo "未找到生成的 $FPK，请检查 fnpack 输出"; exit 1; }
-DEST="$ROOT/dist/${APPNAME}_${VERSION}_x86.fpk"
+DEST="$ROOT/dist/QingNingMusic_${VERSION}_x86.fpk"
 mv -f "$FPK" "$DEST"
 echo "==> 产物：$DEST ($(du -h "$DEST" | cut -f1))"

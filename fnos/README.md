@@ -41,7 +41,7 @@ fnos/qingningmusic/
 ```bash
 bash orange-music/scripts/build-fnos.sh              # 交叉编译 + 图标 + 打包
 bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新打包
-# 产物：orange-music/dist/com.qingning.music_<version>_x86.fpk
+# 产物：orange-music/dist/QingNingMusic_<version>_x86.fpk（manifest 包名仍为 com.qingning.music）
 ```
 
 说明：

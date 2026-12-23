@@ -46,8 +46,8 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object AppUpdater {
     private val BASES: List<String> = listOf(
-        "https://github.com/ziyang89/QingningMusic/releases/latest/download/",
-        "https://gh-proxy.com/https://github.com/ziyang89/QingningMusic/releases/latest/download/",
+        "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/",
+        "https://gh-proxy.com/https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/",
     )
     private const val VERSIONS_FILE = "versions.json"
     private const val PREFS = "qn_update"

@@ -11,7 +11,7 @@
 
 - 当前版本：**0.3.13**（版本号在 `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 两处同步）
 - 技术栈：**Rust**（Axum + Tokio + rusqlite/SQLite WAL + Lofty + ffmpeg 子进程 + rustls）+ 原生 JS Web 端（`web/` 编译时嵌入二进制，无构建步骤）
-- 飞牛应用包：`com.qingning.music`，产物 `dist/com.qingning.music_<ver>_x86.fpk`
+- 飞牛应用包：`com.qingning.music`，产物 `dist/QingNingMusic_<ver>_x86.fpk`
 - 文档：[`docs/API.md`](docs/API.md) 接口契约 · [`docs/NETWORK.md`](docs/NETWORK.md) 网络发现与客户端选路规范 · [`docs/ROADMAP.md`](docs/ROADMAP.md) 多端路线图与实施计划 · [`fnos/README.md`](fnos/README.md) 逐版本更新记录
 
 ## 路线图一览
@@ -22,7 +22,7 @@
 | M1 | 服务端补齐（拼音搜索、客户端版本检查、歌单 / 进度同步 / 推荐 / 自助改密 / 媒体短效令牌均已完成） | 已完成 |
 | M2 | 现成 TV / 平板 / 车机三端接入青柠服务端（共享 Kotlin 模块 `qn-client` + 扫码 UI 模块 `qn-qr-ui`，单后端） | 已完成（`qn-client` + `qn-qr-ui` + TV 1.8.4 + 平板 1.0.12 + 车机 0.9.33 + TV 兼容版 1.7.4；均含小爱流转 + 服务端统一扫码登录；平板含修改密码） |
 | M3 | **Rust 核心 `qn-core` + Kotlin Compose 界面**重做三端 | 待开始 |
-| M4 | Android 手机端 | 1.1.6（`clients/android/phone-app`：歌单 / 自助改密 / 扫一扫授权大屏登录（「我的」右上角扫码图标，确认弹层倒计时；手机端本身直接手输地址 + 账号密码登录）；「继续聆听」与跨端进度同步已整体下线） |
+| M4 | Android 手机端 | 1.1.7（`clients/android/phone-app`：歌单 / 自助改密 / 扫一扫授权大屏登录（「我的」右上角扫码图标，确认弹层倒计时；手机端本身直接手输地址 + 账号密码登录）；「继续聆听」与跨端进度同步已整体下线） |
 | M5 | Windows 桌面端（MSI 正式安装版） | 待开始 |
 | M6 | 跨端同步与 1.0 发布 | 待开始 |
 

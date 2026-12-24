@@ -12,6 +12,10 @@ Thumbs.db
 /.skills-src/
 /.taste-skill/
 
+# Windows 客户端构建产物
+/clients/windows/target/
+/clients/windows/src-tauri/gen/
+
 # 飞牛打包产物
 /dist/
 /fnos/qingningmusic/app/bin/*

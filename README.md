@@ -23,7 +23,7 @@
 | M2 | 现成 TV / 平板 / 车机三端接入青柠服务端（共享 Kotlin 模块 `qn-client` + 扫码 UI 模块 `qn-qr-ui`，单后端） | 已完成（`qn-client` + `qn-qr-ui` + TV 1.8.4 + 平板 1.0.12 + 车机 0.9.33 + TV 兼容版 1.7.4；均含小爱流转 + 服务端统一扫码登录；平板含修改密码） |
 | M3 | **Rust 核心 `qn-core` + Kotlin Compose 界面**重做三端 | 待开始 |
 | M4 | Android 手机端 | 1.1.8（`clients/android/phone-app`：歌单 / 自助改密 / 扫一扫授权大屏登录（「我的」右上角扫码图标，确认弹层倒计时；手机端本身直接手输地址 + 账号密码登录）；「我的 → 关于 → 应用更新」检查/下载/安装；「继续聆听」与跨端进度同步已整体下线） |
-| M5 | Windows 桌面端（MSI 正式安装版） | 待开始 |
+| M5 | Windows 桌面端（Rust 核心 + Tauri 2 / Web 端同款 UI） | 0.1.0（`clients/windows/`；Rust 核心 + Tauri 2，QQ 音乐式布局：无边框/底部播放条/全屏播放页/桌面歌词/托盘/任务栏控制/精简模式/小爱流转；MSI 已发布 `v2026.12.24`） |
 | M6 | 跨端同步与 1.0 发布 | 待开始 |
 
 详细任务拆解、验收标准与风险见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
@@ -34,6 +34,7 @@
 ├─ server/                 Rust 服务端（单二进制 qingning-music）
 │  └─ src/                 main / config / db / models / auth / library / cover / online / tidy
 │                          api / social / qrlogin / error / state / network / netbind / tls / xiaomi / pinyin
+├─ clients/windows/        Windows 桌面端（Rust 核心 + Tauri 2 / WebView2，界面沿用 web/ 设计）
 ├─ clients/android/        共享客户端：qn-client（Kotlin/JVM 后端与选路）、qn-qr-ui（共享扫码 UI）
 │                          + 手机端 phone-app + TV / 平板 / 车机（tv-app / pad-app / car-app）+ 老电视兼容版 tv-app-legacy
 ├─ web/                    Web 端（index.html / style.css / app.js / qrcode.js（登录二维码，MIT） + fonts/ 自托管字体）

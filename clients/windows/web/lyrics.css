@@ -1,0 +1,87 @@
+html, body{ margin:0; padding:0; width:100%; height:100%; background:transparent; overflow:hidden; }
+body{
+  font-family:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif;
+  user-select:none; -webkit-user-select:none; cursor:default;
+}
+.sprite{ position:absolute; width:0; height:0; overflow:hidden; }
+
+.dl-wrap{
+  position:relative; width:100%; height:100%; box-sizing:border-box;
+  display:flex; flex-direction:column; align-items:center; justify-content:flex-end;
+  padding-bottom:12px;
+}
+
+/* 悬停控制条 */
+.dl-bar{
+  position:absolute; top:8px; left:50%; z-index:5;
+  display:flex; align-items:center; gap:2px; padding:5px 8px; border-radius:13px;
+  background:rgba(22,22,28,.82);
+  box-shadow:0 10px 26px rgba(0,0,0,.38), inset 0 0 0 1px rgba(255,255,255,.06);
+  opacity:0; pointer-events:none;
+  transform:translateX(-50%) translateY(-5px);
+  transition:opacity .16s ease, transform .16s ease;
+}
+body.hover .dl-bar, body.panel-open .dl-bar{ opacity:1; pointer-events:auto; transform:translateX(-50%); }
+body.locked .dl-bar, body.locked .dl-panel{ display:none !important; }
+.dl-btn{
+  width:30px; height:30px; flex:none; display:grid; place-items:center; padding:0;
+  border:0; border-radius:8px; background:transparent; color:#fff; cursor:pointer;
+  transition:background .12s ease;
+}
+.dl-btn:hover{ background:rgba(255,255,255,.16); }
+.dl-btn:active{ background:rgba(255,255,255,.24); }
+.dl-btn svg{ width:17px; height:17px; }
+.dl-btn--play{ width:34px; height:34px; }
+.dl-btn--play svg{ width:18px; height:18px; }
+.dl-sep{ width:1px; height:18px; margin:0 4px; background:rgba(255,255,255,.22); flex:none; }
+.dl-btn--close:hover{ background:rgba(255,72,96,.9); }
+
+/* 设置面板 */
+.dl-panel{
+  position:absolute; top:48px; left:50%; z-index:6; display:none; flex-direction:column; gap:9px;
+  padding:11px 13px; border-radius:12px; background:rgba(22,22,28,.92);
+  box-shadow:0 12px 30px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.06);
+  color:#fff; font-size:12px; transform:translateX(-50%); min-width:206px;
+}
+.dl-panel.open{ display:flex; }
+.dl-panel__row{ display:flex; align-items:center; justify-content:space-between; gap:14px; }
+.dl-panel__k{ color:rgba(255,255,255,.65); font-size:11.5px; flex:none; }
+.dl-opts{ display:flex; align-items:center; gap:5px; }
+.dl-opts button{
+  height:26px; min-width:34px; padding:0 9px; border-radius:7px; border:1px solid rgba(255,255,255,.14);
+  background:rgba(255,255,255,.06); color:rgba(255,255,255,.86); font-size:11.5px; cursor:pointer;
+}
+.dl-opts button:hover{ background:rgba(255,255,255,.14); }
+.dl-opts button.is-on{ border-color:#FFDF31; color:#FFDF31; background:rgba(255,223,49,.12); }
+.dl-opts--themes button.dl-sw{ position:relative; width:26px; min-width:26px; height:26px; padding:0; border-radius:50%; border:2px solid transparent; }
+.dl-opts--themes button.dl-sw::after{ content:''; position:absolute; left:50%; top:50%; width:9px; height:9px; margin:-4.5px 0 0 -4.5px; border-radius:50%; background:var(--sw-fg); }
+.dl-opts--themes button.dl-sw--0{ background:#FFDF31; --sw-fg:#B8890F; }
+.dl-opts--themes button.dl-sw--1{ background:#B8F2D4; --sw-fg:#1B7A4E; }
+.dl-opts--themes button.dl-sw--2{ background:#FFD3DE; --sw-fg:#B02A4E; }
+.dl-opts--themes button.dl-sw--3{ background:#2B2836; --sw-fg:#FF4D6A; box-shadow:inset 0 0 0 1px rgba(255,255,255,.28); }
+.dl-opts--themes button.dl-sw.is-on{ border-color:#fff; box-shadow:0 0 0 2px rgba(255,255,255,.22); }
+.dl-opts--themes button.dl-sw--3.is-on{ box-shadow:0 0 0 2px rgba(255,255,255,.22), inset 0 0 0 1px rgba(255,255,255,.22); }
+
+/* 歌词条 */
+.dl-pill{
+  --pill-bg:#FFDF31; --pill-fg:#C79D1A; --note:#2EB775;
+  display:inline-flex; align-items:center; gap:16px;
+  height:88px; max-width:824px; padding:0 34px 0 24px; box-sizing:border-box;
+  border-radius:26px; background:var(--pill-bg); color:var(--pill-fg);
+  box-shadow:0 10px 28px rgba(0,0,0,.28);
+  transition:background .2s ease, color .2s ease;
+}
+.dl-note{ flex:none; display:grid; place-items:center; color:var(--note); }
+.dl-note svg{ width:34px; height:34px; display:block; }
+.dl-text{
+  font-size:36px; font-weight:700; letter-spacing:.03em; line-height:1.15;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  text-shadow:0 1px 0 rgba(255,255,255,.18);
+}
+.dl-pill.is-empty .dl-text{ font-weight:600; letter-spacing:.06em; opacity:.92; }
+
+/* 配色主题 */
+body[data-theme="1"] .dl-pill{ --pill-bg:#B8F2D4; --pill-fg:#1B7A4E; --note:#17875A; }
+body[data-theme="2"] .dl-pill{ --pill-bg:#FFD3DE; --pill-fg:#B02A4E; --note:#E0557A; }
+body[data-theme="3"] .dl-pill{ --pill-bg:rgba(24,22,30,.94); --pill-fg:#EDEDED; --note:#FF4D6A; box-shadow:0 10px 28px rgba(0,0,0,.42), inset 0 0 0 1px rgba(255,255,255,.08); }
+body[data-theme="3"] .dl-text{ text-shadow:none; }

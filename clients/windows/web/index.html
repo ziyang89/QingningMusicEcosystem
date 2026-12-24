@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>青柠音乐</title>
+<meta name="description" content="青柠音乐：自建 NAS 曲库的网页播放器，浏览专辑、播放无损音乐、管理收藏。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-disc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 5.6a5 5 0 0 0-7.1 0L12 7.3l-1.7-1.7a5 5 0 1 0-7.1 7.1l8.8 8.8 8.8-8.8a5 5 0 0 0 0-7.1Z"/></symbol>
+  <symbol id="i-heart-fill" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 5.6a5 5 0 0 0-7.1 0L12 7.3l-1.7-1.7a5 5 0 1 0-7.1 7.1l8.8 8.8 8.8-8.8a5 5 0 0 0 0-7.1Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.2-4.2"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3.2"/><circle cx="12" cy="14.5" r="3.1"/><path d="M9.6 6.6h4.8"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8V4Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="5" width="3.8" height="14" rx="1.1" fill="currentColor" stroke="none"/><rect x="13.7" y="5" width="3.8" height="14" rx="1.1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 20 9 12l10-8v16Z"/><path d="M5 19V5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l10 8-10 8V4Z"/><path d="M19 5v14"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+  <symbol id="i-repeat-one" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11.4 10.6 12.6 10v4.2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12M4 12h12M4 18h8"/><path d="m16 14 5 4-5 4v-8Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M16 9a4 4 0 0 1 0 6"/></symbol>
+  <symbol id="i-volume-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="m16 9 5 6M21 9l-5 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.9 18a2 2 0 0 0 1.7 3h16.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.7 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-2.2 3.2"/><path d="M6.6 6.6A17.3 17.3 0 0 0 2 12s3.5 7 10 7c1.6 0 3.1-.4 4.4-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m2 2 20 20"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+  <symbol id="i-tape" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="19" height="12" rx="2.4"/><circle cx="8" cy="13" r="2.2"/><circle cx="16" cy="13" r="2.2"/><path d="M10.2 13h3.6"/><path d="M6.5 7l1.3-2.2h8.4L17.5 7"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+  <symbol id="i-logo" viewBox="0 0 24 24"><g transform="scale(0.046875)"><path fill="currentColor" d="M99.49 346.00 a106.51 106.51 0 1 0 213.02 0 a106.51 106.51 0 1 0 -213.02 0 Z M160.51 346.00 a45.49 45.49 0 1 1 90.98 0 a45.49 45.49 0 1 1 -90.98 0 Z M251.49 172.00 L251.49 346.00 L312.51 346.00 L312.51 172.00 Z M312.51 172.27 L312.53 169.34 L312.60 166.76 L312.72 164.26 L312.88 161.84 L313.08 159.49 L313.32 157.23 L313.60 155.04 L313.92 152.94 L314.27 150.92 L314.66 148.98 L315.08 147.12 L315.52 145.34 L315.99 143.64 L316.49 142.02 L317.01 140.48 L317.55 139.02 L318.11 137.64 L318.68 136.33 L319.27 135.10 L319.87 133.94 L320.48 132.85 L321.09 131.82 L321.71 130.86 L322.34 129.97 L322.98 129.12 L323.62 128.34 L324.26 127.60 L324.91 126.91 L325.57 126.27 L326.23 125.66 L326.91 125.09 L327.60 124.55 L328.31 124.04 L329.04 123.56 L329.79 123.10 L330.57 122.67 L331.38 122.26 L332.23 121.87 L333.11 121.50 L334.04 121.15 L335.01 120.83 L336.03 120.53 L337.10 120.25 L338.23 120.00 L339.42 119.78 L340.66 119.59 L341.97 119.43 L343.33 119.31 L344.76 119.23 L346.25 119.19 L347.80 119.19 L349.42 119.23 L351.10 119.32 L352.85 119.46 L354.65 119.65 L356.52 119.90 L358.45 120.20 L360.43 120.55 L362.48 120.97 L364.58 121.44 L366.74 121.97 L368.96 122.57 L371.51 123.31 L388.49 64.69 L385.36 63.79 L381.96 62.88 L378.58 62.04 L375.20 61.29 L371.84 60.61 L368.49 60.01 L365.16 59.49 L361.83 59.06 L358.51 58.71 L355.21 58.44 L351.92 58.26 L348.63 58.17 L345.37 58.17 L342.11 58.27 L338.87 58.46 L335.64 58.74 L332.44 59.13 L329.25 59.61 L326.08 60.20 L322.94 60.90 L319.82 61.70 L316.74 62.61 L313.69 63.62 L310.67 64.75 L307.70 65.99 L304.78 67.34 L301.91 68.80 L299.09 70.36 L296.34 72.04 L293.65 73.82 L291.03 75.71 L288.48 77.69 L286.01 79.77 L283.62 81.95 L281.32 84.22 L279.10 86.57 L276.97 89.00 L274.93 91.51 L272.98 94.10 L271.12 96.76 L269.35 99.48 L267.67 102.26 L266.09 105.11 L264.59 108.01 L263.18 110.97 L261.86 113.98 L260.63 117.04 L259.48 120.14 L258.42 123.30 L257.43 126.49 L256.53 129.74 L255.70 133.03 L254.96 136.36 L254.29 139.73 L253.69 143.14 L253.17 146.60 L252.72 150.10 L252.34 153.65 L252.03 157.23 L251.79 160.86 L251.62 164.53 L251.52 168.24 L251.49 171.73 Z M251.49 172.00 a30.51 30.51 0 1 0 61.02 0 a30.51 30.51 0 1 0 -61.02 0 Z M349.49 94.00 a30.51 30.51 0 1 0 61.02 0 a30.51 30.51 0 1 0 -61.02 0 Z M251.49 235.00 L251.46 235.78 L251.37 236.56 L251.21 237.33 L251.00 238.09 L250.73 238.82 L250.40 239.54 L250.02 240.22 L249.59 240.88 L249.10 241.49 L248.57 242.07 L247.99 242.60 L247.38 243.09 L246.73 243.53 L246.04 243.91 L245.33 244.25 L244.60 244.52 L243.84 244.73 L243.07 244.89 L242.29 244.99 L241.51 245.02 L240.73 244.99 L239.95 244.90 L239.18 244.75 L238.42 244.54 L236.00 252.00 L245.00 275.00 L265.00 275.00 L265.00 227.00 Z"/></g></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m6 6 1 14h10l1-14"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 11v6M9 14h6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15h-.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></symbol>
+  <symbol id="i-win-min" viewBox="0 0 24 24"><path d="M5 12h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-win-max" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-win-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-cast" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="3.2"/><circle cx="12" cy="14.2" r="3"/><path d="M9.6 7.2h4.8"/><path d="M4.2 9.5a8.4 8.4 0 0 0 0 5"/><path d="M19.8 9.5a8.4 8.4 0 0 1 0 5"/></symbol>
+  <symbol id="i-update" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11a8.5 8.5 0 0 0-15.6-4.4"/><path d="M4 3.5v4.2h4.2"/><path d="M3.5 13a8.5 8.5 0 0 0 15.6 4.4"/><path d="M20 20.5v-4.2h-4.2"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.1 0l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.1 0l-3 3a5 5 0 0 0 7.1 7.1l1.7-1.7"/></symbol>
+  <symbol id="i-win-mini" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><rect x="11.5" y="11.5" width="6.5" height="4.5" rx="1.3" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-lyrics" viewBox="0 0 24 24"><rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.6" fill="none" stroke="currentColor" stroke-width="1.7"/><text x="12" y="16.3" text-anchor="middle" font-size="11.4" font-weight="700" fill="currentColor" stroke="none" font-family="'Microsoft YaHei','PingFang SC',system-ui,sans-serif">词</text></symbol>
+</svg>
+
+<!-- ============================ 登录 ============================ -->
+<div id="loginView" class="login hidden">
+  <div class="login__panel">
+    <section class="login__hero" data-tauri-drag-region>
+      <div class="login__brand">
+        <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-logo"/></svg></span>
+        <span class="logo-txt"><b>青柠音乐</b><span>QingNing Music</span></span>
+      </div>
+      <h1 class="login__title" id="loginTitle">自己的曲库，<br>晚上慢慢听。</h1>
+      <p class="login__lede">青柠音乐 Windows 桌面端：连接你的私人曲库，打开就能听。</p>
+      <ul class="login__facts">
+        <li><span class="fact-ico" aria-hidden="true"><svg class="icon"><use href="#i-note"/></svg></span>无损直达，弱网自动 MP3 转码</li>
+        <li><span class="fact-ico" aria-hidden="true"><svg class="icon"><use href="#i-disc"/></svg></span>专辑、艺术家与格式信息自动归并</li>
+        <li><span class="fact-ico" aria-hidden="true"><svg class="icon"><use href="#i-list"/></svg></span>播放页滚动歌词、队列与歌曲信息</li>
+      </ul>
+    </section>
+
+    <section class="login__card" aria-label="登录">
+      <h2>登录到音乐库</h2>
+      <p class="login__sub" id="loginSub">用服务端账号密码登录，或让已登录的手机扫一扫授权</p>
+      <div class="field login-host-field">
+        <label for="loginHost">服务器地址</label>
+        <div class="host-row">
+          <input id="loginHost" name="host" type="text" autocomplete="off" spellcheck="false" placeholder="127.0.0.1:58300 或 https://nas.example.com">
+          <button type="button" class="btn-ghost" id="loginDiscover" title="局域网 UDP 发现">发现</button>
+        </div>
+        <div id="loginDiscoverList" class="discover-list"></div>
+      </div>
+      <div class="login-tabs" role="tablist" aria-label="登录方式">
+        <button type="button" class="login-tab is-on" id="tabPwd" role="tab" tabindex="0" aria-selected="true" aria-controls="loginForm">密码登录</button>
+        <button type="button" class="login-tab" id="tabQr" role="tab" tabindex="-1" aria-selected="false" aria-controls="loginQrPane">手机扫码</button>
+      </div>
+      <form id="loginForm" role="tabpanel" aria-labelledby="tabPwd" novalidate>
+        <div class="field">
+          <label for="loginUser">用户名</label>
+          <input id="loginUser" name="username" type="text" autocomplete="username" placeholder="例如 admin" required>
+        </div>
+        <div class="field">
+          <label for="loginPass">密码</label>
+          <input id="loginPass" name="password" type="password" autocomplete="current-password" placeholder="输入密码" required>
+        </div>
+        <p id="loginErr" class="login__err" role="alert"></p>
+        <button type="submit" id="loginBtn" class="btn-primary btn-block">
+          <svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg>
+          <span>登录</span>
+        </button>
+      </form>
+      <div id="loginQrPane" class="login-qr hidden" role="tabpanel" aria-labelledby="tabQr">
+        <div class="login-qr__code" id="loginQrCode" aria-hidden="true"></div>
+        <p class="login-qr__status" id="loginQrStatus" role="status" aria-live="polite">正在生成登录二维码…</p>
+        <p class="login-qr__hint">打开青柠音乐手机端 →「我的」→「扫一扫」，对准上面的二维码并确认登录。二维码里不含账号和密码。</p>
+        <button type="button" class="btn-ghost login-qr__refresh" id="loginQrRefresh"><span>刷新二维码</span></button>
+      </div>
+      <p class="login__foot">凭据只保存在这台设备上，不会上传到别处。</p>
+    </section>
+  </div>
+<div class="winctl">
+      <button type="button" class="win-btn" data-win="min" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="#i-win-min"/></svg></button>
+      <button type="button" class="win-btn" data-win="max" aria-label="最大化或还原" title="最大化或还原"><svg class="icon" aria-hidden="true"><use href="#i-win-max"/></svg></button>
+      <button type="button" class="win-btn win-close" data-win="close" aria-label="关闭到托盘（继续播放）" title="关闭到托盘（继续播放）"><svg class="icon" aria-hidden="true"><use href="#i-win-close"/></svg></button>
+    </div>
+</div>
+
+<!-- ============================ 主界面 ============================ -->
+<div id="appView" class="app hidden">
+
+  <!-- 左：导航 -->
+  <aside class="rail" aria-label="曲库导航">
+    <div class="logo" data-tauri-drag-region>
+      <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-logo"/></svg></span>
+      <span class="logo-txt"><b>青柠音乐</b><span>QingNing Music</span></span>
+    </div>
+
+    <div class="rail-sec">
+      <nav class="nav" id="nav" aria-label="浏览">
+        <button type="button" class="nav-item" data-view="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>首页</span></button>
+        <button type="button" class="nav-item" data-view="tracks"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><span>全部歌曲</span><span class="c" id="countTracks"></span></button>
+        <button type="button" class="nav-item" data-view="albums"><svg class="icon" aria-hidden="true"><use href="#i-disc"/></svg><span>专辑</span><span class="c" id="countAlbums"></span></button>
+        <button type="button" class="nav-item" data-view="artists"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>艺术家</span><span class="c" id="countArtists"></span></button>
+        <button type="button" class="nav-item" data-view="favorites"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span>收藏</span><span class="c" id="countFavorites"></span></button>
+        <button type="button" class="nav-item" data-view="playlists"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg><span>歌单</span><span class="c" id="countPlaylists"></span></button>
+        <button type="button" class="nav-item" data-view="history"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>最近播放</span></button>
+      </nav>
+    </div>
+
+    <div class="rail-sec rail-sec--pl">
+      <div class="rail-label">
+        <button type="button" class="rail-more" id="railAlbumsMore" title="查看全部专辑">我的专辑</button>
+      </div>
+      <div class="pl-list scroll" id="railAlbums"></div>
+    </div>
+
+    <div class="rail-foot">
+      <div class="sync"><i aria-hidden="true"></i><span id="syncText">正在读取曲库状态…</span></div>
+    </div>
+  </aside>
+
+  <!-- 中：主舞台 -->
+  <main class="stage">
+
+    <header class="top" data-tauri-drag-region>
+      <label class="search">
+        <svg class="icon search-i" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="searchInput" type="search" placeholder="搜索歌曲、专辑、艺术家" autocomplete="off" aria-label="搜索音乐库">
+        <kbd>Ctrl K</kbd>
+      </label>
+      <div class="top-actions">
+        <div class="user-wrap">
+          <button type="button" class="user" id="userBtn" aria-haspopup="menu" aria-expanded="false">
+            <span class="user-av" id="userAvatar" aria-hidden="true">?</span>
+            <b id="userName"></b>
+            <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+          </button>
+          <div class="user-menu hidden" id="userMenu" role="menu">
+            <button type="button" role="menuitem" data-menu="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>设置</span></button>
+            <button type="button" role="menuitem" data-menu="logout"><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span></button>
+          </div>
+        </div>
+        <div class="winctl">
+          <button type="button" class="win-btn" data-win="mini" aria-label="精简模式" title="精简模式"><svg class="icon" aria-hidden="true"><use href="#i-win-mini"/></svg></button>
+          <button type="button" class="win-btn" data-win="min" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="#i-win-min"/></svg></button>
+          <button type="button" class="win-btn" data-win="max" aria-label="最大化或还原" title="最大化或还原"><svg class="icon" aria-hidden="true"><use href="#i-win-max"/></svg></button>
+          <button type="button" class="win-btn win-close" data-win="close" aria-label="关闭到托盘（继续播放）" title="关闭到托盘（继续播放）"><svg class="icon" aria-hidden="true"><use href="#i-win-close"/></svg></button>
+        </div>
+      </div>
+    </header>
+
+    <div class="stage-scroll scroll" id="content" tabindex="-1">
+      <p class="loading" role="status">正在加载曲库…</p>
+    </div>
+  </main>
+
+
+  <!-- 底部播放条（QQ 音乐式：左曲目信息 + 收藏/流转；中 控制+进度；右 音质/歌词/播放列表） -->
+  <footer class="playerbar" id="npc" aria-label="播放控制">
+    <div class="pb-left">
+      <button type="button" class="pb-cover" id="pbOpen" aria-label="打开播放页" title="打开播放页">
+        <span class="cv disc-art is-idle" id="npArt"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg></span>
+      </button>
+      <div class="pb-meta">
+        <div class="pb-line"><span class="pb-t" id="npcTitle">未在播放</span><span class="pb-a" id="npcArtist">从列表里选一首歌开始</span></div>
+        <div class="pb-icons">
+          <button type="button" class="icon-btn" id="npcFav" aria-label="收藏当前歌曲" aria-pressed="false" title="收藏" disabled><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></button>
+          <span class="cast-wrap">
+            <button type="button" class="icon-btn" id="npcCast" aria-label="流转到小爱音箱" aria-pressed="false" title="流转到小爱音箱"><svg class="icon" aria-hidden="true"><use href="#i-cast"/></svg></button>
+            <div class="cast-pop hidden" id="castPop" role="dialog" aria-label="流转到小爱音箱"></div>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="pb-center">
+      <div class="pb-top">
+        <button type="button" class="icon-btn pb-mode" id="npcRepeat" aria-label="列表循环" aria-pressed="false" title="列表循环"><svg class="icon" aria-hidden="true"><use href="#i-repeat"/></svg></button>
+        <button type="button" class="icon-btn" id="npcPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+        <button type="button" class="btn-play" id="npcPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+        <button type="button" class="icon-btn" id="npcNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+        <div class="pb-vol">
+          <button type="button" class="icon-btn" id="btnVol" aria-label="静音" aria-pressed="false" title="静音"><svg class="icon" aria-hidden="true"><use href="#i-volume"/></svg></button>
+          <input id="npVol" class="fader fader--vol" type="range" min="0" max="100" value="100" step="1" aria-label="音量">
+          <span class="pb-vol-v num" id="npVolVal">100</span>
+        </div>
+      </div>
+      <div class="pb-seek">
+        <span class="num" id="npcCur">00:00</span>
+        <input id="pbProgress" class="fader" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度">
+        <span class="num" id="npcDur">00:00</span>
+      </div>
+    </div>
+
+    <div class="pb-right">
+      <span class="pb-quality is-none" id="npcQuality" title="当前音质" aria-label="当前音质">—</span>
+      <button type="button" class="icon-btn" id="npcLyrics" aria-label="桌面歌词" aria-pressed="false" title="桌面歌词"><svg class="icon" aria-hidden="true"><use href="#i-lyrics"/></svg></button>
+      <button type="button" class="icon-btn" id="npcQueue" aria-label="播放列表" title="播放列表"><svg class="icon" aria-hidden="true"><use href="#i-queue"/></svg></button>
+    </div>
+  </footer>
+</div>
+
+<!-- ============================ 精简模式迷你条 ============================ -->
+<div class="minibar" id="miniBar" data-tauri-drag-region aria-label="精简模式播放条">
+  <span class="minibar__art is-idle" id="miniArt"><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg></span>
+  <span class="minibar__meta"><b id="miniTitle">未在播放</b><i id="miniArtist">从列表里选一首歌开始</i></span>
+  <span class="minibar__ctl">
+    <button type="button" class="icon-btn" id="miniPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+    <button type="button" class="btn-play minibar__play" id="miniPlay" aria-label="播放" title="播放" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+    <button type="button" class="icon-btn" id="miniNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+    <button type="button" class="icon-btn minibar__restore" id="miniRestore" aria-label="退出精简模式" title="退出精简模式"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
+  </span>
+</div>
+
+<!-- ============================ 播放页 ============================ -->
+<div id="playerView" class="player" role="dialog" aria-modal="true" aria-label="播放页" aria-hidden="true">
+  <div class="player__bg" aria-hidden="true"></div>
+  <div class="player__veil" aria-hidden="true"></div>
+
+  <header class="player__top" data-tauri-drag-region>
+    <button type="button" class="btn-ghost player__close" id="playerClose" aria-label="收起播放页" title="收起播放页"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+  </header>
+
+  <div class="player__body">
+    <section class="player__deck" aria-label="唱片与曲目信息">
+      <div class="vinyl-stage" id="vinylStage">
+        <span class="vinyl-halo" aria-hidden="true"></span>
+        <div class="vinyl" id="plVinyl" aria-hidden="true">
+          <span class="cv vinyl-label" id="plArt"></span>
+        </div>
+        <div class="tonearm" id="plTonearm" aria-hidden="true">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+            <path class="ta-line" d="M91.5 11 V50"/>
+            <rect class="ta-light" x="88.1" y="48.5" width="6.8" height="15.5" rx="3.4"/>
+            <rect class="ta-mid" x="89.5" y="58" width="4" height="6.4" rx="1.5"/>
+            <circle class="ta-light" cx="91.5" cy="11" r="6.2"/>
+            <circle class="ta-hub" cx="91.5" cy="11" r="2.3"/>
+          </svg>
+        </div>
+      </div>
+      <div class="player__head">
+        <h2 class="player__title" id="plTitle">未在播放</h2>
+        <p class="player__sub" id="plSub"><span>从列表里选一首歌开始</span></p>
+      </div>
+    </section>
+
+    <section class="player__side" aria-label="歌词与播放控制">
+      <div class="player__lyrics" id="plLyrics" aria-label="歌词"></div>
+
+      <div class="player__pills">
+        <span class="fmt-chips" id="plFmt"></span>
+        <button type="button" class="pill-btn" id="plFavBtn" aria-pressed="false" aria-label="收藏当前歌曲" title="收藏" disabled><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></button>
+        <button type="button" class="pill-btn" id="plCastBtn" aria-pressed="false" aria-label="流转到小爱音箱" title="流转到小爱音箱"><svg class="icon" aria-hidden="true"><use href="#i-cast"/></svg></button>
+        <button type="button" class="pill-btn" id="plInfoBtn" aria-label="歌曲信息" title="歌曲信息" disabled><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button>
+      </div>
+
+      <div class="player__seek">
+        <span class="num" id="plCur">0:00</span>
+        <input id="plProgress" class="fader" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度">
+        <span class="num" id="plDur">0:00</span>
+      </div>
+
+      <div class="player__transport">
+        <button type="button" class="icon-btn player__mode" id="plMode" aria-label="列表循环" title="列表循环"><svg class="icon" aria-hidden="true"><use href="#i-repeat"/></svg></button>
+        <button type="button" class="icon-btn player__tbtn" id="plPrev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+        <button type="button" class="btn-play btn-play--xl" id="plPlay" aria-label="播放" title="播放"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+        <button type="button" class="icon-btn player__tbtn" id="plNext" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+        <button type="button" class="icon-btn player__mode" id="plQueue" aria-label="播放队列" title="播放队列"><svg class="icon" aria-hidden="true"><use href="#i-queue"/></svg></button>
+      </div>
+
+      <div class="player__vol">
+        <button type="button" class="icon-btn" id="plMute" aria-label="静音" aria-pressed="false" title="静音"><svg class="icon" aria-hidden="true"><use href="#i-volume"/></svg></button>
+        <input id="volume" class="fader fader--vol" type="range" min="0" max="100" value="100" step="1" aria-label="音量">
+      </div>
+    </section>
+  </div>
+
+
+</div>
+
+  <button type="button" class="player__scrim" id="plScrim" aria-label="关闭面板" hidden></button>
+  <aside class="sheet" id="plSheet" aria-label="播放队列与歌曲信息" aria-hidden="true">
+    <div class="sheet__head">
+      <h2 id="plSheetTitle">播放队列</h2>
+      <button type="button" class="icon-btn" id="plSheetClose" aria-label="关闭面板" title="关闭面板"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="sheet__body" id="plSheetBody"></div>
+  </aside>
+
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<noscript><p class="noscript">青柠音乐需要启用 JavaScript 才能使用。</p></noscript>
+<div id="dialogs"></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,92 +1,185 @@
 # 青柠音乐生态版 · QingNing Music Ecosystem
 
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/License-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
-[![Server](https://img.shields.io/badge/server-v0.3.13-2ea043)](../../releases)
-[![Platform](https://img.shields.io/badge/platform-fnOS%20%7C%20Web%20%7C%20Android%20%7C%20Windows-3DDC84)](docs/ROADMAP.md)
+[![Server](https://img.shields.io/badge/server-v0.3.13-2ea043)](../../releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-0.1.1-0078D6)](../../releases/latest)
+[![Android](https://img.shields.io/badge/Android-1.1.8%20%7C%201.8.4%20%7C%201.0.12%20%7C%200.9.33-3DDC84)](../../releases/latest)
+[![fnOS](https://img.shields.io/badge/fnOS-fpk-00A6ED)](../../releases/latest)
 
 > **青柠音乐生态版**是「青柠音乐」的独立演进分支：把自建音乐库做成**一个服务端 + 多端客户端**的完整生态。
-> 服务端（Rust）负责曲库、歌词/封面补全、转码、账号与小爱音箱流转；Web 端已内置；TV / 平板 / 车机 / 手机 / Windows 客户端按路线图逐步接入。
+> 服务端（Rust）负责曲库扫描与管理、歌词/封面/头像在线补全、转码、多账号权限、扫码登录与小爱音箱流转；Web 端内置于服务端；
+> 另有 **Windows 桌面端**（Rust + Tauri 2）、**Android 手机端 / 平板端 / TV 端 / 车机端 / 老电视兼容版**（Kotlin + Compose，共享 `qn-client` 与 `qn-qr-ui`）。
 >
 > 与原来的「青柠音乐」（连接飞牛 NAS 的本地播放器客户端，仓库 [`ziyang89/QingningMusic`](https://github.com/ziyang89/QingningMusic)）区分：本仓库是**独立服务端 + 生态版客户端**，不共用版本号与发布包。
 
-- 当前版本：**0.3.13**（版本号在 `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 两处同步）
-- 技术栈：**Rust**（Axum + Tokio + rusqlite/SQLite WAL + Lofty + ffmpeg 子进程 + rustls）+ 原生 JS Web 端（`web/` 编译时嵌入二进制，无构建步骤）
-- 飞牛应用包：`com.qingning.music`，产物 `dist/QingNingMusic_<ver>_x86.fpk`
-- 文档：[`docs/API.md`](docs/API.md) 接口契约 · [`docs/NETWORK.md`](docs/NETWORK.md) 网络发现与客户端选路规范 · [`docs/ROADMAP.md`](docs/ROADMAP.md) 多端路线图与实施计划 · [`fnos/README.md`](fnos/README.md) 逐版本更新记录
+**最新下载：** [Releases 最新版本（全端合集）](../../releases/latest) · [Windows 安装包](../../releases/latest/download/QingNingMusic-Windows-0.1.1-x64.msi) · [飞牛服务端 fpk](../../releases/latest/download/QingNingMusic_0.3.13_x86.fpk) · [手机端 APK](../../releases/latest/download/QingNingMusic-Phone-1.1.8-release.apk)
 
-## 路线图一览
+---
 
-| 阶段 | 内容 | 状态 |
-| --- | --- | --- |
-| M0 | 新仓库上线、Release、CI | 进行中 |
-| M1 | 服务端补齐（拼音搜索、客户端版本检查、歌单 / 进度同步 / 推荐 / 自助改密 / 媒体短效令牌均已完成） | 已完成 |
-| M2 | 现成 TV / 平板 / 车机三端接入青柠服务端（共享 Kotlin 模块 `qn-client` + 扫码 UI 模块 `qn-qr-ui`，单后端） | 已完成（`qn-client` + `qn-qr-ui` + TV 1.8.4 + 平板 1.0.12 + 车机 0.9.33 + TV 兼容版 1.7.4；均含小爱流转 + 服务端统一扫码登录；平板含修改密码） |
-| M3 | **Rust 核心 `qn-core` + Kotlin Compose 界面**重做三端 | 待开始 |
-| M4 | Android 手机端 | 1.1.8（`clients/android/phone-app`：歌单 / 自助改密 / 扫一扫授权大屏登录（「我的」右上角扫码图标，确认弹层倒计时；手机端本身直接手输地址 + 账号密码登录）；「我的 → 关于 → 应用更新」检查/下载/安装；「继续聆听」与跨端进度同步已整体下线） |
-| M5 | Windows 桌面端（Rust 核心 + Tauri 2 / Web 端同款 UI） | 0.1.1（`clients/windows/`；Rust 核心 + Tauri 2，无边框窗口 + 左侧导航 + 底部播放条 + 全屏播放页/桌面歌词/托盘/任务栏控制/精简模式/小爱流转/自动更新/开机自启/全局媒体键/多选与队列拖拽；MSI 中文安装界面与中文应用名） |
-| M6 | 跨端同步与 1.0 发布 | 待开始 |
+## 界面截图（Windows 桌面端 0.1.1）
 
-详细任务拆解、验收标准与风险见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+![首页](docs/screenshots/home.jpg)
 
-## 目录
+*首页：左侧导航 + 为你推荐 / 漫游播放 / 全部歌曲 / 继续聆听 / 我的歌单 / 艺术家 六卡布局，底部常驻播放条*
 
-```
-├─ server/                 Rust 服务端（单二进制 qingning-music）
-│  └─ src/                 main / config / db / models / auth / library / cover / online / tidy
-│                          api / social / qrlogin / error / state / network / netbind / tls / xiaomi / pinyin
-├─ clients/windows/        Windows 桌面端（Rust 核心 + Tauri 2 / WebView2，界面沿用 web/ 设计）
-├─ clients/android/        共享客户端：qn-client（Kotlin/JVM 后端与选路）、qn-qr-ui（共享扫码 UI）
-│                          + 手机端 phone-app + TV / 平板 / 车机（tv-app / pad-app / car-app）+ 老电视兼容版 tv-app-legacy
-├─ web/                    Web 端（index.html / style.css / app.js / qrcode.js（登录二维码，MIT） + fonts/ 自托管字体）
-├─ scripts/
-│  ├─ env.sh               开发环境（cargo + 便携 mingw gcc）
-│  ├─ dev-run.sh           启动本地开发实例（devdata，admin/test1234，58300）
-│  ├─ build-fnos.sh        交叉编译 Linux 静态服务端 + 图标 + fnpack 打包 .fpk
-│  ├─ smoke_test.py        端到端冒烟（扫描/搜索/收藏/历史/封面/Range/转码/搬家/对账）
-│  ├─ accounts_test.py     多账号与权限回归（最高权限管理员/管理员/普通用户）
-│  ├─ network_test.py      网络发现、公网地址自动学习、换域名、CORS、UDP 发现
-│  ├─ _testkit.py          测试脚本公共工具（Checker + http_json）
-│  ├─ make-fixtures.sh     生成测试音频（FLAC/MP3/OGG/ALAC/AAC）
-│  ├─ make-covers.mjs      渲染测试封面；make-fnos-icons.mjs 渲染飞牛图标
-│  └─ shoot.mjs            多视口截图自检
-├─ fnos/                   飞牛 fnOS 应用包工程（qingningmusic/ + README.md 部署与更新记录）
-├─ docs/                   API.md / NETWORK.md / ROADMAP.md
-└─ LICENSE                 CC BY-SA 4.0（官方全文）
-```
+| 全屏播放页 | 桌面歌词 |
+| --- | --- |
+| ![播放页](docs/screenshots/player.jpg) | ![桌面歌词](docs/screenshots/lyrics.jpg) |
+| 黑胶 + 唱臂 + 滚动歌词，收藏 / 一键流转小爱音箱 / 歌曲信息 | 透明置顶歌词条，鼠标移入显示控制条（配色、上下首、播放暂停、快退快进、锁定穿透、设置、关闭） |
 
-## 功能概览
+| 歌曲多选 | 设置（应用更新 / 开机自启） |
+| --- | --- |
+| ![多选](docs/screenshots/multisel.jpg) | ![设置](docs/screenshots/settings.jpg) |
+| 行勾选 + 表头全选，支持播放所选 / 批量添加到歌单 / 取消选择；队列支持拖动排序 | 检查更新并自动下载安装、开机自动启动开关、账号与关于 |
 
-- **曲库**：扫描入库（Lofty 标签 + ffprobe 兜底）、标签整理（`tidy.rs`）、内嵌/目录封面、按内容去重封面与懒生成缩略图、稳定 ID（改名/搬家保留收藏与历史）、缺失对账、运行中增删音乐目录并自动重扫。
-- **播放与浏览**：Web 端三栏布局（导航 + 主舞台 + 右栏正在播放）、Bento 首页、全部歌曲/专辑/艺术家/收藏/最近播放/搜索、全屏播放页（黑胶 + 滚动歌词 + 队列/信息抽屉）、列表/单曲/随机模式、`Ctrl K` 搜索、媒体快捷键。
-- **流媒体与转码**：`/api/v1/stream/{id}` 支持 Range；`/api/v1/transcode/{id}` ffmpeg 管道转码（mp3/flac/aac/opus），全局并发上限 2 个 ffmpeg。
-- **歌词 / 封面 / 头像在线补全**：QQ 音乐 + 网易云公开接口，按需 + 后台批量，带匹配打分与缓存（`online_meta` 记录已确认缺失，不重复请求）；可在设置里关闭。
-- **多账号**：最高权限管理员（最早创建账号）> 管理员 > 普通用户；收藏与播放历史按账号隔离；昵称/头像自定义；登录失败限流；会话 180 天过期 + 每账号最多 20 个。
-- **扫码登录**（`qrlogin.rs`，0.3.12 / 0.3.13）：未登录端（网页 / TV / 平板 / 车机 / Windows）出一次性登录二维码，已登录的手机端「我的 → 扫一扫」确认授权；确认后交付宽限 30 秒、10 秒内幂等重试、未取走会话过期或撤销时自动清理；`DELETE /api/v1/auth/qr/{code}` 可主动作废旧码。
-- **小爱音箱流转**（`xiaomi.rs`）：小米账号密码登录（图形验证码/二次验证）与米家扫码登录、passToken 续期、Mina UBus 推流/暂停/继续/停止/音量；流转时本机静音但状态同步，播完自动续播；多用户占用锁（管理员可强制结束）；不同型号静音下限与暂停/恢复容错；ALAC/APE/WAV 自动转 FLAC、其余转 MP3 缓存。
-- **HTTPS**：58300 同端口自动识别 HTTP/HTTPS；管理员在设置页上传 PEM 证书与私钥热生效，重启自动加载；证书保存在数据目录。
-- **网络发现**：`serverId`、`/api/v1/ping`、`/api/v1/network`（LAN + 公网端点）、UDP 58309 `QN_DISCOVER_V1` 发现、`/api/*` CORS；公网地址由已登录请求的 `Host` 自动学习（换域名即更新、旧地址留档）；设置页不展示网络卡片，全程自动。
-- **飞牛应用包**：x86_64 musl 静态二进制；桌面入口 `type: url` 打开 58300 端口；数据目录 data-share `qingningmusic`；默认账号 `admin / qingning1234`；启动日志 `/vol1/@appdata/com.qingning.music/info.log`。
+![精简模式](docs/screenshots/mini.jpg)
 
-## 运行（开发）
+*精简模式：窗口缩为 320×64 迷你播放条，置顶显示在屏幕右下角（封面 / 歌名歌手 / 上一首 / 播放暂停 / 下一首 / 还原）*
 
-环境：Windows + Git Bash；Rust（GNU 工具链）+ 便携 mingw gcc；`ffmpeg`/`ffprobe` 在 PATH；Python 3（测试用）。
+---
+
+## 功能特性
+
+### Windows 桌面端（`clients/windows/`，Rust 核心 + Tauri 2 / WebView2）
+
+- **连接与登录**：服务器地址手动输入 / 局域网自动发现；账号密码登录；手机扫码登录（一次性二维码，手机端「我的 → 扫一扫」确认授权）；会话持久化，下次启动自动登录。
+- **布局**：无边框窗口（自绘最小化 / 最大化 / 关闭，顶栏、左栏 logo 与播放页顶栏可拖动、双击最大化/还原）；左侧全高导航；主内容区 + 底部播放条（左：封面 / 歌名歌手同行 / 收藏 / 流转小爱音箱；中：三态循环 / 上一首 / 播放暂停 / 下一首 / 音量 + 进度条与时间；右：音质徽标 / 桌面歌词 / 播放列表）；全屏黑胶播放页。
+- **曲库与浏览**：首页六卡（为你推荐：多封面扇形 + 前 3 首预览 / 漫游播放 / 全部歌曲 / 继续聆听 / 我的歌单 / 艺术家）；全部歌曲 / 专辑 / 艺术家 / 歌单 / 收藏 / 最近播放；本地即时搜索（大库分页 200 / 120）；歌曲多选（播放所选、批量加入歌单）；队列抽屉拖动排序。
+- **播放**：`rodio` + `symphonia`（FLAC / MP3 / AAC / M4A / OGG / WAV 直放，AAC / ALAC / APE 等由服务端转码，失败自动降级）；三态播放模式（列表循环 / 单曲循环 / 随机）；进度拖动（统一重开缓存 + 解码快进，兼容 FLAC 等格式）；高 DPI 适配；播放相关命令全部异步，切歌不卡界面。
+- **歌词**：服务端歌词优先，无歌词时回退公共接口（lrclib.net）并缓存；播放页滚动歌词；**桌面歌词**独立透明置顶浮窗（默认深色歌词条，悬停控制条含配色切换、上一首/下一首、播放暂停、快退/快进 5 秒、锁定鼠标穿透、设置、关闭；4 套配色 + 三档字号，设置色块带文字色预览）。
+- **小爱音箱流转**：底栏弹层管理设备（读取绑定状态、切换音箱、推送当前曲目、停止流转）；播放页一键流转开关；流转后本机静音、播放器 UI 跟随音箱（曲目 / 进度 / 歌词 / 播放状态 / 音量），播放暂停、音量与静音、上一首/下一首（超过 3 秒重放当前曲）、点歌/播放全部/漫游/队列点选全部发给音箱；自然播完自动续播；停止流转后本机按音箱进度接回；重启应用自动接管；流转中切换音箱先停旧再推新。
+- **桌面集成**：关闭按钮 / Alt+F4 隐藏到右下角托盘继续播放；托盘菜单（显示主界面 / 播放暂停 / 上一首 / 下一首 / 桌面歌词 / 退出青柠音乐）；任务栏悬停缩略图显示当前歌曲封面（未播放时显示高清 logo）+ 上一首 / 播放暂停 / 下一首按钮；**精简模式**迷你播放条；**全局媒体键**（播放暂停 / 上一首 / 下一首 / 停止）与系统媒体面板信息（SMTC）；**单实例**（重复启动唤起已有窗口）；**开机自动启动**（启动后隐藏到托盘）；设置页**自动更新**（服务端优先 + GitHub Release `versions.json` 兜底 → 下载进度 → SHA-256 校验 → MSI 被动安装并自动拉起新版本）。
+
+### Android 各端（`clients/android/`，Kotlin + Compose，共享 `qn-client` / `qn-qr-ui`）
+
+- **手机端 `phone-app` 1.1.8**：竖屏三 tab + 右上搜索；首页横滑推荐卡；黑胶 + 唱臂播放页；歌单 / 收藏 / 流转弹层 / 修改密码 / 扫一扫授权大屏登录（「我的」右上角扫码图标，确认弹层带倒计时）；「我的 → 关于 → 应用更新」检查并下载安装新版本。
+- **平板端 `pad-app` 1.0.12**：横屏双栏布局（左侧常驻正在播放与歌词区），歌单、小爱流转、扫码登录、修改密码、应用内更新。
+- **TV 端 `tv-app` 1.8.4**：遥控器焦点导航、大屏播放页、小爱流转、服务端统一扫码登录（出码 → 手机确认 → 自动登录）、应用内更新。
+- **车机端 `car-app` 0.9.33**：方向盘媒体键、驾驶模式、通知栏元数据、progressive 转码、小爱流转、扫码登录、应用内更新。
+- **TV 兼容版 `tv-app-legacy` 1.7.4**：独立包名 `com.qingning.tvmusic.legacy`，面向 Android 5/6 老电视。
+
+### 服务端（`server/`，Rust 单二进制 + 内置 Web 端）
+
+- **曲库**：扫描入库（Lofty 标签 + ffprobe 兜底）、标签整理、内嵌/目录封面与缩略图、稳定 ID（改名/搬家保留收藏与历史）、缺失对账、运行中增删音乐目录并自动重扫。
+- **浏览与播放**：全部歌曲 / 专辑 / 艺术家 / 歌单 / 收藏 / 最近播放 / 搜索（拼音与首字母）；`/api/v1/stream/{id}` 支持 Range；`/api/v1/transcode/{id}` ffmpeg 转码（mp3 / flac / aac / opus，并发上限 2）。
+- **在线补全**：歌词 / 封面 / 头像通过公开接口按需 + 后台批量补全，带匹配打分与缓存（`online_meta` 记录已确认缺失，不重复请求），可在设置中关闭。
+- **账号与安全**：最高权限管理员 > 管理员 > 普通用户；收藏 / 历史 / 歌单按账号隔离；自助改密；登录限流；会话 180 天过期；媒体短效令牌。
+- **扫码登录**：未登录端（网页 / TV / 平板 / 车机 / Windows）出一次性登录二维码，已登录手机端扫码确认授权；确认交付宽限 30 秒、10 秒内幂等重试、过期自动清理、可主动作废。
+- **小爱音箱流转**：小米账号密码 / 米家扫码登录、passToken 续期、推流 / 暂停 / 继续 / 停止 / 音量、多用户占用锁（管理员可强制结束）、不同型号音量下限与暂停容错。
+- **网络与 HTTPS**：58300 同端口自动识别 HTTP/HTTPS（设置页上传证书热生效）；UDP 58309 局域网发现；`/api/v1/network` 返回 LAN + 公网端点；公网地址由已登录请求自动学习；`/api/*` CORS。
+- **内置 Web 端**：三栏布局、首页、全部歌曲 / 专辑 / 艺术家 / 歌单 / 收藏 / 最近播放 / 搜索、全屏播放页（歌词 / 队列 / 信息）、流转弹层、设置页（账号 / 播放 / 曲库 / 补全 / 小爱 / HTTPS）。
+
+---
+
+## 下载与安装
+
+所有安装包统一发布在 [Releases](../../releases/latest)（Latest 为全端合集，附件名以 `QingNingMusic-` 开头）：
+
+| 端 | 当前版本 | 附件 | 说明 |
+| --- | --- | --- | --- |
+| Windows 桌面端 | **0.1.1** | `QingNingMusic-Windows-0.1.1-x64.msi` | Windows 10/11 x64，需 WebView2 运行时（Win11 自带） |
+| 飞牛 NAS 服务端 | **0.3.13** | `QingNingMusic_0.3.13_x86.fpk` | fnOS 应用包，安装后浏览器访问 `http://NAS地址:58300` |
+| Android 手机端 | **1.1.8** | `QingNingMusic-Phone-1.1.8-release.apk` | Android 8+ |
+| Android 平板端 | **1.0.12** | `QingNingMusic-HD-1.0.12-release.apk` | 横屏平板 / 模拟器 |
+| Android TV 端 | **1.8.4** | `QingNingMusic-TV-1.8.4-release.apk` | Android TV / 电视盒子 |
+| Android TV 兼容版 | **1.7.4** | `QingNingMusic-TV-1.7.4-legacy-release.apk` | Android 5/6 老电视 |
+| Android 车机端 | **0.9.33** | `QingNingMusic-Car-0.9.33-release.apk` | 车载 Android |
+| 版本清单 | — | `versions.json` | 客户端应用内更新检查数据源 |
+
+### Windows 安装步骤
+
+1. 从 [Releases](../../releases/latest) 下载 `QingNingMusic-Windows-0.1.1-x64.msi`（4.92 MiB，SHA-256 见 Release 说明）。
+2. 双击运行 MSI，按**中文安装向导**选择安装目录并完成安装（应用名称、开始菜单与桌面快捷方式均为「青柠音乐」；安装目录默认为 `C:/Program Files\青柠音乐`，可执行文件为 `QingNingMusic.exe`）。
+3. 首次启动：输入服务端地址（如 `http://192.168.5.6:58300`，同一局域网可点「扫描局域网」自动发现），使用账号密码登录，或点「手机扫码」用已登录的手机端扫码确认。
+4. 安装完成后，可在「设置 → 应用更新」检查新版本并一键下载安装；在「设置 → 启动与桌面」开启开机自动启动。
+5. 点击右上角关闭或按 Alt+F4 会隐藏到右下角托盘继续播放；真正退出请右键托盘图标 →「退出青柠音乐」。
+
+> 安装包为中文界面；非中文系统如需英文界面安装包可自行从源码构建（见「快速开始」）。
+
+### 飞牛 NAS 服务端安装步骤
+
+1. 在飞牛 fnOS 应用中心选择「手动安装」，上传 `QingNingMusic_0.3.13_x86.fpk` 并安装。
+2. 安装完成后打开应用入口（或直接访问 `http://<NAS地址>:58300`）。
+3. 默认管理员账号：`admin`，默认密码：`qingning1234`（首次登录后请到「设置 → 修改密码」更换）。
+4. 在 Web 端「设置 → 曲库」添加音乐目录并扫描；如需外网访问可上传 HTTPS 证书；小爱音箱在「设置 → 小爱音箱」绑定小米账号并选择设备。
+5. 启动日志：`/vol1/@appdata/com.qingning.music/info.log`；数据目录：`qingningmusic`。
+
+### Android 各端安装步骤
+
+1. 下载对应 APK（手机 / 平板 / TV / TV 兼容版 / 车机），在系统设置中允许「安装未知来源应用」后安装。
+2. 打开应用：可手动输入服务端地址（如 `http://192.168.5.6:58300`）或使用「扫描局域网服务器」自动发现；输入账号密码登录。
+3. 已登录的手机端可在「我的」右上角「扫一扫」扫描网页 / TV / 平板 / 车机 / Windows 端登录页的二维码，确认后完成授权登录。
+4. 应用内「我的 → 关于 → 应用更新」可检查并下载安装新版本（读取 Release 的 `versions.json`）。
+
+---
+
+## 快速开始（开发运行）
+
+环境：Windows / Linux + Rust（stable）+ Node.js（仅 Windows 打包需要）+ `ffmpeg` / `ffprobe` + Python 3（测试）。
 
 ```bash
-source scripts/env.sh
-bash scripts/make-fixtures.sh          # 生成测试曲库 testdata/music
-bash scripts/dev-run.sh                # 开发实例：127.0.0.1:58300，admin / test1234，数据在 devdata/
-```
-
-手动启动：
-
-```bash
-cd server && cargo build --release
+# 1) 服务端（Rust）
+cd server
+cargo build --release
 ./target/release/qingning-music.exe \
   --bind "[::]:58300" --data-dir ../devdata --music-dirs ../testdata/music \
   --admin-user admin --admin-password test1234 --scan-on-start
+
+# 或使用脚本（Windows + Git Bash）
+source scripts/env.sh
+bash scripts/make-fixtures.sh
+bash scripts/dev-run.sh
 ```
 
-## 配置项（命令行参数 / 环境变量）
+```bash
+# 2) Windows 桌面端（Rust + Tauri 2）
+cd clients/windows
+cargo build --manifest-path src-tauri/Cargo.toml        # 调试运行
+./target/debug/QingNingMusic.exe
+
+# 打包 MSI（需要 Node.js 与 @tauri-apps/cli）
+npx @tauri-apps/cli build --bundles msi
+# 产物：target/release/QingNingMusic.exe
+#       target/release/bundle/msi/青柠音乐_<version>_x64_zh-CN.msi
+```
+
+```bash
+# 3) Android（Kotlin + Compose）
+export JAVA_HOME=$PWD/.toolchain/jdk-17.0.21.1+2 ANDROID_HOME=/c/Users/ziyan/AppData/Local/Android/Sdk
+.toolchain/gradle-8.11.1/bin/gradle.bat -p orange-music/clients/android/phone-app assembleRelease --offline --console=plain
+```
+
+---
+
+## 开发进度
+
+| 阶段 | 目标 | 主要交付 | 验收标准 | 预估 | 当前状态 |
+| --- | --- | --- | --- | --- | --- |
+| **M0 发布基线** | 新仓库上线、可复现构建 | GitHub 仓库、LICENSE/NOTICE、CI、Release | 克隆后按 README 可编译/测试通过；Release 附件可下载安装 | 0.5 天 | ✅ 已完成 |
+| **M1 服务端补齐** | 补齐客户端需要的接口 | 拼音/首字母搜索、客户端版本检查、歌单、推荐、自助改密、媒体令牌、限流加固 | 新接口有测试与文档；旧测试全过 | 3–5 天 | ✅ 已完成（0.3.13） |
+| **M2 现成三端改造** | 现有 TV/平板/车机连上服务端，功能对齐 | 共享 Kotlin 模块 `qn-client`、共享扫码 UI `qn-qr-ui`、单后端、统一扫码登录 | 三端验收清单全过 | 8–12 天 | ✅ 已完成（TV 1.8.4 / 平板 1.0.12 / 车机 0.9.33 / 兼容版 1.7.4） |
+| **M3 Rust 核心 + Kotlin 界面重做** | 三端换新架构（同一 Rust core + 共享 Compose UI） | `qn-core` + UniFFI、`ui-core`、TV/平板/车机新端 | 性能/内存不低于旧版；核心单测覆盖 ≥80%；灰度切换无回退 | 15–22 天 | ⏳ 待开始 |
+| **M4 手机端** | 新增 Android 手机客户端 | `phone-app`（竖屏 Compose，复用 `qn-client` + `qn-qr-ui`） | 连接/播放/歌词/收藏/流转/扫码/后台播放验收通过 | 5–8 天 | ✅ 已完成（1.1.8） |
+| **M5 Windows 端** | 新增 Windows 桌面客户端 | MSI 正式安装包（Rust 核心 + Tauri 2 / WebView2） | 连接、播放、歌词、歌单、扫码登录、托盘/媒体键、流转、自动更新 | 8–12 天 | ✅ 已完成（0.1.1 已发布） |
+| **M6 收尾 1.0** | 跨端一致性与发布 | 统一更新检查、跨端同步、文档、1.0.0 发布 | 各端版本矩阵发布完成，回滚预案可用 | 3–5 天 | ⏳ 待开始 |
+
+> 合计约 **43–65 人日**（单人节奏约 2–3 个月；M1 与 M2 可并行）。当前剩余 **M3** 与 **M6**。
+> 更细的任务拆解、验收标准与风险见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+
+**后续安排**：M3 抽取 Rust `qn-core` 共享核心并接入 Android 三端；M6 统一更新检查、版本矩阵与发布流程；Windows 端可选补充英文界面 MSI 附件。
+
+---
+
+## 版本与更新机制
+
+- 服务端：`GET /api/v1/client/version?platform=windows|phone|pad|car|tv&channel=release`（读取服务端数据目录 `clients.json`，改完即时生效）。
+- 客户端更新：读取最新 Release 的 [`versions.json`](../../releases/latest/download/versions.json)（各端 `versionCode` / `versionName` / `asset` / `sha256`）；Windows 端同时支持服务端版本检查与 GitHub 兜底。
+- Release 附件命名：`QingNingMusic-Windows-<ver>-x64.msi`、`QingNingMusic-Phone-<ver>-release.apk`、`QingNingMusic-TV-<ver>-release.apk`、`QingNingMusic-TV-<ver>-legacy-release.apk`、`QingNingMusic-HD-<ver>-release.apk`、`QingNingMusic-Car-<ver>-release.apk`、`QingNingMusic_<ver>_x86.fpk`、`versions.json`。
+- Windows 端自动更新流程：检查版本（服务端 → GitHub）→ 流式下载并显示进度 → SHA-256 校验 → `msiexec /passive` 安装 → 当前进程退出，安装完成后自动启动新版本。
+
+---
+
+## 配置项（服务端命令行参数 / 环境变量）
 
 | 参数 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- | --- |
@@ -98,21 +191,63 @@ cd server && cargo build --release
 | `--scan-on-start` | `QN_SCAN_ON_START` | `false` | 启动后立即扫描一次 |
 | `--ffmpeg` / `--ffprobe` | `QN_FFMPEG` / `QN_FFPROBE` | `ffmpeg` / `ffprobe` | 外部工具路径 |
 | `--transcode` | `QN_TRANSCODE` | `true` | 是否启用 `/api/v1/transcode` |
-| `--public-url` | `QN_PUBLIC_URL` | 空 | 高级覆盖：固定公布的公网地址（优先于自动学习，一般不需要） |
+| `--public-url` | `QN_PUBLIC_URL` | 空 | 固定公布的公网地址（优先于自动学习，一般不需要） |
 | `--server-name` | `QN_SERVER_NAME` | 主机名 | 默认显示名 |
 | `--discover-port` | `QN_DISCOVER_PORT` | `58309` | UDP 局域网发现端口，0 关闭 |
 | `--tls-cert` / `--tls-key` | `QN_TLS_CERT` / `QN_TLS_KEY` | 空 | 启动时加载的证书/私钥路径（默认读数据目录 `cert.pem`/`key.pem`） |
 
+---
+
+## 目录结构
+
+```
+├─ server/                 Rust 服务端（单二进制 qingning-music）
+│  └─ src/                 main / config / db / models / auth / library / cover / online / tidy
+│                          api / social / qrlogin / error / state / network / netbind / tls / xiaomi / pinyin
+├─ clients/windows/        Windows 桌面端（Rust 核心 + Tauri 2 / WebView2）
+│  ├─ src-tauri/           Rust 核心：api / core / player / audio / lyrics / models / session / taskbar / media / syswin
+│  ├─ web/                 前端：index.html / style.css / app.js / lyrics.html / lyrics.css / lyrics.js
+│  └─ src-tauri/wix/       WiX 本地化文件（zh-CN / en-US）
+├─ clients/android/        共享客户端：qn-client（Kotlin/JVM 后端与选路）、qn-qr-ui（共享扫码 UI）
+│                          + 手机端 phone-app + TV / 平板 / 车机（tv-app / pad-app / car-app）+ 老电视兼容版 tv-app-legacy
+├─ web/                    Web 端（index.html / style.css / app.js / qrcode.js（登录二维码，MIT） + fonts/ 自托管字体）
+├─ scripts/                开发与回归脚本（dev-run / build-fnos / smoke_test / accounts_test / network_test 等）
+├─ fnos/                   飞牛 fnOS 应用包工程（qingningmusic/ + README.md 部署与更新记录）
+├─ docs/                   API.md / NETWORK.md / ROADMAP.md / screenshots/
+└─ LICENSE                 CC BY-SA 4.0（官方全文）
+```
+
+---
+
 ## 测试
 
 ```bash
-# 需要先构建 release：cd server && cargo build --release
-python scripts/accounts_test.py        # 自带服务端进程（58312），账号与权限回归
-python scripts/network_test.py         # 自带服务端进程，网络发现/自动学习/换域名
-python scripts/smoke_test.py --base http://127.0.0.1:58300 --music testdata/music --user admin --password test1234
+# 服务端（Rust 单测 + Python 回归，CI 自动执行）
+cd server && cargo test --locked
+python scripts/network_test.py --bin server/target/release/qingning-music
+python scripts/accounts_test.py --bin server/target/release/qingning-music
+python scripts/social_test.py --bin server/target/release/qingning-music
+python scripts/qrlogin_test.py --bin server/target/release/qingning-music
+
+# Windows 客户端（CI 自动执行）
+cd clients/windows/src-tauri && cargo test --locked
 ```
 
-## 许可
+GitHub Actions（`.github/workflows/ci.yml`）：服务端测试与回归、`qn-client` JVM 单测、Windows 客户端测试、飞牛 fpk 构建（tag / 手动触发）。
+
+---
+
+## 文档
+
+- [`docs/API.md`](docs/API.md)：接口契约
+- [`docs/NETWORK.md`](docs/NETWORK.md)：网络发现与客户端选路规范
+- [`docs/ROADMAP.md`](docs/ROADMAP.md)：多端路线图与实施计划
+- [`clients/windows/README.md`](clients/windows/README.md)：Windows 客户端构建与功能说明
+- [`fnos/README.md`](fnos/README.md)：飞牛应用包部署与逐版本更新记录
+
+---
+
+## 许可与致谢
 
 - 源代码以 **CC BY-SA 4.0**（知识共享 署名-相同方式共享 4.0 国际，允许商用）发布，详见 [LICENSE](LICENSE)。
 - 使用、修改、分发本项目代码须保留原作者署名「青柠音乐生态版 / ziyang89」，并注明「基于青柠音乐生态版（作者 ziyang89）修改」，衍生作品须以相同协议发布。

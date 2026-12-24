@@ -2,7 +2,7 @@
 
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/License-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
 [![Server](https://img.shields.io/badge/server-v0.3.13-2ea043)](../../releases/latest)
-[![Windows](https://img.shields.io/badge/Windows-0.1.1-0078D6)](../../releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-0.1.2-0078D6)](../../releases/latest)
 [![Android](https://img.shields.io/badge/Android-1.1.8%20%7C%201.8.4%20%7C%201.0.12%20%7C%200.9.33-3DDC84)](../../releases/latest)
 [![fnOS](https://img.shields.io/badge/fnOS-fpk-00A6ED)](../../releases/latest)
 
@@ -12,11 +12,11 @@
 >
 > 与原来的「青柠音乐」（连接飞牛 NAS 的本地播放器客户端，仓库 [`ziyang89/QingningMusic`](https://github.com/ziyang89/QingningMusic)）区分：本仓库是**独立服务端 + 生态版客户端**，不共用版本号与发布包。
 
-**最新下载：** [Releases 最新版本（全端合集）](../../releases/latest) · [Windows 安装包](../../releases/latest/download/QingNingMusic-Windows-0.1.1-x64.msi) · [飞牛服务端 fpk](../../releases/latest/download/QingNingMusic_0.3.13_x86.fpk) · [手机端 APK](../../releases/latest/download/QingNingMusic-Phone-1.1.8-release.apk)
+**最新下载：** [Releases 最新版本（全端合集）](../../releases/latest) · [Windows 安装包](../../releases/latest/download/QingNingMusic-Windows-0.1.2-x64.msi) · [飞牛服务端 fpk](../../releases/latest/download/QingNingMusic_0.3.13_x86.fpk) · [手机端 APK](../../releases/latest/download/QingNingMusic-Phone-1.1.8-release.apk)
 
 ---
 
-## 界面截图（Windows 桌面端 0.1.1）
+## 界面截图（Windows 桌面端 0.1.2）
 
 ![首页](docs/screenshots/home.jpg)
 
@@ -77,7 +77,7 @@
 
 | 端 | 当前版本 | 附件 | 说明 |
 | --- | --- | --- | --- |
-| Windows 桌面端 | **0.1.1** | `QingNingMusic-Windows-0.1.1-x64.msi` | Windows 10/11 x64，需 WebView2 运行时（Win11 自带） |
+| Windows 桌面端 | **0.1.2** | `QingNingMusic-Windows-0.1.2-x64.msi` | Windows 10/11 x64，需 WebView2 运行时（Win11 自带） |
 | 飞牛 NAS 服务端 | **0.3.13** | `QingNingMusic_0.3.13_x86.fpk` | fnOS 应用包，安装后浏览器访问 `http://NAS地址:58300` |
 | Android 手机端 | **1.1.8** | `QingNingMusic-Phone-1.1.8-release.apk` | Android 8+ |
 | Android 平板端 | **1.0.12** | `QingNingMusic-HD-1.0.12-release.apk` | 横屏平板 / 模拟器 |
@@ -88,7 +88,7 @@
 
 ### Windows 安装步骤
 
-1. 从 [Releases](../../releases/latest) 下载 `QingNingMusic-Windows-0.1.1-x64.msi`（4.92 MiB，SHA-256 见 Release 说明）。
+1. 从 [Releases](../../releases/latest) 下载 `QingNingMusic-Windows-0.1.2-x64.msi`（4.92 MiB，SHA-256 见 Release 说明）。
 2. 双击运行 MSI，按**中文安装向导**选择安装目录并完成安装（应用名称、开始菜单与桌面快捷方式均为「青柠音乐」；安装目录默认为 `C:/Program Files\青柠音乐`，可执行文件为 `QingNingMusic.exe`）。
 3. 首次启动：输入服务端地址（如 `http://192.168.5.6:58300`，同一局域网可点「扫描局域网」自动发现），使用账号密码登录，或点「手机扫码」用已登录的手机端扫码确认。
 4. 安装完成后，可在「设置 → 应用更新」检查新版本并一键下载安装；在「设置 → 启动与桌面」开启开机自动启动。
@@ -160,7 +160,7 @@ export JAVA_HOME=$PWD/.toolchain/jdk-17.0.21.1+2 ANDROID_HOME=/c/Users/ziyan/App
 | **M2 现成三端改造** | 现有 TV/平板/车机连上服务端，功能对齐 | 共享 Kotlin 模块 `qn-client`、共享扫码 UI `qn-qr-ui`、单后端、统一扫码登录 | 三端验收清单全过 | 8–12 天 | ✅ 已完成（TV 1.8.4 / 平板 1.0.12 / 车机 0.9.33 / 兼容版 1.7.4） |
 | **M3 Rust 核心 + Kotlin 界面重做** | 三端换新架构（同一 Rust core + 共享 Compose UI） | `qn-core` + UniFFI、`ui-core`、TV/平板/车机新端 | 性能/内存不低于旧版；核心单测覆盖 ≥80%；灰度切换无回退 | 15–22 天 | ⏳ 待开始 |
 | **M4 手机端** | 新增 Android 手机客户端 | `phone-app`（竖屏 Compose，复用 `qn-client` + `qn-qr-ui`） | 连接/播放/歌词/收藏/流转/扫码/后台播放验收通过 | 5–8 天 | ✅ 已完成（1.1.8） |
-| **M5 Windows 端** | 新增 Windows 桌面客户端 | MSI 正式安装包（Rust 核心 + Tauri 2 / WebView2） | 连接、播放、歌词、歌单、扫码登录、托盘/媒体键、流转、自动更新 | 8–12 天 | ✅ 已完成（0.1.1 已发布） |
+| **M5 Windows 端** | 新增 Windows 桌面客户端 | MSI 正式安装包（Rust 核心 + Tauri 2 / WebView2） | 连接、播放、歌词、歌单、扫码登录、托盘/媒体键、流转、自动更新 | 8–12 天 | ✅ 已完成（0.1.2 已发布） |
 | **M6 收尾 1.0** | 跨端一致性与发布 | 统一更新检查、跨端同步、文档、1.0.0 发布 | 各端版本矩阵发布完成，回滚预案可用 | 3–5 天 | ⏳ 待开始 |
 
 > 合计约 **43–65 人日**（单人节奏约 2–3 个月；M1 与 M2 可并行）。当前剩余 **M3** 与 **M6**。

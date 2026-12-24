@@ -2219,6 +2219,7 @@ function closePlayer() {
   if (!pv || !S.playerOpen) return;
   closeSheet();
   S.playerOpen = false;
+  pv.scrollLeft = 0; pv.scrollTop = 0;
   pv.classList.remove('is-open'); pv.setAttribute('aria-hidden', 'true');
   document.body.classList.remove('player-open');
 }

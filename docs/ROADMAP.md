@@ -57,14 +57,14 @@
 | **M0 发布基线** | 新仓库上线、可复现构建 | GitHub `QingningMusicEcosystem`、LICENSE/NOTICE、CI、Release v0.3.5 | 克隆后按 README 可编译/测试通过；Release 附件可下载安装 | 0.5 天 |
 | **M1 服务端补齐** | 补齐客户端需要的接口 | 拼音/首字母搜索、客户端版本检查、歌单（P1）、播放进度同步（P1）、限流加固 | 新接口有测试与文档；旧测试全过 | 3–5 天 |
 | **M2 现成三端改造** | 现有 TV/平板/车机连上青柠服务端，功能对齐 | 共享 Kotlin 模块 `qn-client`；三端接入青柠服务端单后端（2026-12-21 决定移除飞牛 NAS 双后端）；三端接入服务端统一扫码登录（TV 1.8.4 / 平板 1.0.12 / 车机 0.9.33；共享扫码 UI 模块 `qn-qr-ui`） | 三端验收清单全过 | 8–12 天 |
-| **M3 Rust 核心 + Kotlin 界面重做** | 三端换新架构（同一 Rust core + 共享 Compose UI） | `qn-core` + UniFFI、`ui-core`、TV/平板/车机新端 | 性能/内存不低于旧版；核心单测覆盖 ≥80%；灰度切换无回退 | 15–22 天 |
+| **M3 Android 共享层收口（原 Rust 核心重做已取消）** | 五端保留 Kotlin + Compose，不重写架构 | **2026-12-25 决定取消 Rust 核心重做**：`qn-client` 继续作为逻辑共享层、`qn-qr-ui` 共享扫码 UI；按需抽 Kotlin `ui-core` 组件；核心规则用跨语言一致性测试向量兜底（按需，不设排期） | 五端现网可用即达标；不做 v2 灰度/双跑 | 按需（0，不设排期） |
 | **M4 手机端** | 新增 Android 手机客户端 | **已完成**：`phone-app` 1.1.8（`dist/QingNingMusic-Phone-1.1.8-release.apk`），竖屏 Compose，复用 `qn-client` + 共享扫码 UI `qn-qr-ui`；歌单 / 自助改密 / 扫一扫授权大屏登录；「继续聆听」（跨端进度同步）已于 1.1.6 整体下线 | 连接/播放/歌词/收藏/流转/扫码/后台播放验收通过 | 5–8 天 |
 | **M5 Windows 端** | 新增 Windows 桌面客户端 | MSI 正式安装包（Rust 核心 + Tauri 2 / Web 端同款界面） | 局域网/外网连接、播放、歌词、歌单、扫码登录、MSI 打包（托盘/媒体键、流转、自动更新待补） | 8–12 天 |
 | **M6 收尾 1.0** | 跨端一致性与发布 | 统一更新检查、跨端同步、文档、1.0.0 发布 | 各端版本矩阵发布完成，回滚预案可用 | 3–5 天 |
 
-> 2026-12-23 深夜：M5 Windows 桌面端与 M3 Rust `qn-core` 仍按计划待开始（今天暂未排期，明天 2026-12-24 可优先评估先做 Windows 端）。
+> 2026-12-25：M0–M2、M4、M5 全部完成（Windows 0.1.2、Android 五端 1.1.8 / 1.0.12 / 1.8.4 / 1.7.4 / 0.9.33 现网可用）；**M3 取消 Rust 核心重做**（见 §3 M3）；当前主线为 **M6 收尾 1.0**，之后进入 M7 持续迭代。
 
-> 合计约 **43–65 人日**（单人节奏约 2–3 个月；M1 与 M2 可并行）。
+> 合计约 **28–43 人日**（M3 取消后；单人节奏约 1.5–2 个月；M1 与 M2 可并行）。当前仅剩 **M6 收尾 1.0（3–5 天）**。
 
 ---
 
@@ -197,58 +197,21 @@
 7. 只支持青柠服务端：输入飞牛 NAS 地址（5667）明确提示「未找到青柠音乐服务端」；旧飞牛会话不再恢复。
 8. 无新增崩溃；内存 PSS 不高于旧版 +10%。
 
-### M3 Rust 核心 + Kotlin 界面重做（15–22 天）
+### M3 Android 共享层收口（原「Rust 核心 + Kotlin 界面重做」已取消，2026-12-25 决定）
 
-**3.1 工程结构（Monorepo 建议）**
+> **决策（2026-12-25）**：手机 / 平板 / TV / TV 兼容版 / 车机五端保留 **Kotlin + Jetpack Compose**，不再重写为 Rust 核心。原因：
+> 1. 五端已通过 `clients/android/qn-client`（Kotlin 共享库：接口 / 选路 / 会话 / 流转 / 扫码，64 项单测）+ `qn-qr-ui`（共享扫码 UI）实现逻辑与扫码共享，换 Rust 的共享收益有限；
+> 2. Windows 端最终走 **Rust + Tauri 2 + Web 前端**（不是 Compose Desktop），「一套 Rust core 同时服务 Android 与桌面」的前提已不成立；
+> 3. 引入 UniFFI + `cargo ndk` 多 ABI、`.so` ≤ 6MB 包体预算、Android 5/6 与 armv7 老电视兼容、NDK 崩溃排查成本高，而现有 Kotlin 实现已真机验收并发布；
+> 4. 用户确认五端已可正常使用，不重做。
 
-```
-QingningMusicEcosystem/
-├─ server/                 Rust 服务端（已有）
-├─ web/                    服务端内嵌 Web 端（已有）
-├─ core/                   Rust workspace（新增）
-│  ├─ qn-core/             纯逻辑库（无平台依赖，可跑 cargo test）
-│  └─ qn-core-ffi/         UniFFI 导出层（cdylib + Kotlin 绑定生成）
-├─ clients/
-│  ├─ android/
-│  │  ├─ ui-core/          Compose 共享组件/主题/歌词/封面/队列（Kotlin）
-│  │  ├─ tv/  pad/  car/  phone/   各端壳（布局、焦点、按键）
-│  ├─ windows/             Compose Desktop 壳（M5）
-├─ docs/  fnos/  scripts/
-```
+**保留的轻量做法（按需，不设排期、不阻塞 1.0）**
+- **逻辑共享**：继续以 `qn-client` 为唯一逻辑共享层（新能力优先加在这里，五端复用）；`qn-qr-ui` 继续共享扫码 UI。
+- **界面共享（可选）**：把重复的主题令牌 / 封面 / 歌词滚动 / 播放控制条等抽成 Kotlin `ui-core` 模块，各端渐进迁移，不强制。
+- **一致性兜底（可选）**：对选路、推荐打分、队列规则、歌词时间轴等「必须一致」的规则，用同一组 JSON 测试向量在 Kotlin 与 Rust（服务端 / Windows）各跑一遍，防止行为漂移。
+- **何时再评估 Rust 核心**：仅当新增非 Android 平台（Linux / macOS / 车机 Linux 等）或 Android 与 Windows 逻辑漂移成为维护负担时，再抽 Rust `qn-core`（届时只服务桌面端，不强行下沉到 Android）。
 
-**3.2 `qn-core` 职责（Rust，2–3 天打底 + 迭代）**
-
-- HTTP 客户端（reqwest + rustls，自签容忍可配置）、Bearer 注入、超时/重试/取消。
-- 选路与发现：把 `docs/NETWORK.md` §2 的算法从 Kotlin 原样移植（与 `server/src/network.rs` 共享端点模型定义）；UDP 发现；serverId 缓存与安全规则。
-- 模型：Track / Album / Artist / Playlist / Lyric / User / ServerInfo；分页与增量刷新。
-- 缓存：内存索引 + 磁盘快照（版本化二进制/JSON），媒体缓存索引（交给平台侧实现文件读写回调）。
-- 队列状态机：列表/单曲/随机、上一首/下一首、播完续播、随机种子、恢复会话；纯逻辑、可单测。
-- 推荐算法：把 Kotlin 版 `Recommender` 迁入（按收藏/播放/时间衰减），输出 id 列表。
-- 歌词：LRC 解析（含逐字标签兼容）、时间轴定位（当前行/进度）。
-- 转码策略：格式 → 档位（flac→mp3 320→mp3 128）；服务端能力探测（`/api/v1/health` 的 `transcode`）。
-- 小爱流转：`/api/v1/cast/*` 封装（状态/占用锁/推送/暂停/继续/音量）—— 手机/TV/车机/平板均可控制。
-- 事件：曲库变化、端点切换、播放状态（供 UI 订阅）。
-
-**3.3 `qn-core-ffi` 边界原则（2 天）**
-
-- 粗粒度接口：`login()`、`load_library_page()`、`search()`、`lyric()`、`set_favorite()`、`recommend()`、`queue_next()`、`cast_status()` 等；一次调用返回整块数据，避免逐字段跨语言调用。
-- 异步：UniFFI `async fn` → Kotlin `suspend`；取消通过 `CancellationToken`。
-- 错误：统一 `CoreError { Network, Auth, Server, NotFound, Busy, Cancelled }`；Kotlin 侧映射成用户文案。
-- 凭证：token 由 Kotlin 侧 `SessionStore`（Android Keystore 加密）持久化，通过 `configure(token)` 注入 core；core 不直接落盘 token。
-- 生成与构建：`uniffi-bindgen` 生成 Kotlin；`cargo ndk` 编 `arm64-v8a`、`armeabi-v7a`、`x86_64`；Gradle 自定义任务串联；CI 缓存 cargo 与 NDK。
-- 包体预算：3 个 ABI 的 `.so` 合计 ≤ 6MB（release + strip + LTO）；老电视包只带 `armeabi-v7a`。
-
-**3.4 `ui-core` 共享界面（3–4 天）**
-
-- 设计令牌（沿用 `Tokens.kt` 深梅夜色 + 品牌猩红 + 柔光玻璃 + 薄荷绿状态）。
-- 共享组件：封面（Coil）、歌词滚动（7 行大字/逐行高亮）、播放控制条、队列抽屉、歌曲信息面板、搜索框、空态/加载/错误态、设置卡片。
-- 平台抽象：`PlatformActions`（返回键、媒体键、Toast、文件缓存目录、网络状态回调）由各端实现。
-
-**3.5 各端切换（TV → 平板 → 车机，6–8 天）**
-
-- 每端新建 `v2` 模块（与旧版并存，独立 applicationId 后缀 `.v2` 先灰度）→ 双跑对比（功能清单 + 性能 + 内存）→ 达标后替换正式包名，旧版保留一个版本周期可回滚。
-- TV 端先做（测试设备 HK1 Box / 平板在手，迭代最快）；随后平板（横屏/沉浸歌词）；车机（方向盘键、驾驶模式、车机通知）。
-- 验收：启动到首屏（有快照）< 1.5s；5000 首全量刷新 < 3s；PSS 不高于旧版 +10%；端点切换 < 1s；无 JNI/NDK 崩溃（集成 crash 捕获到本地日志）；杀进程恢复队列与进度。
+**原方案存档**：M3 原「`core/qn-core` + `qn-core-ffi`（UniFFI）+ `ui-core` + TV/平板/车机 v2 灰度」详细设计见 git 历史（`docs/ROADMAP.md` 在提交 `e27df34` 时的版本）。
 
 ### 小爱音箱流转（跨端能力，2026-12-21 定）
 
@@ -312,12 +275,32 @@ QingningMusicEcosystem/
 - 功能对齐 TV 端 + 桌面特性（大库表格视图、多选队列、拖拽排序队列、全局搜索）。
 - **小爱音箱流转（重点端）**：播放页 / 迷你播放条 / 托盘菜单均可「流转到小爱音箱」；`qn-core` 暴露 `cast_*`，与平板端交互一致（推送、暂停/继续、上下首、自动续播、取消回到本机）。
 
-### M6 收尾与 1.0（3–5 天）
+### M6 收尾与 1.0（3–5 天，当前主线）
 
-- 跨端：收藏/历史/歌单/进度同步（服务端为准，冲突按 `updatedAt` 后写胜出）；多服务端切换界面；离线模式提示。
-- 更新：服务端 `/api/v1/client/version` + 各端内置更新器（Android 走 APK 下载安装，Windows 走 MSI）。
-- 文档：用户手册（连接、局域网/外网、常见问题）、开发文档（core FFI 接口、构建）、API 变更记录。
-- 发布：服务端 1.0.0、Android 各端 2.0.0、Windows 1.0.0；GitHub Release 矩阵与回滚说明。
+**6.1 更新统一**
+- 服务端：NAS 数据目录 `data/clients.json` 补 `windows` 通道（version / asset / sha256），让 Windows「设置 → 应用更新」的服务端优先路径也生效（当前走 GitHub Release `versions.json` 兜底，已可用）；核对 `/api/v1/client/version?platform=...` 对 tv / pad / car / phone / windows 各端返回正确。
+- 客户端：Android 五端 `AppUpdater`（读 Release `versions.json`，gh-proxy 兜底）、Windows `check_update / update_download / update_install`（服务端优先 + versions.json 兜底 + SHA-256 校验 + msiexec 被动安装）各回归一遍。
+- 可选：Windows 英文版 MSI 附件。
+
+**6.2 跨端一致性**
+- 收藏 / 历史 / 歌单 / 推荐：各端均以服务端账号数据为准，逐端回归（手机、平板、TV、TV 兼容版、车机、Windows、Web）。
+- 跨端播放进度同步已于服务端 0.3.13 下线（`/api/v1/progress*` 移除、手机 1.1.6 下线「继续聆听」），不再恢复。
+- 多服务端切换界面、离线 / 断网提示、错误文案统一（各端错误 → 用户可读文案）。
+
+**6.3 文档**
+- 用户手册：连接（局域网 / 外网 / HTTPS / 扫码）、常见问题、各端安装与更新、小爱流转配置。
+- 开发文档：目录结构、构建与发布流程（Android / Windows MSI / 服务端 fpk）、`qn-client` 接口说明、API 变更记录（CHANGELOG）。
+- 仓库 README / Release 模板与截图保持最新（0.1.2 与 Android 各端截图已完成）。
+
+**6.4 1.0.0 发布矩阵与回滚**
+- 服务端 1.0.0、Android 各端 2.0.0（手机 / 平板 / TV / TV 兼容版 / 车机）、Windows 1.0.0；`versions.json` 各通道同步。
+- 发布检查单：CI 全绿、公网下载 200、SHA-256 校验、NAS 同步、Release 说明与截图、回滚预案（保留上一版附件；固定 UpgradeCode、versionCode 只增不减；如需回退给出手动安装旧包步骤）。
+
+### M7 持续迭代（1.0 之后，无固定排期）
+
+- 体验优化与 bug 修复：按用户反馈滚动进 backlog；各端大库性能、歌词 / 封面补全、小爱流转稳定性。
+- 可选项：Windows 英文版 MSI；Kotlin `ui-core` 渐进抽取；跨语言一致性测试向量；NAS `clients.json` 自动同步。
+- 架构评估：若新增非 Android 平台或跨端逻辑漂移明显，再评估抽 Rust `qn-core`。
 
 ---
 
@@ -361,3 +344,4 @@ QingningMusicEcosystem/
 7. ✅ 平板端 1.0.5：**小爱音箱流转**（左栏 + 播放页两处入口，播放页胶囊行居中）；`qn-client` 新增 `cast*` 接口（49 项单测）；顺带修复断开清队列、重建队列误报第 0 首、本地缓存文件数据源三处问题（TV 1.8.1 同步前两处）。**下一步：M2.4 车机端接入（`car-app`，额外回归方向盘媒体键与驾驶模式）**。
 8. ✅ 平板端 1.0.6–1.0.10（2026-12-22 凌晨）：流转弹窗内小爱音量滑块（`qn-client.castVolume`，`/api/v1/cast/volume` 0–100 钳制）；流转胶囊只放图标；弹窗重做（小米音频输出样式 + 柔光白玻璃蒙皮、本机/小爱设备项点即切换、本机/小爱音量条、进度与播放控制、去底部提示）；设置页胶囊与流转选中蒙皮去薄荷改白色蒙皮（`ChipTone.White`）。**下一步不变：M2.4 车机端接入**。
 9. ✅ M2.4 车机端接入（2026-12-22 晚，车机 0.9.31 release）：`car-app` 照 tv-app/pad-app 同一套接入 `qn-client`（`_archive_m2/` 备份旧数据层 12 kt + 2 gradle）；progressive 转码（去 HLS 心跳）、白色蒙皮胶囊；**实测（平板 `fa705e3e` 模拟车机屏 1920×1080 / 320dpi + dev server 0.0.0.0:58300 devdata 6 首）**：连接页新文案 → 登录成功首页「DONGGUA 已连接 · 6 首」自动播放 → ALAC Sample 自动转码播放 → 播放页 → 方向盘媒体键 `input keyevent 85/87/88`（暂停 / 下一首 / 上一首）→ 驾驶模式（光盘、歌词、音量条、控制键、× 退出）→ 设置页「青柠音乐服务端 · 192.168.5.17:58300 · admin · 已连接 · 局域网直连」+ 白蒙皮胶囊 → 断开回连接页（预填地址/账号）→ 输密码重连 → 冷重启 `restore session: 这些那些 · pos=5683 · playing=true` + `snapshot restore: 6 首 · queue=6 · 0ms`；系统媒体面板/Avrcp 收到曲目元数据；测完 `wm size/density reset` 还原平板、停测试服务端。**三端 M2 接入全部完成。下一步：M2 验收收尾 → M3（Rust `qn-core` + Compose 重做三端）或 M4 手机端 / M5 Windows。**
+10. ✅ **2026-12-25 计划调整**：Windows 0.1.2 修复发布（Release `v2026.12.25`）+ Android 各端截图补充；用户决定 **取消 M3 Rust 核心重做**（五端保留 Kotlin + Compose，`qn-client` 继续共享逻辑），主线切换到 **M6 收尾 1.0**，之后进入 M7 持续迭代。

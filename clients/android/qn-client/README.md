@@ -21,7 +21,7 @@
 | 扫码登录 | `QrConnect.kt`（`QrLoginCode`） / `QrDecoder.kt` | ✅ 服务端 0.3.12 扫码登录：二维码内容 `qingning://login?code=<32 位十六进制登录码>`（纯 ASCII，不含账号密码）；`QrLoginCode.encode / parse / normalize`（只认 `qingning://login`，拒绝旧的 `qingning://connect` 地址码与任意其他二维码）；`QrDecoder.decodeLuma` 用 ZXing core 3.5.3 解相机亮度帧（含反色）；`QnBackend.qrLoginCreate / qrLoginPoll / qrLoginScan / qrLoginApprove / qrLoginDeny / qrLoginRevoke` 与 `QrLoginCreate / QrLoginScan / QrLoginAction / QrLoginPoll`（含 `username`）模型；`QrLoginFlow.kt` 为 TV / 平板 / 车机共用轮询流程（本地到期兜底自动换新码、到期或取消时撤销旧码、网络抖动不丢码）；发起端接管会话：`QnBackend.loginWithToken(base, token)`（bind / 刷新 `/network` 端点 / 写 token / 选路 / 落盘，与密码登录收尾一致）+ `connectWithLoginToken(base, token)`（候选地址规范化 → 探测服务端 → 接管会话，各端 `Repository.connectWithToken` 统一调用） |
 | 单元测试 | `src/test/...` | ✅ 64 项（新增 `QrLoginFlowTest` 2 项：本地到期自动换新码并撤销旧码、确认成功交付 token 且不撤销）（JVM + MockWebServer）：选路评分/迟滞/冷却/剔除、UDP 合并、换域名、换服务端检测、端点失效重选重试、登录顺序（换服务端不误清新 token）、错误码映射、拼音 `q` 透传、媒体域名改写、小爱流转（状态/实时/推送/冲突/控制）、快照版本与键校验、歌单 / 改密接口、扫码登录码解析（拒旧地址码 / 恶意内容）与真实 QR 亮度帧解码（含反色）、扫码登录六个接口（入参 / 出参 / 404 映射、approved 带 user.username、DELETE 撤销）、`loginWithToken` 接管会话（Bearer 生效、空参拒绝） |
 
-**下一步**：M5 Windows 桌面端（复用本模块 + 共享扫码 UI `qn-qr-ui`）；M3 Rust `qn-core` 重构按路线图推进。平板 / 车机 / TV 的共享扫码 UI 已收口到 `clients/android/qn-qr-ui`（`QrCodeView`、`QrLoginDialog`）。
+**下一步**：M6 收尾 1.0（统一更新检查、跨端一致性回归、文档与 1.0.0 发布）；原 M3「Rust `qn-core` 重构」已于 2026-12-25 取消，五端继续以本模块作为 Kotlin 逻辑共享层（`qn-qr-ui` 共享扫码 UI），按需补充组件共享与一致性测试。
 
 ### Android 接入参考（tv-app 1.8.1 / pad-app 1.0.5 已落地）
 

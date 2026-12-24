@@ -16,12 +16,15 @@ use windows::Win32::Graphics::Gdi::{
     CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, MOD_NOREPEAT, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP,
+};
 use windows::Win32::UI::Shell::{
     DefSubclassProc, ITaskbarList3, SetWindowSubclass, TaskbarList, THUMBBUTTON, THUMBBUTTONMASK,
     THBF_ENABLED, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBN_CLICKED,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, DestroyIcon, RegisterWindowMessageW, HICON, ICONINFO, WM_COMMAND,
+    CreateIconIndirect, DestroyIcon, RegisterWindowMessageW, HICON, ICONINFO, WM_COMMAND, WM_HOTKEY,
     WM_DWMSENDICONICLIVEPREVIEWBITMAP, WM_DWMSENDICONICTHUMBNAIL,
 };
 
@@ -243,6 +246,22 @@ unsafe extern "system" fn subclass_proc(
         }
         return LRESULT(0);
     }
+    if msg == WM_HOTKEY {
+        // 全局媒体键（播放/暂停、上一首、下一首、停止）→ 与托盘动作共用前端处理
+        let act = match wparam.0 as i32 {
+            1 => "toggle",
+            2 => "next",
+            3 => "prev",
+            4 => "stop",
+            _ => "",
+        };
+        if !act.is_empty() {
+            if let Some(app) = APP.get() {
+                let _ = app.emit("media_key", act);
+            }
+            return LRESULT(0);
+        }
+    }
     let tb_msg = TASKBAR_MSG.load(Ordering::Relaxed);
     if tb_msg != 0 && msg == tb_msg {
         // 资源管理器重启后重新添加按钮
@@ -358,6 +377,18 @@ pub fn init(app: &AppHandle, hwnd: HWND, logo: Option<(Vec<u8>, usize, usize)>) 
         // 去掉 Windows 11 给无边框窗口绘制的系统边框（精简模式/主窗口不再有白边）
         let none: u32 = DWMWA_COLOR_NONE;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &none as *const u32 as *const _, 4);
+        // 全局媒体键热键（不依赖 SMTC 会话是否被系统选中）
+        for (id, vk, name) in [
+            (1, VK_MEDIA_PLAY_PAUSE.0 as u32, "play/pause"),
+            (2, VK_MEDIA_NEXT_TRACK.0 as u32, "next"),
+            (3, VK_MEDIA_PREV_TRACK.0 as u32, "prev"),
+            (4, VK_MEDIA_STOP.0 as u32, "stop"),
+        ] {
+            match RegisterHotKey(Some(hwnd), id, MOD_NOREPEAT, vk) {
+                Ok(()) => {}
+                Err(e) => eprintln!("[taskbar] RegisterHotKey {name} failed: {e}"),
+            }
+        }
         let msg = RegisterWindowMessageW(windows::core::w!("TaskbarCreated"));
         TASKBAR_MSG.store(msg, Ordering::Relaxed);
         let icons = Icons {

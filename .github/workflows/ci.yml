@@ -142,3 +142,19 @@ jobs:
           name: fnos-fpk-unsigned
           path: dist/*.fpk
           if-no-files-found: error
+
+  windows-client:
+    name: Windows 客户端测试
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/windows/src-tauri
+
+      - name: Rust 单元测试（clients/windows）
+        working-directory: clients/windows/src-tauri
+        run: cargo test --locked

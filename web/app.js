@@ -419,7 +419,7 @@
     { id: 'shuffle', icon: 'shuffle', label: '随机播放' },
   ];
 
-  /* LRC 解析：一行多时间戳、同时间戳第二行作译文、行内 \u2009 分隔译文（QQ 音乐格式） */
+  /* LRC 解析：一行多时间戳、同时间戳第二行作译文、行内 \u2009 分隔译文（常见 LRC 译文格式） */
   function parseLrc(raw) {
     const out = [];
     const lines = String(raw || '').split(/\r?\n/);

@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "QingNingMusic",
-  "version": "0.1.0",
+  "productName": "青柠音乐",
+  "mainBinaryName": "QingNingMusic",
+  "version": "0.1.1",
   "identifier": "com.qingning.music.windows",
   "build": {
     "frontendDist": "../web"
@@ -35,6 +36,12 @@
       "icons/128x128.png",
       "icons/icon.ico"
     ],
+    "windows": {
+      "wix": {
+        "language": { "zh-CN": { "localePath": "wix/zh-CN.wxl" } },
+        "upgradeCode": "d039b7c8-4add-53e8-8434-f1b1399d8e4b"
+      }
+    },
     "shortDescription": "青柠音乐 Windows 桌面端",
     "longDescription": "青柠音乐 Windows 桌面端：连接自建 NAS 曲库，支持无损播放、歌词、队列与歌单。"
   }

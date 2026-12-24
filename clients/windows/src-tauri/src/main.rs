@@ -4,9 +4,11 @@ mod api;
 mod audio;
 mod core;
 mod lyrics;
+mod media;
 mod models;
 mod player;
 mod session;
+mod syswin;
 mod taskbar;
 
 use core::AppCtx;
@@ -216,6 +218,12 @@ async fn queue_get(ctx: State<'_, Arc<AppCtx>>) -> Result<Vec<Track>, String> {
     run(move || c.queue_get()).await
 }
 
+#[tauri::command]
+async fn queue_reorder(ctx: State<'_, Arc<AppCtx>>, from: usize, to: usize) -> Result<(), String> {
+    let c = ctx.inner().clone();
+    run(move || c.queue_reorder(from, to)).await
+}
+
 // ---------------------------------------------------------------- 歌词 / 封面
 
 #[tauri::command]
@@ -242,6 +250,36 @@ async fn change_password(ctx: State<'_, Arc<AppCtx>>, old_password: String, new_
 async fn check_update(ctx: State<'_, Arc<AppCtx>>) -> Result<Value, String> {
     let c = ctx.inner().clone();
     run(move || c.check_update()).await?
+}
+
+#[tauri::command]
+async fn update_download(app: tauri::AppHandle, ctx: State<'_, Arc<AppCtx>>, url: String, version: String, sha256: String) -> Result<String, String> {
+    let c = ctx.inner().clone();
+    run(move || c.update_download(&app, &url, &version, &sha256)).await?
+}
+
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    core::AppCtx::update_install(&app, &path)
+}
+
+#[tauri::command]
+fn autostart_get() -> bool {
+    syswin::autostart_get()
+}
+
+#[tauri::command]
+fn autostart_set(enabled: bool) -> Result<(), String> {
+    syswin::autostart_set(enabled)
+}
+
+/// 同步系统媒体控制（SMTC）卡片信息
+#[tauri::command]
+fn media_set_meta(title: String, artist: String, album: String, playing: bool, duration_ms: i64, position_ms: i64) {
+    #[cfg(target_os = "windows")]
+    media::set_meta(&title, &artist, &album, playing, duration_ms, position_ms);
+    #[cfg(not(target_os = "windows"))]
+    let _ = (title, artist, album, playing, duration_ms, position_ms);
 }
 
 // ---------------------------------------------------------------- 无边框窗口控制
@@ -395,7 +433,7 @@ fn lyrics_set_locked(app: tauri::AppHandle, locked: bool) -> Result<(), String> 
     Ok(())
 }
 
-/// 精简模式（QQ 音乐式迷你条）：窗口缩成右下角小条并置顶，退出时还原原尺寸与位置
+/// 精简模式（迷你播放条）：窗口缩成右下角小条并置顶，退出时还原原尺寸与位置
 #[tauri::command]
 fn win_set_mini(window: tauri::Window, on: bool) -> Result<(), String> {
     use tauri::{LogicalPosition, LogicalSize};
@@ -535,9 +573,11 @@ fn enable_dpi_awareness() {
 fn main() {
     #[cfg(target_os = "windows")]
     enable_dpi_awareness();
+    syswin::ensure_single_instance();
     eprintln!("[boot] starting");
+    let autostart_launch = std::env::args().any(|a| a == "--autostart");
     tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
             eprintln!("[boot] setup start");
             let ctx = AppCtx::new(app.handle().clone());
             app.manage(ctx);
@@ -554,10 +594,15 @@ fn main() {
                         taskbar::init(app.handle(), hwnd, logo);
                     }
                 }
+                if autostart_launch {
+                    let _ = w.hide();
+                }
             }
             if let Err(e) = setup_tray(app) {
                 eprintln!("[boot] tray setup failed: {e}");
             }
+            #[cfg(target_os = "windows")]
+            media::init(app.handle());
             eprintln!("[boot] setup done");
             Ok(())
         })
@@ -601,10 +646,16 @@ fn main() {
             player_volume,
             player_state,
             queue_get,
+            queue_reorder,
             lyric_get,
             cover_get,
             change_password,
             check_update,
+            update_download,
+            update_install,
+            autostart_get,
+            autostart_set,
+            media_set_meta,
             cast_status,
             cast_devices,
             cast_select_device,

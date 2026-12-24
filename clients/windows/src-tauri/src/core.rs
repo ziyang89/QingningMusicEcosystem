@@ -925,6 +925,32 @@ impl AppCtx {
         }
     }
 
+    /// 拖动重排播放队列：保持「当前正在播放的那一首」不变
+    pub fn queue_reorder(self: &Arc<Self>, from: usize, to: usize) {
+        let changed = {
+            let mut g = self.inner.lock().unwrap();
+            let len = g.queue.len();
+            if from >= len || to >= len || from == to {
+                false
+            } else {
+                let t = g.queue.remove(from);
+                g.queue.insert(to, t);
+                if g.queue_idx == from {
+                    g.queue_idx = to;
+                } else if from < g.queue_idx && to >= g.queue_idx {
+                    g.queue_idx -= 1;
+                } else if from > g.queue_idx && to <= g.queue_idx {
+                    g.queue_idx += 1;
+                }
+                g.queue_ver += 1;
+                true
+            }
+        };
+        if changed {
+            self.emit_player();
+        }
+    }
+
     pub fn player_seek(&self, ms: i64) -> Result<(), String> {
         self.audio.seek(ms).map_err(|e| format!("无法定位到该位置：{e}"))
     }
@@ -1062,22 +1088,122 @@ impl AppCtx {
         api.change_password(old, new).map(|r| r.revoked_sessions).map_err(|e| e.msg)
     }
 
+    /// 检查更新：先问服务端 `/api/v1/client/version`，服务端没有 windows 条目时回退 GitHub Release 的 versions.json；
+    /// 只有远端版本高于当前版本才标记 available=true。
     pub fn check_update(&self) -> Result<Value, String> {
-        let (api, base) = {
+        let (base, session_host) = {
             let g = self.inner.lock().unwrap();
-            (g.api.clone(), g.base.clone())
+            (g.base.clone(), g.session.host.clone())
         };
-        let _ = api;
-        let b = if base.is_empty() { normalize_host(&self.inner.lock().unwrap().session.host) } else { base };
-        if b.is_empty() {
-            return Err("请先连接服务器".into());
+        let b = if base.is_empty() { normalize_host(&session_host) } else { base };
+        let cur = env!("CARGO_PKG_VERSION");
+        let mut best: Option<(String, String, String, String)> = None; // (version, url, notes, sha256)
+
+        if !b.is_empty() {
+            if let Ok(info) = Api::client_version(&b, "windows", "release") {
+                if info.available && !info.version.trim().is_empty() && !info.url.trim().is_empty() {
+                    best = Some((info.version.clone(), info.url.clone(), info.notes.clone(), String::new()));
+                }
+            }
         }
-        let info = Api::client_version(&b, "windows", "release").map_err(|e| e.msg)?;
+        // GitHub Release 的 versions.json（含 windows 通道）作为兜底 / 更新源
+        if let Some(w) = fetch_github_versions() {
+            if let Some(win) = w.get("windows") {
+                let ver = win.get("versionName").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let asset = win.get("asset").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let notes = win.get("notes").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let sha = win.get("sha256").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if !ver.is_empty() && !asset.is_empty() {
+                    let url = format!("https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/{asset}");
+                    let better = match &best {
+                        Some((v, _, _, _)) => semver_cmp(&ver, v) > 0,
+                        None => true,
+                    };
+                    if better {
+                        best = Some((ver, url, notes, sha));
+                    }
+                }
+            }
+        }
+        let (version, url, notes, sha256) = best.unwrap_or_default();
+        let available = !version.is_empty() && semver_cmp(&version, cur) > 0;
         Ok(json!({
-            "platform": info.platform, "channel": info.channel, "available": info.available,
-            "version": info.version, "versionCode": info.version_code, "url": info.url,
-            "notes": info.notes, "mandatory": info.mandatory, "current": env!("CARGO_PKG_VERSION"),
+            "platform": "windows", "channel": "release", "available": available,
+            "version": version, "url": if available { url } else { String::new() },
+            "notes": notes, "sha256": sha256, "current": cur, "latest": version,
+            "mandatory": false,
         }))
+    }
+
+    /// 下载更新 MSI 到临时目录（流式写入并 emit `update_progress`），校验大小与 SHA-256
+    pub fn update_download(&self, app: &AppHandle, url: &str, version: &str, sha256: &str) -> Result<String, String> {
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err("更新地址无效".into());
+        }
+        let safe_ver: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-').collect();
+        let dest = std::env::temp_dir().join(format!("QingNingMusic-Windows-{}-update.msi", if safe_ver.is_empty() { "new" } else { &safe_ver }));
+        let client = reqwest::blocking::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(600))
+            .user_agent(format!("QingNingMusic-Windows/{}", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let mut resp = client.get(url).send().map_err(|e| format!("下载失败：{e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("下载失败（HTTP {}）", status.as_u16()));
+        }
+        use std::io::{Read, Write};
+        use sha2::Digest;
+        let total = resp.content_length().unwrap_or(0);
+        let mut file = std::fs::File::create(&dest).map_err(|e| format!("无法写入更新文件：{e}"))?;
+        let mut hasher = sha2::Sha256::new();
+        let mut done: u64 = 0;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = resp.read(&mut buf).map_err(|e| format!("下载中断：{e}"))?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n]).map_err(|e| format!("写入更新文件失败：{e}"))?;
+            hasher.update(&buf[..n]);
+            done += n as u64;
+            let _ = app.emit("update_progress", json!({ "done": done, "total": total }));
+        }
+        drop(file);
+        if done < 1024 {
+            let _ = std::fs::remove_file(&dest);
+            return Err("下载的更新包不完整".into());
+        }
+        let expect = sha256.trim().to_ascii_lowercase();
+        if !expect.is_empty() {
+            let got = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+            if got != expect {
+                let _ = std::fs::remove_file(&dest);
+                return Err("更新包校验失败（SHA-256 不一致）".into());
+            }
+        }
+        Ok(dest.to_string_lossy().to_string())
+    }
+
+    /// 启动 MSI 安装（被动模式：显示进度条，无需交互）并退出当前进程
+    pub fn update_install(app: &AppHandle, path: &str) -> Result<(), String> {
+        let p = std::path::Path::new(path);
+        if !p.is_file() || !path.to_ascii_lowercase().ends_with(".msi") {
+            return Err("更新包不存在".into());
+        }
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("msiexec")
+            .args(["/i", path, "/passive", "/norestart", "AUTOLAUNCHAPP=1"])
+            .creation_flags(0x0000_0008) // DETACHED_PROCESS：安装器独立于当前进程
+            .spawn()
+            .map_err(|e| format!("无法启动安装程序：{e}"))?;
+        let handle = app.clone();
+        thread::spawn(move || {
+            thread::sleep(std::time::Duration::from_millis(900));
+            handle.exit(0);
+        });
+        Ok(())
     }
 
     // ---------------------------------------------------------------- 流转到小爱音箱
@@ -1157,4 +1283,45 @@ pub fn _palette_hash(s: &str) -> i32 {
 #[allow(dead_code)]
 fn _keep_lossless(codec: &str, format: &str) -> bool {
     is_lossless(codec, format)
+}
+
+// ---------------------------------------------------------------- 更新检查辅助
+
+/// 比较 x.y.z 版本号：a>b 返回 1，相等 0，小于 -1
+fn semver_cmp(a: &str, b: &str) -> i32 {
+    fn parts(s: &str) -> Vec<i64> {
+        s.trim().trim_start_matches('v').split(|c: char| c == '.' || c == '-' || c == '+')
+            .map(|p| p.parse::<i64>().unwrap_or(0)).collect()
+    }
+    let (pa, pb) = (parts(a), parts(b));
+    for i in 0..pa.len().max(pb.len()) {
+        let x = *pa.get(i).unwrap_or(&0);
+        let y = *pb.get(i).unwrap_or(&0);
+        if x != y { return if x > y { 1 } else { -1 }; }
+    }
+    0
+}
+
+/// 拉取 GitHub Release 的 versions.json（带 gh-proxy 镜像兜底）
+fn fetch_github_versions() -> Option<Value> {
+    let urls = [
+        "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/versions.json",
+        "https://gh-proxy.com/https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/versions.json",
+    ];
+    let c = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(6))
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent(format!("QingNingMusic-Windows/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .ok()?;
+    for u in urls {
+        if let Ok(r) = c.get(u).send() {
+            if r.status().is_success() {
+                if let Ok(v) = r.json::<Value>() {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
 }

@@ -1,0 +1,8 @@
+<WixLocalization Culture="zh-cn" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="TauriLanguage">2052</String>
+  <String Id="TauriCodepage">936</String>
+  <String Id="LaunchApp">安装完成后启动 青柠音乐</String>
+  <String Id="DowngradeErrorMessage">已安装更新版本的青柠音乐，无需重复安装。</String>
+  <String Id="PathEnvVarFeature">将青柠音乐安装目录加入 PATH 环境变量。</String>
+  <String Id="InstallAppFeature">安装青柠音乐。</String>
+</WixLocalization>

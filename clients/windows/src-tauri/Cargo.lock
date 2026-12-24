@@ -2513,7 +2513,7 @@ dependencies = [
 
 [[package]]
 name = "qingning-music-windows"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "qrcode",
@@ -2521,6 +2521,7 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "uuid",

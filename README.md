@@ -38,6 +38,34 @@
 
 ---
 
+## 界面截图（Android 各端）
+
+| 手机端 · 首页 | 手机端 · 播放页 | 手机端 · 歌词页 | 手机端 · 我的 |
+| --- | --- | --- | --- |
+| ![手机首页](docs/screenshots/phone-home.jpg) | ![手机播放页](docs/screenshots/phone-player.jpg) | ![手机歌词](docs/screenshots/phone-lyrics.jpg) | ![手机我的](docs/screenshots/phone-mine.jpg) |
+
+*手机端（1.1.8）：三 tab 布局 + 每日推荐轮播卡与最近添加；黑胶唱片机播放页（歌词 / 音质 / 音效）；全屏滚动歌词页；我的页（账号、曲库、播放与缓存、应用更新、扫一扫）*
+
+| 平板端 · 首页（双栏） | 平板端 · 播放页 | 平板端 · 设置 |
+| --- | --- | --- |
+| ![平板首页](docs/screenshots/pad-home.jpg) | ![平板播放页](docs/screenshots/pad-player.jpg) | ![平板设置](docs/screenshots/pad-settings.jpg) |
+
+*平板端（1.0.12）：横屏双栏，左侧常驻正在播放与歌词，右侧推荐 / 音乐库；全屏播放页（歌词 + 专辑封面 + 控制）；设置页（账号、播放与缓存、连接、更新）*
+
+| 电视端 · 首页 | 电视端 · 播放页（歌词） |
+| --- | --- |
+| ![电视首页](docs/screenshots/tv-home.jpg) | ![电视播放页](docs/screenshots/tv-player.jpg) |
+
+*电视端（1.8.4）：遥控器焦点导航，左侧常驻封面与播放控制 + 正在播放卡；播放页即歌词页（大屏歌词 + 专辑封面 + 进度与播放控制）*
+
+| 车机端 · 首页 | 车机端 · 播放页 | 车机端 · 驾驶模式 |
+| --- | --- | --- |
+| ![车机首页](docs/screenshots/car-home.jpg) | ![车机播放页](docs/screenshots/car-player.jpg) | ![驾驶模式](docs/screenshots/car-driving.jpg) |
+
+*车机端（0.9.33）：横屏双栏首页（左栏正在播放 + 歌词，右侧推荐 / 最近添加）；全屏播放页；驾驶模式（黑胶盘 + 大字歌词 + 音量滑杆 + 上一首 / 播放暂停 / 下一首）*
+
+---
+
 ## 功能特性
 
 ### Windows 桌面端（`clients/windows/`，Rust 核心 + Tauri 2 / WebView2）

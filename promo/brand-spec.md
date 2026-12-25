@@ -41,3 +41,8 @@
 - Accessibility: content visible without JavaScript or IntersectionObserver; prefers-reduced-motion disables transitions, connector animation and parallax. Keyboard focus makes pending reveal content visible.
 - Performance: passive scroll event, requestAnimationFrame batching, IntersectionObserver for entry and connector visibility; no animation libraries.
 - Editorial rollback: index-editorial.html, styles-editorial.css, script-editorial.js.
+
+
+## Highlighted cast story
+
+The fifth chapter gives Xiaomi Xiao Ai speaker casting its own product story. The copy reflects the repository implementation: choose a bound speaker, push the current track, and keep playback state, progress, lyrics and volume in sync; pause, resume, skip, stop and hand playback back to the local player are called out as capabilities. The console is a communication diagram, not a fabricated product screenshot.

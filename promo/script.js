@@ -80,6 +80,7 @@ const revealGroups = [
   ['.proof-row > *', 100],
   ['.feature-grid > article', 100],
   ['.device-index > div', 70],
+  ['.cast-feature-grid > *, .cast-capabilities', 90],
   ['.endpoint-line', 0],
   ['.trust-grid > div:first-child', 0],
   ['.trust-facts > div', 70],

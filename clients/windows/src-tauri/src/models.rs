@@ -261,6 +261,13 @@ pub struct ClientVersionInfo {
     pub notes: String,
     #[serde(default)]
     pub mandatory: bool,
+    /// 服务端 1.0.0 起：附件文件名 / SHA-256 / 来源（clients.json 或 github），旧服务端没有这几个字段
+    #[serde(default)]
+    pub asset: String,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub source: String,
 }
 
 // ---------------------------------------------------------------- 扫码登录（服务端 0.3.12）

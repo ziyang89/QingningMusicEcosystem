@@ -13,6 +13,7 @@ mod qrlogin;
 mod social;
 mod state;
 mod tidy;
+mod update;
 mod tls;
 mod online;
 mod xiaomi;

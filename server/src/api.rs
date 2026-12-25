@@ -31,6 +31,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/client/version", get(client_version))
+        .route("/api/v1/client/downloads", get(client_downloads))
         .route("/api/v1/ping", get(ping))
         .route("/api/v1/network", get(network_info))
         .route("/api/v1/network/settings", get(network_settings).put(network_settings_update))
@@ -99,13 +100,41 @@ fn no_store(mut resp: Response) -> Response {
     resp
 }
 
-/// 客户端版本检查（公开，0.3.6 起）：读 `data_dir/clients.json`（每次请求实时读取，改完即生效）。
-/// 文件结构：`{ "<platform>": { "<channel>": { version, versionCode, url, notes, mandatory } } }`，
+/// 客户端版本检查（公开，0.3.6 起）：优先读 `data_dir/clients.json`（每次请求实时读取，改完即生效）。
+/// 文件结构：`{ "<platform>": { "<channel>": { version, versionCode, url, notes, mandatory, sha256? } } }`，
 /// platform ∈ tv / pad / car / phone / windows；channel 省略时为 release，找不到指定渠道时回落到 release。
+///
+/// 1.0.0 起：clients.json 缺失 / 损坏 / 没有对应平台条目时，自动从 GitHub Release 的 `versions.json`
+/// 推导条目（见 `crate::update`，可用 `QN_VERSIONS_FALLBACK=off` 关闭）；`clients.json` 始终优先，
+/// 可用来覆盖版本号 / 下载地址 / 说明 / 强制更新 / 灰度渠道。响应新增 `asset`、`sha256`、`source`
+/// （`clients.json` 或 `github`，都没有时为空串）三个字段。
 #[derive(Deserialize)]
 struct ClientVersionQuery {
     platform: Option<String>,
     channel: Option<String>,
+}
+
+/// 解析某平台 / 渠道的版本条目：先读 `data_dir/clients.json`（每次请求实时读），
+/// 没有时（且未关闭兜底）再从 GitHub Release `versions.json` 推导。返回 (条目, 来源)。
+async fn client_entry(st: &AppState, platform: &str, channel: &str) -> (Option<JsonValue>, &'static str) {
+    let doc: Option<JsonValue> = std::fs::read(st.data_dir.join("clients.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    let entry: Option<JsonValue> = doc.as_ref().and_then(|d| {
+        let p = d.get(platform)?;
+        p.get(channel).or_else(|| p.get("release"))
+    }).cloned();
+    if entry.is_some() {
+        return (entry, "clients.json");
+    }
+    if crate::update::fallback_enabled() {
+        if let Some(gh) = crate::update::github_versions().await {
+            if let Some(e) = crate::update::entry_from_github(&gh, platform, channel) {
+                return (Some(e), "github");
+            }
+        }
+    }
+    (None, "")
 }
 
 async fn client_version(State(st): State<AppState>, Query(q): Query<ClientVersionQuery>) -> AppResult<Response> {
@@ -115,23 +144,20 @@ async fn client_version(State(st): State<AppState>, Query(q): Query<ClientVersio
     }
     let channel = q.channel.unwrap_or_default().trim().to_ascii_lowercase();
     let channel = if channel.is_empty() { "release".to_string() } else { channel };
-    let doc: Option<JsonValue> = std::fs::read(st.data_dir.join("clients.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok());
-    let entry = doc.as_ref().and_then(|d| {
-        let p = d.get(&platform)?;
-        p.get(&channel).or_else(|| p.get("release"))
-    });
+    let (entry, source) = client_entry(&st, &platform, &channel).await;
     let text = |e: &JsonValue, k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let (version, version_code, url, notes, mandatory) = match entry {
+    let (version, version_code, url, asset, notes, mandatory, sha256, size) = match entry.as_ref() {
         Some(e) => (
             text(e, "version"),
             e.get("versionCode").and_then(|v| v.as_i64()).unwrap_or(0),
             text(e, "url"),
+            text(e, "asset"),
             text(e, "notes"),
             e.get("mandatory").and_then(|v| v.as_bool()).unwrap_or(false),
+            text(e, "sha256").trim().to_ascii_lowercase(),
+            e.get("size").and_then(|v| v.as_i64()).unwrap_or(0),
         ),
-        None => (String::new(), 0, String::new(), String::new(), false),
+        None => (String::new(), 0, String::new(), String::new(), String::new(), false, String::new(), 0),
     };
     Ok(no_store(
         ok(json!({
@@ -141,8 +167,80 @@ async fn client_version(State(st): State<AppState>, Query(q): Query<ClientVersio
             "version": version,
             "versionCode": version_code,
             "url": url,
+            "asset": asset,
+            "size": size,
             "notes": notes,
             "mandatory": mandatory,
+            "sha256": sha256,
+            "source": source,
+        }))
+        .into_response(),
+    ))
+}
+
+/// 客户端下载列表（公开，1.0.0 起）：Web 端「设置 → 客户端下载」卡片的数据源。
+/// 与 `/api/v1/client/version` 同一套解析（`clients.json` 优先 → GitHub `versions.json` 兜底），
+/// 固定给出 6 个客户端（Windows / 手机 / 平板 / TV / TV 兼容版 / 车机）与飞牛 NAS 服务端 fpk 的下载地址，
+/// 链接均为 `releases/latest/download/<asset>`，发新版无需改前端。
+async fn client_downloads(State(st): State<AppState>) -> AppResult<Response> {
+    // (platform, channel, key, 名称, 类型说明, 小标签)
+    const ITEMS: [(&str, &str, &str, &str, &str, &str); 6] = [
+        ("windows", "release", "windows", "Windows 桌面端", "MSI 安装包", ""),
+        ("phone", "release", "phone", "Android 手机端", "APK", ""),
+        ("pad", "release", "pad", "Android 平板端", "APK", ""),
+        ("tv", "release", "tv", "Android TV 端", "APK", ""),
+        ("tv", "legacy", "tvLegacy", "TV 兼容版", "APK", "Android 5/6 老电视"),
+        ("car", "release", "car", "Android 车机端", "APK", ""),
+    ];
+    let mut items = Vec::with_capacity(ITEMS.len());
+    for (platform, channel, key, name, hint, tag) in ITEMS {
+        let (entry, source) = client_entry(&st, platform, channel).await;
+        let text = |k: &str| entry.as_ref().and_then(|e| e.get(k)).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let url = text("url");
+        let available = entry.is_some() && !url.is_empty();
+        items.push(json!({
+            "platform": key,
+            "name": name,
+            "hint": hint,
+            "tag": tag,
+            "available": available,
+            "version": text("version"),
+            "versionCode": entry.as_ref().and_then(|e| e.get("versionCode")).and_then(|v| v.as_i64()).unwrap_or(0),
+            "size": entry.as_ref().and_then(|e| e.get("size")).and_then(|v| v.as_i64()).unwrap_or(0),
+            "asset": text("asset"),
+            "url": if available { url } else { String::new() },
+            "sha256": text("sha256").trim().to_ascii_lowercase(),
+            "source": source,
+        }));
+    }
+    // 飞牛 NAS 服务端 fpk：优先 versions.json 的 server 条目；没有时用本进程版本拼出约定附件名
+    let mut server = json!({
+        "name": "飞牛 NAS 服务端",
+        "hint": "fpk",
+        "version": env!("CARGO_PKG_VERSION"),
+        "size": 0,
+        "url": format!("{}QingNingMusic_{}_x86.fpk", crate::update::ASSET_BASE, env!("CARGO_PKG_VERSION")),
+        "asset": format!("QingNingMusic_{}_x86.fpk", env!("CARGO_PKG_VERSION")),
+    });
+    if crate::update::fallback_enabled() {
+        if let Some(gh) = crate::update::github_versions().await {
+            if let Some(sv) = crate::update::server_from_github(&gh) {
+                server = json!({
+                    "name": "飞牛 NAS 服务端",
+                    "hint": "fpk",
+                    "version": sv["version"],
+                    "size": sv["size"],
+                    "url": sv["url"],
+                    "asset": sv["asset"],
+                });
+            }
+        }
+    }
+    Ok(no_store(
+        ok(json!({
+            "releaseUrl": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest",
+            "items": items,
+            "server": server,
         }))
         .into_response(),
     ))

@@ -1,6 +1,6 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-23 · 适用版本：服务端 0.3.13 起
+> 更新：2026-12-25 · 适用版本：服务端 1.0.0 / Windows 1.0.0 / Android 2.0.0 起（1.0.0 已发布）
 > 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态：
 > 先让现成的 TV / 平板 / 车机三端连上新服务端并功能对齐，再用 **Rust 核心 + Kotlin 界面**重做三端，
 > 最后补齐手机端与 Windows 端。
@@ -58,13 +58,13 @@
 | **M1 服务端补齐** | 补齐客户端需要的接口 | 拼音/首字母搜索、客户端版本检查、歌单（P1）、播放进度同步（P1）、限流加固 | 新接口有测试与文档；旧测试全过 | 3–5 天 |
 | **M2 现成三端改造** | 现有 TV/平板/车机连上青柠服务端，功能对齐 | 共享 Kotlin 模块 `qn-client`；三端接入青柠服务端单后端（2026-12-21 决定移除飞牛 NAS 双后端）；三端接入服务端统一扫码登录（TV 1.8.4 / 平板 1.0.12 / 车机 0.9.33；共享扫码 UI 模块 `qn-qr-ui`） | 三端验收清单全过 | 8–12 天 |
 | **M3 Android 共享层收口（原 Rust 核心重做已取消）** | 五端保留 Kotlin + Compose，不重写架构 | **2026-12-25 决定取消 Rust 核心重做**：`qn-client` 继续作为逻辑共享层、`qn-qr-ui` 共享扫码 UI；按需抽 Kotlin `ui-core` 组件；核心规则用跨语言一致性测试向量兜底（按需，不设排期） | 五端现网可用即达标；不做 v2 灰度/双跑 | 按需（0，不设排期） |
-| **M4 手机端** | 新增 Android 手机客户端 | **已完成**：`phone-app` 1.1.8（`dist/QingNingMusic-Phone-1.1.8-release.apk`），竖屏 Compose，复用 `qn-client` + 共享扫码 UI `qn-qr-ui`；歌单 / 自助改密 / 扫一扫授权大屏登录；「继续聆听」（跨端进度同步）已于 1.1.6 整体下线 | 连接/播放/歌词/收藏/流转/扫码/后台播放验收通过 | 5–8 天 |
+| **M4 手机端** | 新增 Android 手机客户端 | **已完成**：`phone-app` 2.0.0（1.0.0 发布矩阵，`dist/QingNingMusic-Phone-2.0.0-release.apk`），竖屏 Compose，复用 `qn-client` + 共享扫码 UI `qn-qr-ui`；歌单 / 自助改密 / 扫一扫授权大屏登录；「继续聆听」（跨端进度同步）已于 1.1.6 整体下线 | 连接/播放/歌词/收藏/流转/扫码/后台播放验收通过 | 5–8 天 |
 | **M5 Windows 端** | 新增 Windows 桌面客户端 | MSI 正式安装包（Rust 核心 + Tauri 2 / Web 端同款界面） | 局域网/外网连接、播放、歌词、歌单、扫码登录、MSI 打包（托盘/媒体键、流转、自动更新待补） | 8–12 天 |
-| **M6 收尾 1.0** | 跨端一致性与发布 | 统一更新检查、跨端同步、文档、1.0.0 发布 | 各端版本矩阵发布完成，回滚预案可用 | 3–5 天 |
+| **M6 收尾 1.0** | 跨端一致性与发布 | **已完成（2026-12-25）**：统一更新检查（服务端 `client/version` GitHub 兜底 + 各端服务端优先）、Web 设置页「客户端下载」卡片、跨端一致性审计、用户手册 / 开发文档 / CHANGELOG / 发布检查单、1.0.0 发布矩阵（Release `v2026.12.25-2`） | 各端版本矩阵发布完成，回滚预案可用 | 3–5 天 |
 
-> 2026-12-25：M0–M2、M4、M5 全部完成（Windows 0.1.2、Android 五端 1.1.8 / 1.0.12 / 1.8.4 / 1.7.4 / 0.9.33 现网可用）；**M3 取消 Rust 核心重做**（见 §3 M3）；当前主线为 **M6 收尾 1.0**，之后进入 M7 持续迭代。
+> 2026-12-25：**M0–M2、M4、M5、M6 全部完成，1.0.0 已发布**（Release `v2026.12.25-2`：服务端 1.0.0 / Windows 1.0.0 / Android 五端 2.0.0）；**M3 取消 Rust 核心重做**（见 §3 M3）；后续进入 **M7 持续迭代**。
 
-> 合计约 **28–43 人日**（M3 取消后；单人节奏约 1.5–2 个月；M1 与 M2 可并行）。当前仅剩 **M6 收尾 1.0（3–5 天）**。
+> 合计约 **28–43 人日**（M3 取消后；单人节奏约 1.5–2 个月；M1 与 M2 可并行）。**M0–M6 全部完成**，1.0.0 已发布；后续为 M7 持续迭代（按需）。
 
 ---
 
@@ -275,26 +275,33 @@
 - 功能对齐 TV 端 + 桌面特性（大库表格视图、多选队列、拖拽排序队列、全局搜索）。
 - **小爱音箱流转（重点端）**：播放页 / 迷你播放条 / 托盘菜单均可「流转到小爱音箱」；`qn-core` 暴露 `cast_*`，与平板端交互一致（推送、暂停/继续、上下首、自动续播、取消回到本机）。
 
-### M6 收尾与 1.0（3–5 天，当前主线）
+### M6 收尾与 1.0（3–5 天，✅ 2026-12-25 完成 —— 1.0.0 已发布）
 
-**6.1 更新统一**
-- 服务端：NAS 数据目录 `data/clients.json` 补 `windows` 通道（version / asset / sha256），让 Windows「设置 → 应用更新」的服务端优先路径也生效（当前走 GitHub Release `versions.json` 兜底，已可用）；核对 `/api/v1/client/version?platform=...` 对 tv / pad / car / phone / windows 各端返回正确。
-- 客户端：Android 五端 `AppUpdater`（读 Release `versions.json`，gh-proxy 兜底）、Windows `check_update / update_download / update_install`（服务端优先 + versions.json 兜底 + SHA-256 校验 + msiexec 被动安装）各回归一遍。
-- 可选：Windows 英文版 MSI 附件。
+**6.1 更新统一** ✅ 2026-12-25 完成
+- 服务端 `/api/v1/client/version`：新增 GitHub Release `versions.json` 兜底（`server/src/update.rs`：`clients.json` 缺失 / 损坏 / 无该平台时自动推导，多源并发竞速 GitHub 直连 + gh-proxy 镜像，成功缓存 10 分钟 / 失败 30 秒；`QN_VERSIONS_FALLBACK=off` 可关闭、`QN_VERSIONS_URLS` 可覆盖源）；响应新增 `asset / sha256 / source`。因此常规发版无需再手工维护 NAS `data/clients.json`（它保留作覆盖版本 / 强制更新 / 灰度渠道）。实测本地服务端对真实 GitHub `versions.json` 返回 windows 0.1.2 / 102 + sha256，pad / tv / tvLegacy / car / phone 全部正确。
+- Windows `check_update`：使用服务端返回的 `sha256`；改为真正的「服务端优先」——服务端有可用条目就不再访问 GitHub，失败才回退 `versions.json`。
+- Android 五端 `AppUpdater`：新增「先问已连接服务端 `/api/v1/client/version`（platform = CHANNEL 小写，会话地址读 `qn_session/currentUrl`，TV 兼容版回退 `fncar/host`）→ 失败再并发竞速 GitHub / gh-proxy」，下载仍走 GitHub / 镜像。五端 `compileReleaseKotlin` 通过。
+- 测试：`network_test.py` 112 → **131 项**（新增 19 项兜底用例：平台映射、clients.json 优先、内存缓存、源全失败快速回落、关闭兜底）；服务端 Rust 单测 33 + 1 通过；Windows `cargo test` 3 项通过。
+- 可选英文版 MSI：未做（留 M7）。
+- **Web 设置页「客户端下载」卡片（2026-12-25 晚）**：设置页「关于」卡片之前新增「客户端下载」卡片（用户选定方案 A 两列下载磁贴，设计稿 `design/web-settings-downloads.html`）：6 个客户端磁贴（Windows 桌面端 / Android 手机 / 平板 / TV / TV 兼容版（带「Android 5/6 老电视」标签）/ 车机）+ 底部「飞牛 NAS 服务端 fpk」胶囊 + 「全部版本与更新说明 ↗」链接 + 「链接始终指向最新版本」提示；整块磁贴为 `<a target="_blank">` 超链接，hover 珊瑚色描边 + 图标/下载圆钮变主题红，窄屏（≤560px）自动单列。数据来自新公开接口 `GET /api/v1/client/downloads`（复用 `clients.json` → GitHub `versions.json` 兜底；返回 6 项 `name/hint/tag/version/size/url/sha256/source` + `server` fpk + `releaseUrl`）；`client/version` 响应同步新增 `size`；`tools/make_versions_json.py` 生成 `versions.json` 时新增各通道 `size` 与 `server` 条目。`network_test` 131 → **142 项**（新增 downloads 11 项）；无头 Chromium 1440×900 与 390×844 实测：卡片位于「关于」之前、6 磁贴 6 链接、无横向溢出、窄屏单列；服务端单测 34 + 1 通过。注意：当前已发布的 `v2026.12.25` 的 `versions.json` 还没有 `size`/`server` 字段 —— 本地/升级前显示「类型 · 版本」不显示大小、服务端链接用本进程版本拼 fpk 名；1.0.0 发布（重新生成 versions.json）后大小与服务端版本自动显示。
 
-**6.2 跨端一致性**
-- 收藏 / 历史 / 歌单 / 推荐：各端均以服务端账号数据为准，逐端回归（手机、平板、TV、TV 兼容版、车机、Windows、Web）。
-- 跨端播放进度同步已于服务端 0.3.13 下线（`/api/v1/progress*` 移除、手机 1.1.6 下线「继续聆听」），不再恢复。
-- 多服务端切换界面、离线 / 断网提示、错误文案统一（各端错误 → 用户可读文案）。
+**6.2 跨端一致性** ✅ 审计完成（2026-12-25）
+- 接口层：Android 五端（`qn-client`）与 Windows 调用的账号数据接口一致（favorites / history / playlists / recommend / search / lyrics / cast / auth / qr / client/version），均以服务端账号数据为准；服务端回归 `social_test` 66、`accounts_test` 53、`qrlogin_test` 70、`external_access_test` 24 全过。
+- 功能差异按产品决策保留并写入用户手册「功能对照表」：歌单管理仅 手机 / Windows / Web；小爱流转 手机 / 平板 / Windows / Web（TV、车机不做）；TV 兼容版无网络回调（`onNetworkChanged`）按老设备简化；跨端进度同步已下线不再恢复。
+- 错误文案：Android 统一在 `qn-client/Errors.kt`（`ErrorKind` → 用户可读中文），Windows 在 `api.rs::ApiErr`；均为可读中文，不暴露原始异常。
+- 多服务端切换界面：当前各端为「单会话单服务端」（`QnRouter` 负责同一服务端的多地址选路 / 回退，见 `docs/NETWORK.md`）；多服务端并存切换 UI 未做，列入 M7 backlog（不影响 1.0）。
 
-**6.3 文档**
-- 用户手册：连接（局域网 / 外网 / HTTPS / 扫码）、常见问题、各端安装与更新、小爱流转配置。
-- 开发文档：目录结构、构建与发布流程（Android / Windows MSI / 服务端 fpk）、`qn-client` 接口说明、API 变更记录（CHANGELOG）。
-- 仓库 README / Release 模板与截图保持最新（0.1.2 与 Android 各端截图已完成）。
+**6.3 文档** ✅ 2026-12-25 完成
+- 新增 `docs/USER_GUIDE.md`（用户手册：安装、连接与登录、更新机制、功能对照表、常见问题、数据与隐私）
+- 新增 `docs/DEVELOPMENT.md`（开发与发布：仓库结构、各端构建（含 WiX 重链）、qn-client、测试清单、clients.json 与版本兜底、发布流程、约定）
+- 新增 `docs/CHANGELOG.md`（服务端 0.2.x → 1.0.0 API 变更 + 客户端版本记录）
+- 新增 `docs/RELEASE_CHECKLIST.md`（1.0.0 版本矩阵、发布前检查单、发布步骤、回滚预案）
+- 同步更新 `README.md`、`docs/API.md`、`fnos/README.md` 的更新检查说明。
 
-**6.4 1.0.0 发布矩阵与回滚**
-- 服务端 1.0.0、Android 各端 2.0.0（手机 / 平板 / TV / TV 兼容版 / 车机）、Windows 1.0.0；`versions.json` 各通道同步。
-- 发布检查单：CI 全绿、公网下载 200、SHA-256 校验、NAS 同步、Release 说明与截图、回滚预案（保留上一版附件；固定 UpgradeCode、versionCode 只增不减；如需回退给出手动安装旧包步骤）。
+**6.4 1.0.0 发布矩阵与回滚** ✅ 2026-12-25 已发布（Release `v2026.12.25-2`）
+- 版本矩阵：服务端 **1.0.0**（`QingNingMusic_1.0.0_x86.fpk`）、Windows **1.0.0**（versionCode 10000，`QingNingMusic-Windows-1.0.0-x64.msi`）、Android 各端 **2.0.0**（phone 19 / pad 14 / tv 45 / tvLegacy 42 / car 50：`QingNingMusic-Phone-2.0.0-release.apk` / `QingNingMusic-HD-2.0.0-release.apk` / `QingNingMusic-TV-2.0.0-release.apk` / `QingNingMusic-TV-2.0.0-legacy-release.apk` / `QingNingMusic-Car-2.0.0-release.apk`）；`versions.json` 含各通道 `size` 与 `server` 条目。
+- 飞牛应用中心介绍更新：显示名改为「**青柠音乐**」，`manifest.desc` 改为提炼后的 5 条卖点（无损直放弱网转码 / 歌词封面补全 / 六端同听 / 小爱流转 / 数据在自己 NAS）；新增 8 张 1920×1080 宣传图（`docs/store/promo-01..08.jpg`，源文件 `design/promo/`，生成脚本 `design/make_promo.py`），按「应用介绍」卡片风格（深色底 + 大标题卖点 + 真实界面截图）制作。
+- 发布步骤 / 检查单 / 回滚预案见 `docs/RELEASE_CHECKLIST.md`（已执行完毕）。
 
 ### M7 持续迭代（1.0 之后，无固定排期）
 
@@ -345,3 +352,6 @@
 8. ✅ 平板端 1.0.6–1.0.10（2026-12-22 凌晨）：流转弹窗内小爱音量滑块（`qn-client.castVolume`，`/api/v1/cast/volume` 0–100 钳制）；流转胶囊只放图标；弹窗重做（小米音频输出样式 + 柔光白玻璃蒙皮、本机/小爱设备项点即切换、本机/小爱音量条、进度与播放控制、去底部提示）；设置页胶囊与流转选中蒙皮去薄荷改白色蒙皮（`ChipTone.White`）。**下一步不变：M2.4 车机端接入**。
 9. ✅ M2.4 车机端接入（2026-12-22 晚，车机 0.9.31 release）：`car-app` 照 tv-app/pad-app 同一套接入 `qn-client`（`_archive_m2/` 备份旧数据层 12 kt + 2 gradle）；progressive 转码（去 HLS 心跳）、白色蒙皮胶囊；**实测（平板 `fa705e3e` 模拟车机屏 1920×1080 / 320dpi + dev server 0.0.0.0:58300 devdata 6 首）**：连接页新文案 → 登录成功首页「DONGGUA 已连接 · 6 首」自动播放 → ALAC Sample 自动转码播放 → 播放页 → 方向盘媒体键 `input keyevent 85/87/88`（暂停 / 下一首 / 上一首）→ 驾驶模式（光盘、歌词、音量条、控制键、× 退出）→ 设置页「青柠音乐服务端 · 192.168.5.17:58300 · admin · 已连接 · 局域网直连」+ 白蒙皮胶囊 → 断开回连接页（预填地址/账号）→ 输密码重连 → 冷重启 `restore session: 这些那些 · pos=5683 · playing=true` + `snapshot restore: 6 首 · queue=6 · 0ms`；系统媒体面板/Avrcp 收到曲目元数据；测完 `wm size/density reset` 还原平板、停测试服务端。**三端 M2 接入全部完成。下一步：M2 验收收尾 → M3（Rust `qn-core` + Compose 重做三端）或 M4 手机端 / M5 Windows。**
 10. ✅ **2026-12-25 计划调整**：Windows 0.1.2 修复发布（Release `v2026.12.25`）+ Android 各端截图补充；用户决定 **取消 M3 Rust 核心重做**（五端保留 Kotlin + Compose，`qn-client` 继续共享逻辑），主线切换到 **M6 收尾 1.0**，之后进入 M7 持续迭代。
+11. ✅ **M6 进度（2026-12-25）**：6.1 更新统一完成（服务端 `client/version` GitHub `versions.json` 兜底 + `asset/sha256/source` 字段；Windows 真正服务端优先并使用服务端 sha256；Android 五端 AppUpdater 服务端优先 → GitHub/gh-proxy 竞速回落；`network_test` 131 项 / Rust 33+1 / Windows 3 项全过）；6.2 跨端一致性审计完成（接口一致、功能差异入用户手册对照表、错误文案统一、多服务端切换 UI 列 M7 backlog）；6.3 文档完成（`USER_GUIDE.md` / `DEVELOPMENT.md` / `CHANGELOG.md` / `RELEASE_CHECKLIST.md`）；6.4 1.0.0 发布矩阵与回滚预案已就绪，等用户指令发布。
+12. ✅ **Web 设置页「客户端下载」卡片（2026-12-25 晚）**：按用户选定方案 A 实现（`web/index.html` 新图标 sprite + `web/style.css` `.dl-*` + `web/app.js` `downloadsCardHtml` / `loadSettings` 并行取 `/api/v1/client/downloads`）；服务端新增 `GET /api/v1/client/downloads`（`api.rs::client_downloads`、`client_entry` 抽取复用、`update.rs` 支持 `size` 与 `server` 条目）；`tools/make_versions_json.py` 增加 `size`/`server`；`network_test.py` 142 项通过；设计稿 `design/web-settings-downloads.html`。未提交未发布（等用户指令）。
+13. ✅ **1.0.0 发布（2026-12-25 晚）**：服务端 1.0.0 / Windows 1.0.0 / Android 五端 2.0.0 构建并发布 Release `v2026.12.25-2`（7 个安装包 + `versions.json` + 宣传图合集），NAS 已同步；飞牛应用显示名改为「青柠音乐」并重写卖点介绍；新增 8 张 1920×1080 宣传图（`docs/store/`）；`docs/store/README.md` 记录应用中心上架文案与宣传图清单。

@@ -1099,27 +1099,29 @@ impl AppCtx {
         let cur = env!("CARGO_PKG_VERSION");
         let mut best: Option<(String, String, String, String)> = None; // (version, url, notes, sha256)
 
+        // 1) 服务端优先：`/api/v1/client/version`（1.0.0 起服务端在 clients.json 缺失时会自动从 GitHub versions.json 推导，带 sha256）
         if !b.is_empty() {
             if let Ok(info) = Api::client_version(&b, "windows", "release") {
                 if info.available && !info.version.trim().is_empty() && !info.url.trim().is_empty() {
-                    best = Some((info.version.clone(), info.url.clone(), info.notes.clone(), String::new()));
+                    best = Some((
+                        info.version.trim().to_string(),
+                        info.url.trim().to_string(),
+                        info.notes.clone(),
+                        info.sha256.trim().to_ascii_lowercase(),
+                    ));
                 }
             }
         }
-        // GitHub Release 的 versions.json（含 windows 通道）作为兜底 / 更新源
-        if let Some(w) = fetch_github_versions() {
-            if let Some(win) = w.get("windows") {
-                let ver = win.get("versionName").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-                let asset = win.get("asset").and_then(|v| v.as_str()).unwrap_or("").trim();
-                let notes = win.get("notes").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let sha = win.get("sha256").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                if !ver.is_empty() && !asset.is_empty() {
-                    let url = format!("https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/{asset}");
-                    let better = match &best {
-                        Some((v, _, _, _)) => semver_cmp(&ver, v) > 0,
-                        None => true,
-                    };
-                    if better {
+        // 2) 服务端没有可用条目（旧服务端 / 网络失败 / 未连接）时才回退 GitHub Release 的 versions.json
+        if best.is_none() {
+            if let Some(w) = fetch_github_versions() {
+                if let Some(win) = w.get("windows") {
+                    let ver = win.get("versionName").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    let asset = win.get("asset").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let notes = win.get("notes").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let sha = win.get("sha256").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
+                    if !ver.is_empty() && !asset.is_empty() {
+                        let url = format!("https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/{asset}");
                         best = Some((ver, url, notes, sha));
                     }
                 }

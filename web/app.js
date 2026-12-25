@@ -3918,7 +3918,7 @@
     try {
       // 非管理员：设置页只保留「自己的账号」与「关于」，其余管理项不请求也不渲染
       const wantAdminData = !!(state.user && state.user.isAdmin);
-      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD] = await Promise.all([
+      const [health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD, dlD] = await Promise.all([
         api('/api/v1/health').catch(() => null),
         api('/api/v1/me').catch(() => null),
         wantAdminData ? api('/api/v1/library/stats').catch(() => state.stats) : Promise.resolve(null),
@@ -3929,12 +3929,13 @@
         wantAdminData ? api('/api/v1/cast/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/tls/status').catch(() => null) : Promise.resolve(null),
         wantAdminData ? api('/api/v1/network/settings').catch(() => null) : Promise.resolve(null),
+        api('/api/v1/client/downloads').catch(() => null), // 客户端下载（公开接口，非管理员也可见）
       ]);
       if (seq !== state.navSeq) return;
       state.health = health;
       if (me && me.user) { state.user = me.user; applyUserChip(); }
       if (me && me.user && !!me.user.isAdmin !== wantAdminData) return loadSettings();
-      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD);
+      renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD, dlD);
       if (en && en.state === 'running') watchEnrich();
     } catch (e) {
       if (seq !== state.navSeq) return;
@@ -4410,7 +4411,54 @@
     }
   }
 
-  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD) {
+  // 客户端下载卡片（1.0.0 起，位于「关于」之前）：数据来自 GET /api/v1/client/downloads
+  function fmtSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '';
+    const mb = n / (1024 * 1024);
+    return (mb >= 10 ? Math.round(mb) : mb.toFixed(1)) + ' MB';
+  }
+
+  function downloadsCardHtml(dl) {
+    const d = dl || {};
+    const items = Array.isArray(d.items) ? d.items : [];
+    const relUrl = d.releaseUrl || 'https://github.com/ziyang89/QingningMusicEcosystem/releases/latest';
+    const ico = { windows: 'win', phone: 'phone', pad: 'pad', tv: 'tv', tvLegacy: 'tv-legacy', car: 'car' };
+    const tiles = items.map((it) => {
+      const icon = '<span class="dl-ico"><svg aria-hidden="true"><use href="#i-' + (ico[it.platform] || 'download') + '"/></svg></span>';
+      const name = esc(it.name || '') + (it.tag ? '<span class="dl-tag">' + esc(it.tag) + '</span>' : '');
+      if (!it.available || !it.url) {
+        return '<span class="dl-tile is-off" aria-disabled="true">' + icon
+          + '<span class="dl-txt"><span class="dl-name">' + name + '</span><span class="dl-meta">暂无下载（服务端未配置该平台版本）</span></span></span>';
+      }
+      const meta = [];
+      if (it.hint) meta.push(esc(it.hint));
+      if (it.version) meta.push('<span class="ver">v' + esc(it.version) + '</span>');
+      const size = fmtSize(it.size);
+      if (size) meta.push(esc(size));
+      return '<a class="dl-tile" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer" title="下载 ' + esc(it.name || '') + '">'
+        + icon
+        + '<span class="dl-txt"><span class="dl-name">' + name + '</span><span class="dl-meta">' + meta.join('<span class="dot">·</span>') + '</span></span>'
+        + '<span class="dl-go"><svg aria-hidden="true"><use href="#i-download"/></svg></span></a>';
+    }).join('');
+    const sv = d.server || {};
+    const sSize = fmtSize(sv.size);
+    const serverLink = sv.url
+      ? '<a class="dl-link" href="' + esc(sv.url) + '" target="_blank" rel="noopener noreferrer" title="下载飞牛 NAS 服务端安装包">'
+        + '<svg aria-hidden="true"><use href="#i-server"/></svg><span>' + esc(sv.name || '飞牛 NAS 服务端') + '</span>'
+        + '<span class="ver">' + esc(sv.hint || 'fpk') + (sv.version ? ' · v' + esc(sv.version) : '') + (sSize ? ' · ' + esc(sSize) : '') + '</span></a>'
+      : '';
+    const ghLink = '<a class="dl-link dl-link--gh" href="' + esc(relUrl) + '" target="_blank" rel="noopener noreferrer" title="打开 GitHub Releases 查看全部版本与更新说明">'
+      + '<svg aria-hidden="true"><use href="#i-tag"/></svg><span>全部版本与更新说明</span><svg aria-hidden="true"><use href="#i-ext"/></svg></a>';
+    return '<section class="set-card" aria-labelledby="setHDownload">'
+      + '<div class="set-h"><h2 id="setHDownload">客户端下载</h2><span class="s">在手机、平板、电视、车机与 Windows 上使用青柠音乐</span></div>'
+      + (tiles ? '<div class="dl-grid">' + tiles + '</div>' : '<p class="dl-empty">暂时无法获取客户端下载信息，请检查网络后刷新页面。</p>')
+      + '<div class="dl-foot"><div class="dl-links">' + serverLink + ghLink + '</div>'
+      + '<span class="dl-note"><svg aria-hidden="true"><use href="#i-check"/></svg>链接始终指向最新版本</span></div>'
+      + '</section>';
+  }
+
+  function renderSettings(health, me, stats, st, dirsD, en, usersD, castD, tlsD, netD, dlD) {
     const user = (me && me.user) || state.user || {};
     const isAdmin = !!user.isAdmin;
     const dirList = (dirsD && dirsD.dirs) || ((health && health.musicDirs) || []).map((d) => ({ path: d, exists: true }));
@@ -4422,7 +4470,7 @@
     const adminHtml = isAdmin ? settingsAdminAccountsHtml(user, usersD, isAdmin) : '';
     const adminCards = isAdmin ? settingsAdminCardsHtml(isAdmin, p, dirList, sts, st, en, castD, tlsD, netD) : '';
     $('content').innerHTML = '<section class="view" id="view-settings">'
-      + '<div class="set-head"><h1>设置</h1><p>' + (isAdmin ? '账号、播放偏好、曲库与本地服务信息' : '账号与关于') + '</p></div>'
+      + '<div class="set-head"><h1>设置</h1><p>' + (isAdmin ? '账号、播放偏好、曲库与本地服务信息' : '账号、客户端下载与关于') + '</p></div>'
       + '<div class="set">'
 
       + '<section class="set-card" aria-labelledby="setHAccount"><div class="set-h"><h2 id="setHAccount">账号</h2><span class="s">' + (isAdmin ? (user.isOwner ? '最高权限管理员：可新增和管理账号' : '可新增账号、管理普通用户') : '每个人都可以设置自己的头像和昵称') + '</span></div><div class="set-list">'
@@ -4440,6 +4488,8 @@
       + '</div></section>'
 
       + adminCards
+
+      + downloadsCardHtml(dlD)
 
       + '<section class="set-card" aria-labelledby="setHAbout"><div class="set-h"><h2 id="setHAbout">关于</h2></div><div class="set-list">'
       + kv('服务端', health ? ('青柠音乐服务端 ' + health.version) : '未连接')

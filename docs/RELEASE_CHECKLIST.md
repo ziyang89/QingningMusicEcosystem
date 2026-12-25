@@ -1,0 +1,91 @@
+# 青柠音乐 1.0.0 · 发布矩阵与回滚预案
+
+> 本文件是 **1.0.0 发布执行单**（M6.4）。状态：**✅ 已于 2026-12-25 执行完毕**（Release `v2026.12.25-2`；执行结果见文末「发布记录」）。
+> 发版通用流程见 [`DEVELOPMENT.md §6`](DEVELOPMENT.md)；用户说明见 [`USER_GUIDE.md`](USER_GUIDE.md)。
+
+## 1. 版本矩阵
+
+| 端 | 版本 | versionCode | 附件名 |
+| --- | --- | --- | --- |
+| 飞牛 NAS 服务端 | **1.0.0** | — | `QingNingMusic_1.0.0_x86.fpk` |
+| Windows 桌面端 | **1.0.0** | 10000 | `QingNingMusic-Windows-1.0.0-x64.msi` |
+| Android 手机端 | **2.0.0** | 19 | `QingNingMusic-Phone-2.0.0-release.apk` |
+| Android 平板端 | **2.0.0** | 14 | `QingNingMusic-HD-2.0.0-release.apk` |
+| Android TV 端 | **2.0.0** | 45 | `QingNingMusic-TV-2.0.0-release.apk` |
+| Android TV 兼容版 | **2.0.0** | 42 | `QingNingMusic-TV-2.0.0-legacy-release.apk` |
+| Android 车机端 | **2.0.0** | 50 | `QingNingMusic-Car-2.0.0-release.apk` |
+| 版本清单 | — | — | `versions.json` |
+
+规则：Android `versionCode` 只增不减（当前 phone 18 / pad 13 / tv 44 / tvLegacy 41 / car 49）；Windows `versionCode = major*10000 + minor*100 + patch`（由 `tools/make_versions_json.py` 计算）；服务端 `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 同步到 1.0.0。
+
+本次 1.0.0 相对当前已发布版本的实质变化：
+- 服务端 1.0.0：`/api/v1/client/version` 增加 GitHub `versions.json` 兜底 + `asset / sha256 / source` 字段 + `QN_VERSIONS_FALLBACK` / `QN_VERSIONS_URLS`（其余与 0.3.13 兼容，无破坏性变更）。
+- Windows 1.0.0：更新检查改为真正的「服务端优先（带 SHA-256）→ 失败才回退 GitHub」，与 0.1.2 功能一致。
+- Android 各端 2.0.0：`AppUpdater` 增加「先问已连接服务端 `/api/v1/client/version` → 失败再竞速 GitHub / gh-proxy」，其余功能与当前版本一致。
+- 文档：用户手册、开发文档、CHANGELOG、本检查单；Android 各端实拍截图已入库。
+
+## 2. 发布前检查单
+
+- [x] 各端版本号 / versionCode 已按矩阵修改；`server/Cargo.toml` + `fnos/qingningmusic/manifest` 一致
+- [x] `docs/ROADMAP.md`、`docs/CHANGELOG.md`、`README.md`（下载表 / 徽章 / 进度表）更新到 1.0.0
+- [x] 服务端：`cargo test --offline`（33+1）、`cargo build --release --offline`
+- [x] 回归：`network_test.py`（131）、`social_test.py`（66）、`accounts_test.py`（53）、`qrlogin_test.py`（70）、`external_access_test.py`（24）、`smoke_test.py`（71，需起服务端 + testdata/music）
+- [x] Windows：`cargo test --offline`（3）、Tauri 打包 + WiX 重链（`DEVELOPMENT.md §2.2`）、`msiexec /a` 解包校验内置 exe 哈希与版本 1.0.0
+- [x] Android：`qn-client` 单测（64）；五端 `assembleRelease`；归档 `dist/QingNingMusic-*` 附件名
+- [x] 真机抽验：更新检查在服务端优先路径下返回正确（Windows 设置 → 应用更新；手机「我的 → 关于 → 应用更新」；TV / 平板 / 车机设置），失败时回退 GitHub
+- [x] 服务端 fpk：`bash scripts/build-fnos.sh`，产物改名 `QingNingMusic_1.0.0_x86.fpk`
+- [x] `python tools/make_versions_json.py` 生成 `versions.json`（核对各通道 versionCode / asset / windows sha256）
+- [x] 提交并推送 `main`，CI 全绿
+
+## 3. 发布步骤
+
+1. `gh release create vYYYY.MM.DD --target main --title "青柠音乐生态版 · 全端合集（YYYY-MM-DD · 1.0.0）" --notes-file <body> --latest`，上传 7 个安装包 + `versions.json`。
+2. Release 说明包含：本次更新（服务端 1.0.0 / Windows 1.0.0 / Android 2.0.0）、截图（Windows + Android 各端）、下载表、安装步骤、功能概览、SHA-256、开发进度表。
+3. 同步 NAS `//192.168.5.6/软件/青柠音乐/`：全部新附件 + `versions.json`，删除旧版安装包，逐个校验 sha256 一致。
+4. 公网校验：`releases/latest/download/versions.json` 200 且各通道为 1.0.0 / 2.0.0；各附件 200 且下载后 sha256 一致。
+5. 提示用户在 NAS 应用中心升级 fpk 到 1.0.0（数据保留）；升级后 `GET /api/v1/client/version?platform=windows` 应返回 `source: github`（或 `clients.json`）与正确版本。
+6. 更新 `docs/ROADMAP.md`（M6 完成、1.0.0 已发布）、`.workbuddy/memory/YYYY-MM-DD.md`、`MEMORY.md`。
+
+## 4. 回滚预案
+
+**原则**：先止血再定位；`versions.json` 是各端更新检查的唯一数据源（服务端 `clients.json` 可覆盖），回滚优先改数据而不是删版本。
+
+### 4.1 版本清单 / 更新指向回滚（最快，分钟级）
+
+- 场景：新版本有严重问题，不希望更多用户升级。
+- 做法：把上一版（当前为 `v2026.12.25`：Windows 0.1.2 / 服务端 0.3.13 / Android 1.1.8 等）的 `versions.json` 重新上传到**最新 Release**（`gh release upload <latest-tag> dist/versions.json --clobber`），或新建一个 hotfix Release 附带恢复后的 `versions.json` 并设为 Latest。
+- 效果：各端下次检查更新时看到「已是最新」或旧版本号（`versionCode` 更小不会提示升级）；已升级的用户不受影响，继续用新版本。
+- 若服务端已升 1.0.0 且希望立刻屏蔽某端更新：在 NAS 数据目录写 `clients.json`，给该平台 `release` 写回旧版本号（`clients.json` 优先于 GitHub 兜底）。
+
+### 4.2 各端回退到上一版
+
+| 端 | 回退方式 |
+| --- | --- |
+| 服务端 fpk | 在 fnOS 应用中心手动安装上一版 `QingNingMusic_0.3.13_x86.fpk`（覆盖安装保留数据目录；Release `v2026.12.25` 仍保留该附件） |
+| Windows | MSI 默认禁止降级：先「设置 → 应用 → 已安装的应用」卸载「青柠音乐」（保留 `%APPDATA%\QingNingMusic` 会话与 `%LOCALAPPDATA%\QingNingMusic\cache`），再安装旧版 MSI；或直接发布更高版本号（如 1.0.1）的修复包（推荐） |
+| Android 各端 | `versionCode` 只增不减，系统安装器不允许降级：先卸载再从 Release 下载旧版 APK 安装（会丢失该端本地缓存与登录态，需重新登录；曲库 / 收藏 / 歌单在服务端不受影响） |
+
+### 4.3 已知兼容性
+
+- 服务端 1.0.0 与旧客户端（Android 1.x / Windows 0.1.x）完全兼容：`client/version` 仅新增字段，无破坏性变更。
+- 新客户端（1.0.0 / 2.0.0）连旧服务端（0.3.13）：服务端优先检查返回 `available=false`，自动回退 GitHub `versions.json`，功能不受影响。
+- 跨端进度同步已下线（0.3.13 起），无需回滚相关表结构。
+
+### 4.4 回滚后的验证
+
+- `versions.json` 公网 200 且内容为预期版本；`/api/v1/client/version` 各平台返回正确（`source` 与版本号）。
+- 至少一台真机 / 客户端确认更新检查显示「已是最新」；NAS 同步文件 sha256 一致；CI 全绿。
+- 在 `docs/ROADMAP.md` 与 `.workbuddy/memory/` 记录回滚原因、范围与后续修复计划。
+
+## 5. 发布记录（2026-12-25）
+
+| 项 | 结果 |
+| --- | --- |
+| 服务端 1.0.0 fpk | `QingNingMusic_1.0.0_x86.fpk`，7,256,414 字节（6.9 MiB），manifest `display_name = 青柠音乐`、`version = 1.0.0`，含新 Web（客户端下载卡片）与 `/api/v1/client/downloads` |
+| Windows 1.0.0 MSI | `QingNingMusic-Windows-1.0.0-x64.msi`，5,156,864 字节（4.92 MiB），SHA-256 `f9a2cac7fd39d163248ea249e0b9286bce03d964e5415e3d5aceb19646f736d5`；`msiexec /a` 解包校验内置 exe 哈希一致（`f8ae1f75…`）、ProductVersion / FileVersion 均为 1.0.0 |
+| Android 2.0.0 | `QingNingMusic-Phone-2.0.0-release.apk`（17,588,356）/ `QingNingMusic-HD-2.0.0-release.apk`（16,074,922）/ `QingNingMusic-TV-2.0.0-release.apk`（16,482,890）/ `QingNingMusic-TV-2.0.0-legacy-release.apk`（16,220,837）/ `QingNingMusic-Car-2.0.0-release.apk`（16,025,880）；aapt 校验 versionCode 19 / 14 / 45 / 42 / 50，versionName 均 2.0.0 |
+| versions.json | 各通道 `versionName 2.0.0`（windows 1.0.0 / versionCode 10000 + sha256）、各通道 `size`、`server` 条目（1.0.0 / 7,256,414） |
+| 测试 | 服务端 Rust 34 + 1；`network_test` 142、`social_test` 66、`accounts_test` 53、`qrlogin_test` 70、`external_access_test` 24；`qn-client` 单测通过 |
+| Release | `v2026.12.25-2`（Latest）：「青柠音乐 · 全端合集（2026-12-25 · 1.0.0）」，附件 7 个安装包 + `versions.json` + `QingNingMusic-promo-1920x1080.zip` |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步新附件与 `versions.json`，清理旧包，sha256 逐一校验一致 |
+| 应用中心素材 | 显示名「青柠音乐」；`manifest.desc` 5 条卖点；8 张 1920×1080 宣传图 `docs/store/promo-01..08.jpg`（zip 1,549,219 字节） |

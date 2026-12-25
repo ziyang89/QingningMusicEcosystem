@@ -2,14 +2,14 @@
 
 把 `qingning-music` 打包成飞牛 fnOS 原生应用：桌面有图标、应用中心可启停、数据落在应用共享目录、只通过「可访问文件」授权读取音乐目录。
 
-> 对外显示名与图标均为**青柠音乐**（`display_name` / 桌面入口 `title` / `ICON*.PNG` / Web 端品牌与 logo / favicon）；包内 `appname` 为 `com.qingning.music`（安装目录、`/vol1/@appdata/com.qingning.music/` 日志路径都以它为准；运行用户/组与 data-share 名仍沿用 `qingningmusic`，重装后原曲库数据可继续使用）。二进制、环境变量（`QN_*`）、数据库文件（`qingning.db`）、浏览器存储键（`qn_token` / `qn_prefs`）已全部从旧代号改为 qingning。
+> 对外显示名与图标均为**青柠音乐**（`manifest` 的 `display_name = 青柠音乐` / 桌面入口 `title` / `ICON*.PNG` / Web 端品牌与 logo / favicon；2026-12-25 1.0.0 起不再叫「青柠音乐生态版」）；包内 `appname` 为 `com.qingning.music`（安装目录、`/vol1/@appdata/com.qingning.music/` 日志路径都以它为准；运行用户/组与 data-share 名仍沿用 `qingningmusic`，重装后原曲库数据可继续使用）。二进制、环境变量（`QN_*`）、数据库文件（`qingning.db`）、浏览器存储键（`qn_token` / `qn_prefs`）已全部从旧代号改为 qingning。
 
 ## 包信息
 
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `0.3.13`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `1.0.0`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -18,6 +18,22 @@
 | 音乐目录 | ① 应用中心「青柠音乐 → 应用设置 → 可访问文件」授权，`cmd/main` 把 `TRIM_DATA_ACCESSIBLE_PATHS`（冒号分隔）转成逗号传给 `QN_MUSIC_DIRS`；② 网页「设置 → 曲库 → 添加文件夹」直接输入绝对路径（如 `/vol1/1000/音乐`）即可，**无需重启**，写入 `data_dir/settings.json` 后立即生效并自动重扫；也可逐项移除 |
 | 默认账号 | `admin` / `qingning1234`（首次启动创建，仅当库里没有用户时；日志 `${TRIM_PKGVAR}/info.log`（实际 `/vol1/@appdata/com.qingning.music/info.log`）会打印一次；可用环境变量 `QN_ADMIN_USER` / `QN_ADMIN_PASSWORD` 覆盖——注意只在首次初始化生效） |
 | 启动行为 | 拉起时带 `QN_SCAN_ON_START=true`（增量扫描）；ffmpeg 自动探测（`command -v ffmpeg`，找不到也不影响无损直放） |
+
+## 应用介绍（应用中心展示）
+
+- **显示名**：`青柠音乐`
+- **介绍文案**（`manifest` 的 `desc`，`<br>` 换行）：
+
+  装在自己的 NAS 上，把音乐库变成全家人的私人音乐 App。
+  1. 无损直放，弱网自动转码：FLAC / APE / WAV 原码直出，网络差时自动切 MP3，手机流量也流畅；
+  2. 歌词封面自动补全：滚动歌词、专辑封面、艺术家头像在线补全并缓存，支持拼音与首字母搜歌；
+  3. 六端同听：Windows、手机、平板、电视、车机、浏览器扫码即登，收藏、歌单、播放历史跟着账号走；
+  4. 一键流转小爱音箱：本机静音、音箱续播，播放暂停、音量、切歌、点歌都能在电脑和手机上控制；
+  5. 数据都在自己 NAS：只读扫描本机音乐目录，不搬移不改名，扫码登录不输入密码。
+
+  装好后在应用中心「青柠音乐 → 应用设置 → 可访问文件」授权音乐文件夹，打开应用点「扫描曲库」即可。
+
+- **宣传图**：8 张 1920×1080（`docs/store/promo-01.jpg` … `promo-08.jpg`，清单与说明见 [`docs/store/README.md`](../docs/store/README.md)）；按应用中心「应用介绍」卡片风格制作（深色底 + 大标题卖点 + 真实界面截图），源文件 `design/make_promo.py`。
 
 ## 目录
 
@@ -63,6 +79,14 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 1.0.0 更新记录（2026-12-25）
+
+- **正式版 1.0.0**（服务端 0.3.13 → 1.0.0）：与 0.3.13 完全兼容，升级保留曲库、账号、收藏、歌单与播放数据。
+- **Web 端新增「设置 → 客户端下载」卡片**（位于「关于」之前）：6 个客户端磁贴（Windows 桌面端 / Android 手机 / 平板 / TV / TV 兼容版（带「Android 5/6 老电视」标签）/ 车机）+ 底部「飞牛 NAS 服务端 fpk」胶囊 + 「全部版本与更新说明」链接；整块磁贴为超链接，链接始终指向最新 Release，发新版无需改页面。
+- **新增公开接口 `GET /api/v1/client/downloads`**（卡片数据源）与 `GET /api/v1/client/version` 扩展：`clients.json` 缺失 / 无该平台时自动从 GitHub Release `versions.json` 推导条目（`QN_VERSIONS_FALLBACK=off` 可关闭），响应新增 `asset / size / sha256 / source`。
+- **应用中心展示更新**：显示名改为「青柠音乐」，`desc` 改为 5 条卖点介绍，新增 8 张 1920×1080 宣传图（`docs/store/`）。
+- 其他：`versions.json` 生成脚本增加各通道 `size` 与 `server` 条目；文档新增用户手册、开发文档、变更记录、发布检查单。
 
 ### 0.3.13 更新记录（2026-12-23 深夜）
 
@@ -116,7 +140,7 @@ M1 服务端补齐（P0，客户端接入前置）：
 
 - **中文拼音 / 首字母搜索**：新增 `server/src/pinyin.rs`（`pinyin 0.10` 纯 Rust，仅启用 `plain` 特性），入库时给曲目 / 艺术家 / 专辑生成检索键 `全拼连写 + 空格 + 首字母连写`（「周杰伦」→ `zhoujielun zjl`、「晴天」→ `qingtian qt`、「Lemon Tree」→ `lemontree lt`），写入 `tracks.title_py / artist_py / album_py`、`artists.name_py`、`albums.name_py / artist_py`；旧库首次启动按 `PRAGMA user_version = 4` 一次性回填（幂等）。`GET /api/v1/search` 与 `GET /api/v1/tracks?q=` 每个关键词同时匹配原标题列与检索键，支持中文子串、全拼、首字母、中英混排与空格多词 AND；排序为「整串命中标题 > 首词标题前缀 > 首词拼音前缀 > 最新入库」。
 - **搜索接口扩展**：`/api/v1/search` 新增 `type=tracks|albums|artists|all`（缺省 `all`）、`page` / `size` 分页，响应新增 `total: { tracks, albums, artists }`；`/api/v1/tracks` 新增 `q` 关键词过滤。
-- **客户端版本检查**：新增公开接口 `GET /api/v1/client/version?platform=tv|pad|car|phone|windows&channel=release`，每次请求实时读 `data_dir/clients.json`（改完即生效，无需重启），返回 `{ platform, channel, available, version, versionCode, url, notes, mandatory }`；未知渠道回落该平台 `release`，文件缺失/损坏安全返回 `available=false`。
+- **客户端版本检查**：新增公开接口 `GET /api/v1/client/version?platform=tv|pad|car|phone|windows&channel=release`，每次请求实时读 `data_dir/clients.json`（改完即生效，无需重启），返回 `{ platform, channel, available, version, versionCode, url, asset, notes, mandatory, sha256, source }`；未知渠道回落该平台 `release`；**1.0.0 起** `clients.json` 缺失/损坏/无该平台时自动从 GitHub Release `versions.json` 推导条目（`QN_VERSIONS_FALLBACK=off` 可关闭），因此常规发版无需再手工维护 NAS 数据目录里的 `clients.json`（它保留作覆盖版本/强制更新/灰度渠道用）。
 - **错误码文档**：`docs/API.md` §0 补全错误码与客户端处理映射表（40000 / 40100 / 40300 / 40400 / 40900 / 42900 / 50000 / 50100 / 50200 / 50300 + 416 Range 越界）。
 - 测试：Rust 单测 22+1（新增 `pinyin` 3 项、`db` 迁移回填 1 项）、`network_test.py` 112/112（新增 client/version 9 项）、`smoke_test.py` 71/71（新增拼音搜索 / type / 分页 / tracks?q 20 项）、`accounts_test.py` 53/53。
 

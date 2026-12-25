@@ -1,0 +1,82 @@
+# 青柠音乐 · 变更记录（API / 版本）
+
+> 记录服务端接口与各端版本的对外可见变化，供客户端适配与升级参考。最新在最前。
+> 发布清单与回滚步骤见 [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md)，完整契约见 [`API.md`](API.md)。
+
+## 服务端（`server/` / 内置 Web 端）
+
+### 1.0.0（2026-12-25 发布）
+
+- `GET /api/v1/client/version`：
+  - **新增兜底**：`data_dir/clients.json` 缺失 / 损坏 / 无对应平台条目时，自动从 GitHub Release `versions.json` 推导条目（`tv→tv`、`pad|hd→hd`、`car→car`、`phone→phone`、`windows→windows`、`tv`+`channel=legacy` 或 `platform=tvlegacy`→`tvLegacy`），多源并发竞速 GitHub 直连与 gh-proxy 镜像，成功缓存 10 分钟 / 失败 30 秒；`clients.json` 始终优先（可覆盖版本 / 地址 / 说明 / 强制更新 / 灰度渠道）。
+  - 响应新增字段：`asset`（附件文件名）、`sha256`（小写，来自 `versions.json` 或 `clients.json`）、`source`（`clients.json` / `github` / 空串）；原字段不变（向后兼容）。
+  - 新增环境变量：`QN_VERSIONS_FALLBACK=off|0|false|no` 关闭兜底；`QN_VERSIONS_URLS` 覆盖 `versions.json` 源地址（逗号分隔）。
+  - 因此常规发版不再需要手工维护每台服务端数据目录的 `clients.json`；Windows 端「服务端优先」更新检查在旧服务端上也能拿到版本与 SHA-256。
+- 新增公开接口 `GET /api/v1/client/downloads`：Web 端「设置 → 客户端下载」卡片数据源 —— 固定返回 6 个客户端（Windows / 手机 / 平板 / TV / TV 兼容版 / 车机）的名称、类型、版本、大小、下载直链、sha256 与 `server`（飞牛 NAS 服务端 fpk）信息，解析逻辑与 `client/version` 一致（`clients.json` 优先 → GitHub `versions.json` 兜底）。
+- `client/version` 响应新增 `size`（附件字节数，未知为 0）；`versions.json` 由 `tools/make_versions_json.py` 生成时新增各通道 `size` 与 `server` 条目（`versionName` / `asset` / `size`）。
+- Web 端「设置」页新增「客户端下载」卡片（位于「关于」之前）：6 个客户端磁贴（Windows / 手机 / 平板 / TV / TV 兼容版 / 车机）+ 飞牛 NAS 服务端 fpk + 「全部版本与更新说明」，数据来自 `/api/v1/client/downloads`。
+- 其余接口与 0.3.13 一致（无破坏性变更）。
+
+### 0.3.13
+
+- 扫码登录边界加固：确认交付宽限 30 秒、10 秒内幂等重试、未交付会话撤销、`scan` 防抢占、`deny` 归属校验、`DELETE` 撤销、会话上限淘汰最旧。
+- **移除** `PUT/GET /api/v1/progress*` 与 `play_progress` 表（跨端播放进度同步下线；收藏 / 历史 / 歌单 / 推荐不受影响）。
+
+### 0.3.12
+
+- 新增统一扫码登录：`POST /api/v1/auth/qr`（出码）→ `GET /api/v1/auth/qr/{code}`（轮询 `pending→scanned→approved`）→ 手机端 `POST /api/v1/auth/qr/{code}/scan|approve|deny`；`approve` 写入独立会话（与手机会话互不影响）。
+- Web 登录页改为「密码登录 / 手机扫码」双 tab；移除设置页「连接手机」卡片。
+
+### 0.3.11（已废弃）
+
+- 网页端「连接手机」地址二维码（`qingning://connect`）与手机「扫码连接」——已被 0.3.12 的扫码登录取代。
+
+### 0.3.10
+
+- 新增歌单 API：`GET/POST /api/v1/playlists`、`GET/PUT/DELETE /api/v1/playlists/{id}`、`POST/DELETE /api/v1/playlists/{id}/tracks`、`PUT /api/v1/playlists/{id}/tracks/order`（按账号隔离，名称 1–60、简介 ≤200、每账号 ≤200 个）。
+- 新增推荐接口 `GET /api/v1/recommend`（基于收藏 / 播放 / 时间的 affinity 打分）。
+- 新增媒体短效令牌 `POST /api/v1/media/token`（`m1.<userId>.<exp>.<sig>`，默认 6 小时，可直接作 `?token=` 或 Bearer 访问 `stream / transcode / cover / lyrics`）。
+- 新增自助改密 `POST /api/v1/me/password`（成功后其他会话全部失效，当前会话保留）。
+- 新增登录按 IP 限流（20 次 / 5 分钟）与搜索限流（120 次 / 分钟）。
+- （0.3.13 已移除）播放进度 `PUT/GET /api/v1/progress*`。
+
+### 0.3.7 – 0.3.9
+
+- 外网访问开关：默认只监听局域网（`127.0.0.1` + 局域网地址），设置页开启后才监听通配地址；安装向导新增 IPv6 风险提示与 5 条访问控制措施。
+- Web 确认弹窗 / 重置密码改为网页内柔光玻璃弹窗（不再使用原生 `alert/confirm/prompt`）。
+
+### 0.3.6
+
+- 搜索支持拼音全拼与首字母（`/api/v1/search` 与 `/api/v1/tracks?q=`，旧库 `user_version=4` 自动回填）；搜索支持 `type / page / size / total`。
+- 新增 `GET /api/v1/client/version`（实时读 `data_dir/clients.json`）。
+- `docs/API.md` 补全错误码映射表；新增 GitHub Actions CI。
+
+### 0.3.0 – 0.3.5
+
+- 0.3.0：网络发现与多地址选路（`serverId`、`/api/v1/ping`、`/api/v1/network`、`/api/v1/network/settings`、UDP 58309 发现、CORS），规范见 `docs/NETWORK.md`。
+- 0.3.1 – 0.3.3：公网地址自动学习（已登录请求的 Host，排除私网 / 本地 / 裸 IP，https 不降级），域名更换时最新地址立即生效、旧地址退入历史（去重 ≤5）。
+- 0.3.4 – 0.3.5：代码梳理、会话节流清理、小爱锁拆分 + 串行、`Db` 让出调度线程、ffmpeg 并发闸门、搜索排序修正、测试公共工具。
+
+### 0.2.x
+
+- 0.2.11：同端口 58300 自动识别 HTTP / HTTPS（设置页上传 PEM 证书热生效）。
+- 0.2.10：双栈监听 `[::]:58300`（IPv4 + IPv6，IPv6 不可用自动退回 `0.0.0.0`）。
+- 0.2.6：修复小爱流转暂停后再播放进度 / 歌词卡住（位置冻结则停流 + 带偏移重推）。
+
+## 客户端
+
+| 版本 | 端 | 变更 |
+| --- | --- | --- |
+| 2.0.0 | Android 各端（手机 / 平板 / TV / TV 兼容版 / 车机） | 更新检查改为「先问已连接服务端 `/api/v1/client/version` → 失败再竞速 GitHub / gh-proxy」；其余功能与 1.1.8 / 1.0.12 / 1.8.4 / 1.7.4 / 0.9.33 一致 |
+| 1.0.0 | Windows | 更新检查改为真正的服务端优先（带服务端返回的 SHA-256，失败才回退 GitHub `versions.json`）；其余与 0.1.2 一致 |
+| 0.1.2 | Windows | 修复全屏播放页偶发整页上移（`.player` 改 `overflow:clip` + 关闭时复位滚动） |
+| 0.1.1 | Windows | 自动更新 / 单实例 / 开机自启 / 全局媒体键 + SMTC / 曲库多选 / 队列拖拽；中文安装包与中文安装界面；固定 UpgradeCode |
+| 0.1.0 | Windows | 首个 Windows 桌面端（无边框布局、黑胶播放页、小爱流转、托盘 / 任务栏缩略图、精简模式、桌面歌词） |
+| 1.1.8 | 手机 | 补「我的 → 关于 → 应用更新」入口；AppUpdater 指向生态仓；1.1.6 起移除「继续聆听」 |
+| 1.1.2 – 1.1.5 | 手机 | 扫一扫授权其他端登录（CameraX + ZXing，确认弹层带倒计时） |
+| 1.1.0 | 手机 | 歌单、自助改密、跨端续播（已下线） |
+| 1.0.12 | 平板 | 统一扫码登录（QrLoginFlow 到期兜底 + 撤销）、AppUpdater 指向生态仓、修改密码 |
+| 1.0.5 – 1.0.10 | 平板 | 小爱流转（弹窗含音箱音量、本机 / 小爱切换）、白色蒙皮胶囊 |
+| 1.8.4 | TV | 统一扫码登录、AppUpdater 指向生态仓、共享 `qn-qr-ui` |
+| 1.7.4 | TV 兼容版 | 独立包名 `com.qingning.tvmusic.legacy` + `tvLegacy` 通道，Android 5/6 兼容 |
+| 0.9.33 | 车机 | 统一扫码登录、AppUpdater 指向生态仓；驾驶模式、方向盘媒体键 |

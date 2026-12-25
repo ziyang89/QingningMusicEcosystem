@@ -77,6 +77,12 @@ object AppUpdater {
         .readTimeout(12, TimeUnit.SECONDS)
         .build()
 
+    /** 问服务端版本检查用的短超时客户端（失败要快速回落到 GitHub 选源，不能拖慢检查） */
+    private val serverClient = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .build()
+
     private var busy = false
 
     private class Latest(val versionCode: Long, val versionName: String, val asset: String)
@@ -156,10 +162,62 @@ object AppUpdater {
         }
     }
 
+    // ---------- 服务端优先（1.0.0 起） ----------
+
+    /** 当前会话记住的服务端地址：新会话存 qn_session/currentUrl（回退 host）；TV 兼容版旧存储为 fncar/host */
+    private fun serverBase(ctx: Context): String {
+        fun norm(raw: String?): String {
+            val v = raw?.trim().orEmpty().trimEnd('/')
+            if (v.isEmpty()) return ""
+            return if (v.startsWith("http://") || v.startsWith("https://")) v else "http://$v"
+        }
+        return try {
+            val qn = ctx.getSharedPreferences("qn_session", Context.MODE_PRIVATE)
+            norm(qn.getString("currentUrl", "")).ifEmpty { norm(qn.getString("host", "")) }.ifEmpty {
+                norm(ctx.getSharedPreferences("fncar", Context.MODE_PRIVATE).getString("host", ""))
+            }
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    /**
+     * 问服务端 /api/v1/client/version（platform 用本端通道名的小写：phone / hd / car / tv / tvlegacy）。
+     * 返回 null 表示服务端不可用 / 未登录 / 没有该平台条目，调用方回落到 GitHub versions.json。
+     */
+    private fun fetchFromServer(ctx: Context): Latest? {
+        val base = serverBase(ctx)
+        if (base.isEmpty()) return null
+        val url = "$base/api/v1/client/version?platform=${CHANNEL.lowercase()}&channel=release"
+        return try {
+            serverClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val text = resp.body?.string() ?: return null
+                val data = JSONObject(text).optJSONObject("data") ?: return null
+                if (!data.optBoolean("available", false)) return null
+                val code = data.optLong("versionCode", 0L)
+                val name = data.optString("version", "")
+                val asset = data.optString("asset", "").ifEmpty { data.optString("url", "").substringAfterLast('/') }
+                if (code <= 0L || asset.isEmpty()) return null
+                Latest(code, name, asset)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "server check failed: ${e.message}")
+            null
+        }
+    }
+
     // ---------- 取版本信息 ----------
 
     /** 有记住的源就只问它一次；没有（首次）或它失败了，就让所有源并发竞速 */
     private suspend fun fetchLatest(app: Context): Latest {
+        // 1.0.0 起：先问当前已连接的服务端 /api/v1/client/version（服务端会读 clients.json，
+        // 缺失时自动从 GitHub versions.json 推导），成功就不必再访问 GitHub；失败 / 未连接再走下面的 GitHub 选源
+        val fromServer = withContext(Dispatchers.IO) { fetchFromServer(app) }
+        if (fromServer != null) {
+            Log.i(TAG, "fetch via server: ${fromServer.versionCode}")
+            return fromServer
+        }
         val saved = savedBase(app)
         if (saved != null) {
             try {

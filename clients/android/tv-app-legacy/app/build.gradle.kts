@@ -23,8 +23,8 @@ android {
         applicationId = "com.qingning.tvmusic.legacy"
         minSdk = 21 // 兼容 Android 5.0+（老电视 Android 6.0.1）
         targetSdk = 35
-        versionCode = 41
-        versionName = "1.7.4"
+        versionCode = 42
+        versionName = "2.0.0"
         // TV 横屏，不做多语言；文案全部中文硬编码在 Compose 里
         resourceConfigurations += listOf("zh", "en")
     }

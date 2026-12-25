@@ -50,12 +50,13 @@ def udp_discover(port, magic=b"QN_DISCOVER_V1", timeout=1.2):
 
 
 class Server:
-    def __init__(self, bin_path, data_dir, port, disc_port, extra=None):
+    def __init__(self, bin_path, data_dir, port, disc_port, extra=None, env=None):
         self.bin = bin_path
         self.data_dir = data_dir
         self.port = port
         self.disc_port = disc_port
         self.extra = extra or []
+        self.env = env or {}
         self.proc = None
 
     def start(self):
@@ -67,7 +68,11 @@ class Server:
             "--admin-password", "test1234",
             "--discover-port", str(self.disc_port),
         ] + self.extra
-        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        env = None
+        if self.env:
+            env = dict(os.environ)
+            env.update(self.env)
+        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         base = f"http://127.0.0.1:{self.port}"
         for _ in range(80):
             try:
@@ -88,6 +93,174 @@ class Server:
                 self.proc.kill()
 
 
+def fallback_tests(bin_path, base_port):
+    """客户端版本检查：clients.json 缺失时从 GitHub Release versions.json 兜底（1.0.0 起）。
+
+    - 正常：按平台/渠道映射到 versions.json 的键（tv/tvLegacy/hd/car/phone/windows），带 asset / sha256 / source=github
+    - clients.json 始终优先（可覆盖版本、强制更新等），删除后自动回到 github
+    - 多个请求只拉一次 versions.json（内存缓存）
+    - 所有源失败 → 快速返回 available=false（不报错）
+    - QN_VERSIONS_FALLBACK=off 关闭兜底
+    """
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    versions = {
+        "tv": {"versionCode": 44, "versionName": "1.8.4", "asset": "QingNingMusic-TV-1.8.4-release.apk", "size": 16482880},
+        "tvLegacy": {"versionCode": 41, "versionName": "1.7.4", "asset": "QingNingMusic-TV-1.7.4-legacy-release.apk", "size": 16219750},
+        "car": {"versionCode": 49, "versionName": "0.9.33", "asset": "QingNingMusic-Car-0.9.33-release.apk", "size": 16025886},
+        "hd": {"versionCode": 13, "versionName": "1.0.12", "asset": "QingNingMusic-HD-1.0.12-release.apk", "size": 16074926},
+        "phone": {"versionCode": 18, "versionName": "1.1.8", "asset": "QingNingMusic-Phone-1.1.8-release.apk", "size": 17588366},
+        "windows": {
+            "versionCode": 102, "versionName": "0.1.2", "asset": "QingNingMusic-Windows-0.1.2-x64.msi",
+            "sha256": "3328d78b5e15091435d0a4d946531b4da57e94e01f7d51646d111e7e2be68008", "size": 5156864,
+        },
+        "server": {"versionName": "1.0.0", "asset": "QingNingMusic_1.0.0_x86.fpk", "size": 7192518},
+    }
+    hits = {"n": 0}
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.split("?")[0] != "/versions.json":
+                self.send_response(404)
+                self.end_headers()
+                return
+            hits["n"] += 1
+            body = json.dumps(versions).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    mock = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    mock_port = mock.server_address[1]
+    threading.Thread(target=mock.serve_forever, daemon=True).start()
+
+    print("== /api/v1/client/version GitHub versions.json 兜底（1.0.0） ==")
+    data_dir = tempfile.mkdtemp(prefix="qn_fb_")
+    port = base_port + 21
+    disc_port = base_port + 22
+    base = f"http://127.0.0.1:{port}"
+    url = f"http://127.0.0.1:{mock_port}/versions.json"
+    srv = Server(bin_path, data_dir, port, disc_port, env={"QN_VERSIONS_FALLBACK": "on", "QN_VERSIONS_URLS": url})
+    srv_off = None
+    srv_bad = None
+    try:
+        check("兜底测试服务端启动", srv.start())
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=windows")
+        d = (cv or {}).get("data") or {}
+        check(
+            "windows：从 versions.json 兜底（0.1.2 / 102 / url / sha256 / source=github）",
+            st == 200 and d.get("available") is True and d.get("version") == "0.1.2" and d.get("versionCode") == 102
+            and d.get("asset") == "QingNingMusic-Windows-0.1.2-x64.msi"
+            and d.get("url", "").endswith("/releases/latest/download/QingNingMusic-Windows-0.1.2-x64.msi")
+            and d.get("sha256") == "3328d78b5e15091435d0a4d946531b4da57e94e01f7d51646d111e7e2be68008"
+            and d.get("source") == "github" and d.get("mandatory") is False,
+            str(d),
+        )
+        for q, ver, code in [("platform=pad", "1.0.12", 13), ("platform=hd", "1.0.12", 13), ("platform=tv", "1.8.4", 44),
+                             ("platform=car", "0.9.33", 49), ("platform=phone", "1.1.8", 18)]:
+            st, _, cv = http(base, "GET", "/api/v1/client/version?" + q)
+            d = (cv or {}).get("data") or {}
+            check(f"{q} → {ver}/{code}（source=github）", d.get("available") is True and d.get("version") == ver and d.get("versionCode") == code and d.get("source") == "github" and d.get("url", "").startswith("https://github.com/"), str(d))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=tv&channel=legacy")
+        d = (cv or {}).get("data") or {}
+        check("tv + channel=legacy → tvLegacy 通道（1.7.4/41）", d.get("version") == "1.7.4" and d.get("versionCode") == 41 and d.get("asset", "").endswith("legacy-release.apk"), str(d))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=tvlegacy")
+        d = (cv or {}).get("data") or {}
+        check("platform=tvlegacy → tvLegacy 通道", d.get("version") == "1.7.4" and d.get("versionCode") == 41, str(d))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=macos")
+        d = (cv or {}).get("data") or {}
+        check("未知平台 → available=false（不报错）", st == 200 and d.get("available") is False and d.get("source") == "", str(d))
+        check("多个请求只拉一次 versions.json（内存缓存）", hits["n"] == 1, f"hits={hits['n']}")
+
+        # ---- /api/v1/client/downloads（Web 设置页「客户端下载」卡片数据源，1.0.0）----
+        st, hd, dl = http(base, "GET", "/api/v1/client/downloads")
+        dd = (dl or {}).get("data") or {}
+        its = dd.get("items") or []
+        check("downloads 免登录 200 + no-store", st == 200 and "no-store" in hd.get("cache-control", ""), f"{st} {hd.get('cache-control','')}")
+        check("downloads 返回 6 个客户端（顺序固定）", [x.get("platform") for x in its] == ["windows", "phone", "pad", "tv", "tvLegacy", "car"], str([x.get("platform") for x in its]))
+        w0 = its[0] if its else {}
+        check(
+            "downloads windows 条目（名称/类型/版本/大小/直链/sha256）",
+            w0.get("name") == "Windows 桌面端" and w0.get("hint") == "MSI 安装包" and w0.get("version") == "0.1.2" and w0.get("versionCode") == 102
+            and w0.get("size") == 5156864 and w0.get("available") is True
+            and w0.get("url", "").endswith("/releases/latest/download/QingNingMusic-Windows-0.1.2-x64.msi")
+            and w0.get("sha256") == "3328d78b5e15091435d0a4d946531b4da57e94e01f7d51646d111e7e2be68008",
+            str(w0),
+        )
+        by = {x.get("platform"): x for x in its}
+        check("downloads 手机/平板/车机条目版本与大小", by["phone"].get("version") == "1.1.8" and by["phone"].get("size") == 17588366 and by["pad"].get("version") == "1.0.12" and by["pad"].get("size") == 16074926 and by["car"].get("version") == "0.9.33", str({k: (v.get("version"), v.get("size")) for k, v in by.items()}))
+        check("downloads TV 兼容版带老电视标签 + legacy 直链", by["tvLegacy"].get("tag") == "Android 5/6 老电视" and by["tvLegacy"].get("version") == "1.7.4" and by["tvLegacy"].get("url", "").endswith("QingNingMusic-TV-1.7.4-legacy-release.apk"), str(by["tvLegacy"]))
+        check("downloads 所有条目链接均为 GitHub latest/download", all(x.get("url", "").startswith("https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/") for x in its), str([x.get("url") for x in its]))
+        sv = dd.get("server") or {}
+        check("downloads server 条目取 versions.json 的 server（fpk 1.0.0 + 大小）", sv.get("version") == "1.0.0" and sv.get("size") == 7192518 and sv.get("url", "").endswith("/releases/latest/download/QingNingMusic_1.0.0_x86.fpk"), str(sv))
+        check("downloads releaseUrl 指向 releases/latest", (dd.get("releaseUrl") or "").endswith("/releases/latest"), str(dd.get("releaseUrl")))
+
+        # clients.json 始终优先
+        cpath = os.path.join(data_dir, "clients.json")
+        with open(cpath, "w", encoding="utf-8") as f:
+            json.dump({"windows": {"release": {"version": "9.9.9", "versionCode": 999, "url": "https://example.com/w.msi", "notes": "override", "mandatory": True, "sha256": "AA" * 32}}}, f)
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=windows")
+        d = (cv or {}).get("data") or {}
+        check("clients.json 覆盖优先于 github（9.9.9 / mandatory / sha256 小写）", d.get("available") is True and d.get("version") == "9.9.9" and d.get("versionCode") == 999 and d.get("mandatory") is True and d.get("source") == "clients.json" and d.get("sha256") == "aa" * 32, str(d))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=car")
+        d = (cv or {}).get("data") or {}
+        check("clients.json 没配的平台仍走 github 兜底", d.get("version") == "0.9.33" and d.get("source") == "github", str(d))
+        os.remove(cpath)
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=windows")
+        d = (cv or {}).get("data") or {}
+        check("删除 clients.json 后自动回到 github（0.1.2）", d.get("version") == "0.1.2" and d.get("source") == "github", str(d))
+
+        # 所有源失败：快速返回 available=false
+        d2 = tempfile.mkdtemp(prefix="qn_fb2_")
+        srv_bad = Server(bin_path, d2, port + 2, disc_port + 2, env={"QN_VERSIONS_FALLBACK": "on", "QN_VERSIONS_URLS": "http://127.0.0.1:1/versions.json"})
+        check("兜底失败测试服务端启动", srv_bad.start())
+        t0 = time.time()
+        st, _, cv = http(f"http://127.0.0.1:{port + 2}", "GET", "/api/v1/client/version?platform=windows", timeout=15)
+        dt = time.time() - t0
+        d = (cv or {}).get("data") or {}
+        check("兜底源全部失败 → available=false（不报错）", st == 200 and d.get("available") is False and d.get("version") == "", str(d))
+        check(f"失败快速返回（{dt:.2f}s < 8s）", dt < 8.0, f"{dt:.2f}s")
+        shutil.rmtree(d2, ignore_errors=True)
+
+        # 关闭兜底：只认 clients.json
+        d3 = tempfile.mkdtemp(prefix="qn_fb3_")
+        srv_off = Server(bin_path, d3, port + 4, disc_port + 4, env={"QN_VERSIONS_FALLBACK": "off", "QN_VERSIONS_URLS": url})
+        check("关闭兜底测试服务端启动", srv_off.start())
+        st, _, cv = http(f"http://127.0.0.1:{port + 4}", "GET", "/api/v1/client/version?platform=windows")
+        d = (cv or {}).get("data") or {}
+        check("QN_VERSIONS_FALLBACK=off → available=false", st == 200 and d.get("available") is False and d.get("source") == "", str(d))
+        # downloads：无 clients.json 且关闭兜底 → 客户端条目均 available=false；server 用本进程版本拼约定附件名
+        st, _, dl = http(f"http://127.0.0.1:{port + 4}", "GET", "/api/v1/client/downloads")
+        dd = (dl or {}).get("data") or {}
+        its = dd.get("items") or []
+        check("downloads（关闭兜底、无 clients.json）→ 6 条目均 available=false 且无链接", st == 200 and len(its) == 6 and all(x.get("available") is False and x.get("url") == "" for x in its), str([(x.get("platform"), x.get("available")) for x in its]))
+        sv = dd.get("server") or {}
+        check("downloads server 兜底用本进程版本拼 fpk 地址", sv.get("version") not in ("", None) and sv.get("url", "").endswith("QingNingMusic_{}_x86.fpk".format(sv.get("version"))), str(sv))
+        # clients.json 覆盖：windows 用自定义条目，downloads 立即反映
+        cpath3 = os.path.join(d3, "clients.json")
+        with open(cpath3, "w", encoding="utf-8") as f:
+            json.dump({"windows": {"release": {"version": "9.9.9", "versionCode": 999, "url": "https://example.com/w.msi", "size": 123456789, "notes": "n"}}}, f)
+        st, _, dl = http(f"http://127.0.0.1:{port + 4}", "GET", "/api/v1/client/downloads")
+        w0 = ((dl or {}).get("data") or {}).get("items", [{}])[0]
+        check("downloads 优先用 clients.json 覆盖条目", w0.get("version") == "9.9.9" and w0.get("size") == 123456789 and w0.get("url") == "https://example.com/w.msi" and w0.get("source") == "clients.json", str(w0))
+        shutil.rmtree(d3, ignore_errors=True)
+    finally:
+        srv.stop()
+        if srv_off:
+            srv_off.stop()
+        if srv_bad:
+            srv_bad.stop()
+        mock.shutdown()
+        mock.server_close()
+        shutil.rmtree(data_dir, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     default_bin = os.path.join(ROOT, "server", "target", "debug", "qingning-music.exe" if os.name == "nt" else "qingning-music")
@@ -97,6 +270,8 @@ def main():
     a = ap.parse_args()
     assert os.path.isfile(a.bin), f"找不到服务端二进制：{a.bin}"
 
+    # 主体用例验证「只认 clients.json」的行为（兜底另有独立服务端实例专门测试）
+    os.environ["QN_VERSIONS_FALLBACK"] = "off"
     data_dir = tempfile.mkdtemp(prefix="qn_net_")
     port, disc_port = a.port, a.disc_port
     base = f"http://127.0.0.1:{port}"
@@ -437,6 +612,8 @@ def main():
     finally:
         srv.stop()
         shutil.rmtree(data_dir, ignore_errors=True)
+
+    fallback_tests(a.bin, port)
 
     print(f"\\n结果：{_C.ok} 通过，{_C.bad} 失败")
     if _C.fails:

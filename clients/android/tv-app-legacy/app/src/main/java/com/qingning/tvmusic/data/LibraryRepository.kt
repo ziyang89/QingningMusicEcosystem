@@ -3,7 +3,14 @@ package com.qingning.tvmusic.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.qingning.tvmusic.data.model.Track
+import com.qingning.eco.client.Endpoint
+import com.qingning.eco.client.SessionRecord
+import com.qingning.eco.client.SessionStore
+import com.qingning.eco.client.EndpointStore
+import com.qingning.eco.client.CachedEndpoint
 import java.util.UUID
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 
 /**
  * 会话与音乐库访问层：负责 host/token 的持久化，以及一次连接后的库加载。
@@ -11,9 +18,12 @@ import java.util.UUID
  */
 object LibraryRepository {
 
-    private const val PREF = "fncar"
     private var prefs: SharedPreferences? = null
     private var appContext: Context? = null
+
+    private var sessionStore: SessionStore? = null
+    private var endpointStore: EndpointStore? = null
+
 
     /** Application context（init 时拿到）；曲库快照读取需要 */
     val context: Context? get() = appContext
@@ -30,38 +40,79 @@ object LibraryRepository {
     fun init(context: Context) {
         appContext = context.applicationContext
         if (prefs != null) return
-        val p = context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-        prefs = p
-        host = p.getString("host", "").orEmpty()
-        username = p.getString("user", "").orEmpty()
-        val token = p.getString("token", "").orEmpty()
-        if (host.isNotBlank() && token.isNotBlank()) api.configure(host, token)
+        val app = context.applicationContext
+        prefs = app.getSharedPreferences("fncar", Context.MODE_PRIVATE)
+        val store = app.getSharedPreferences("qn_session", Context.MODE_PRIVATE)
+        val sessions = app.getSharedPreferences("fncar", Context.MODE_PRIVATE)
+        if (store.getString("host", "").isNullOrBlank() && sessions.getString("backend", null) == "qn") {
+            val oldHost = sessions.getString("host", "").orEmpty()
+            val oldToken = sessions.getString("token", "").orEmpty()
+            if (oldHost.isNotBlank() && oldToken.isNotBlank()) {
+                store.edit()
+                    .putString("host", oldHost)
+                    .putString("user", sessions.getString("user", "").orEmpty())
+                    .putString("token", oldToken)
+                    .putString("serverId", sessions.getString("serverId", "").orEmpty())
+                    .putString("serverName", sessions.getString("serverName", "").orEmpty())
+                    .putString("endpoints", normalizeEndpoints(sessions.getString("endpoints", "").orEmpty()))
+                    .putString("currentUrl", oldHost)
+                    .apply()
+            }
+        }
+        sessionStore = AndroidSessionStore(app)
+        endpointStore = AndroidEndpointStore(app)
+        val rec = sessionStore?.load()
+        api.backend.router.setStore(endpointStore ?: AndroidEndpointStore(app))
+        host = rec?.host.orEmpty()
+        username = rec?.username.orEmpty()
+        if (!rec?.token.isNullOrBlank() && host.isNotBlank()) {
+                api.restoreSession(rec?.serverId.orEmpty(), rec?.serverName.orEmpty(), rec?.endpoints.orEmpty(), rec?.currentUrl?.ifBlank { host } ?: host, rec?.token)
+        } else if (host.isNotBlank()) {
+            api.configure(host, null)
+        }
     }
 
-    private fun deviceId(): String {
-        val p = prefs ?: return "fncar-android"
-        p.getString("deviceId", null)?.takeIf { it.isNotBlank() }?.let { return it }
-        val id = UUID.randomUUID().toString().replace("-", "")
-        p.edit().putString("deviceId", id).apply()
-        return id
+    private fun deviceId(): String = sessionStore?.deviceId() ?: UUID.randomUUID().toString().replace("-", "")
+
+    private fun normalizeEndpoints(raw: String): String {
+        if (raw.isBlank()) return "[]"
+        return runCatching {
+            val endpoints = Json { ignoreUnknownKeys = true }
+                .decodeFromString(ListSerializer(Endpoint.serializer()), raw)
+            Json { encodeDefaults = true }.encodeToString(ListSerializer(Endpoint.serializer()), endpoints)
+        }.getOrDefault("[]")
     }
 
     /** 登录并保存会话；失败抛异常（消息可直接展示给用户） */
     suspend fun connect(hostInput: String, user: String, password: String) {
         val h = FnMusicApi.normalizeHost(hostInput)
-        require(h.isNotBlank()) { "请填写 NAS 地址" }
+        require(h.isNotBlank()) { "请填写服务器地址" }
+        require(com.qingning.eco.client.QnBackend.probeHealth(h)) {
+            "未找到青柠音乐服务端（请检查地址与端口，默认 58300）"
+        }
+        api.backend.router.setStore(endpointStore ?: AndroidEndpointStore(appContext ?: error("LibraryRepository.init must run first")))
         api.configure(h, null)
         val token = api.login(user, password, deviceId())
-        prefs?.edit()
-            ?.putString("host", h)
-            ?.putString("token", token)
-            ?.putString("user", user)
-            ?.apply()
-        host = h
+        val backend = api.backend
+        sessionStore?.save(
+            SessionRecord(
+                host = backend.host,
+                username = user,
+                token = token,
+                serverId = backend.serverId,
+                serverName = backend.serverName,
+                endpoints = backend.endpoints,
+                currentUrl = backend.host,
+            )
+        )
+        sessionStore?.load()?.let { saved ->
+            endpointStore?.save(saved.serverId, backend.router.cachedEndpoints())
+        }
+        host = backend.host
         username = user
     }
 
-    suspend fun loadTracks(page: Int = 1): List<Track> = api.tracks(page)
+    suspend fun loadTracks(page: Int = 1, size: Int = 500): List<Track> = api.tracks(page, size)
 
     suspend fun loadLyric(trackGuid: String): String? = runCatching { api.lyric(trackGuid) }.getOrNull()
 
@@ -75,25 +126,89 @@ object LibraryRepository {
     suspend fun transcodeQuit(trackGuid: String): Boolean =
         runCatching { api.transcodeQuit(trackGuid) }.getOrDefault(false)
 
-    suspend fun loadFavoriteIds(): Set<String> = runCatching { api.favoriteIds() }.getOrDefault(emptySet())
+    suspend fun loadFavoriteIds(): Set<String> = api.favoriteIds()
 
     /** 服务端播放历史（无时间戳，只用于判断「听过哪些」） */
-    suspend fun loadHistory(): List<Track> = runCatching { api.playHistory(200) }.getOrDefault(emptyList())
+    suspend fun loadHistory(): List<Track> = api.playHistory(200)
 
     suspend fun setFavorite(trackGuid: String, on: Boolean): Boolean =
         runCatching { api.setFavorite(trackGuid, on) }.getOrDefault(false)
 
-    /** 有会话时静默恢复，失败不打扰（下次打开再试） */
-    suspend fun tryRestoreTracks(): List<Track> = runCatching { api.tracks() }.getOrDefault(emptyList())
+    /** 上次保存的服务器地址 / 账号（连接页预填与显示用；登出后仍保留） */
+    fun savedHost(): String = sessionStore?.load()?.host.orEmpty()
+    fun savedUser(): String = sessionStore?.load()?.username.orEmpty()
 
-    /** 上次保存的 NAS 地址 / 账号（连接页预填与显示用；登出后仍保留，密码从不落盘） */
-    fun savedHost(): String = prefs?.getString("host", "").orEmpty()
-    fun savedUser(): String = prefs?.getString("user", "").orEmpty()
+    /** 有会话时静默恢复，失败不打扰（下次打开再试） */
+    suspend fun tryRestoreTracks(): List<Track> = api.tracks()
 
     fun logout() {
         api.clearToken()
-        prefs?.edit()?.remove("token")?.apply()
+        sessionStore?.clearToken()
         host = ""
         username = ""
+    }
+
+    private class AndroidSessionStore(private val app: Context) : SessionStore {
+        private val store = app.getSharedPreferences("qn_session", Context.MODE_PRIVATE)
+        private val fallback = app.getSharedPreferences("fncar", Context.MODE_PRIVATE)
+
+        override fun load(): SessionRecord? {
+            val h = store.getString("host", "").orEmpty()
+            if (h.isBlank()) return null
+            val endpoints = runCatching {
+                Json { ignoreUnknownKeys = true }.decodeFromString(
+                    ListSerializer(Endpoint.serializer()), store.getString("endpoints", "[]").orEmpty()
+                )
+            }.getOrDefault(emptyList())
+            return SessionRecord(
+                host = h,
+                username = store.getString("user", "").orEmpty(),
+                token = store.getString("token", "")?.takeIf { it.isNotBlank() },
+                serverId = store.getString("serverId", "").orEmpty(),
+                serverName = store.getString("serverName", "").orEmpty(),
+                endpoints = endpoints,
+                currentUrl = store.getString("currentUrl", "").orEmpty(),
+            )
+        }
+
+        override fun save(record: SessionRecord) {
+            store.edit()
+                .putString("host", record.host)
+                .putString("user", record.username)
+                .putString("token", record.token.orEmpty())
+                .putString("serverId", record.serverId)
+                .putString("serverName", record.serverName)
+                .putString("endpoints", Json { encodeDefaults = true }.encodeToString(ListSerializer(Endpoint.serializer()), record.endpoints))
+                .putString("currentUrl", record.currentUrl)
+                .apply()
+        }
+
+        override fun clearToken() { store.edit().putString("token", "").apply() }
+
+        override fun deviceId(): String {
+            fallback.getString("deviceId", null)?.takeIf { it.isNotBlank() }?.let { return it }
+            val id = UUID.randomUUID().toString().replace("-", "")
+            fallback.edit().putString("deviceId", id).apply()
+            return id
+        }
+    }
+
+    private class AndroidEndpointStore(context: Context) : EndpointStore {
+        private val prefs = context.applicationContext.getSharedPreferences("qn_endpoints", Context.MODE_PRIVATE)
+
+        override fun load(serverId: String): List<CachedEndpoint> {
+            if (serverId.isBlank()) return emptyList()
+            return runCatching {
+                Json { ignoreUnknownKeys = true }.decodeFromString(
+                    ListSerializer(CachedEndpoint.serializer()), prefs.getString("ep:$serverId", "[]").orEmpty()
+                )
+            }.getOrDefault(emptyList())
+        }
+
+        override fun save(serverId: String, entries: List<CachedEndpoint>) {
+            if (serverId.isBlank()) return
+            val text = Json { encodeDefaults = true }.encodeToString(ListSerializer(CachedEndpoint.serializer()), entries)
+            prefs.edit().putString("ep:$serverId", text).apply()
+        }
     }
 }

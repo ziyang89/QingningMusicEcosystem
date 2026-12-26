@@ -1,5 +1,7 @@
 package com.qingning.tvmusic.data
 
+import com.qingning.eco.client.MEDIA_HOST
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
@@ -32,11 +34,17 @@ object Net {
             .retryOnConnectionFailure(true)
             // 音频流与封面拿不到 API 的 Cookie，这里统一补上
             .addInterceptor { chain ->
-                val t = Auth.token
-                val req = if (t.isNullOrBlank()) chain.request()
-                else chain.request().newBuilder()
-                    .header("Cookie", "music-token=$t")
-                    .build()
+                var req = chain.request()
+                if (req.url.host == MEDIA_HOST) {
+                    val base = Auth.mediaBase.trimEnd('/')
+                    if (base.isNotBlank()) {
+                        val query = req.url.encodedQuery?.let { "?$it" }.orEmpty()
+                        (base + req.url.encodedPath + query).toHttpUrlOrNull()?.let { req = req.newBuilder().url(it).build() }
+                    }
+                }
+                Auth.token?.takeIf { it.isNotBlank() }?.let {
+                    req = req.newBuilder().header("Authorization", "Bearer $it").build()
+                }
                 chain.proceed(req)
             }
             .build()

@@ -21,3 +21,10 @@ dependencyResolutionManagement {
 
 rootProject.name = "FnMusicTVLegacy"
 include(":app")
+
+// 共享生态版客户端：兼容旧 Android 版本的 UI 保留，服务端接口使用青柠音乐生态 API。
+includeBuild("../qn-client") {
+    dependencySubstitution {
+        substitute(module("com.qingning.eco:qn-client")).using(project(":"))
+    }
+}

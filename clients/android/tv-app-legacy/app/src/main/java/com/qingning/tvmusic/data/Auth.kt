@@ -4,4 +4,14 @@ package com.qingning.tvmusic.data
 object Auth {
     @Volatile
     var token: String? = null
+        private set
+
+    @Volatile
+    var mediaBase: String = ""
+        private set
+
+    fun configure(host: String, token: String?) {
+        mediaBase = host.trimEnd('/')
+        this.token = token
+    }
 }

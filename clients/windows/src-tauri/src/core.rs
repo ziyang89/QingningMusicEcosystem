@@ -1,7 +1,7 @@
 //! 应用核心状态与业务逻辑（与界面解耦）：会话、曲库、播放调度、收藏/歌单、歌词、封面。
 //! 供 `main.rs` 里的 Tauri 命令层调用。
 
-use crate::api::{normalize_host, Api};
+use crate::api::{normalize_host, Api, ApiErr};
 use crate::audio::AudioHandle;
 use crate::lyrics::{current_line, parse_lrc};
 use crate::models::*;
@@ -244,49 +244,79 @@ fn qr_svg(payload: &str) -> String {
     )
 }
 
-fn fetch_all_tracks(api: &Api) -> Result<Vec<Track>, crate::api::ApiErr> {
-    let mut out = Vec::new();
-    let mut page = 1;
+/// 通用分页拉取：按服务端 total / 成功空页结束，不设固定页数上限。
+/// 任意一页请求失败直接返回错误；异常重复返回同一页也返回错误，绝不静默截断。
+fn fetch_all_pages<T, F, Id>(page_size: usize, mut fetch: F, mut id_of: Id) -> Result<Vec<T>, ApiErr>
+where
+    F: FnMut(i64) -> Result<(Vec<T>, i64), ApiErr>,
+    Id: FnMut(&T) -> String,
+{
+    let mut out: Vec<T> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut page = 1i64;
     loop {
-        let p: TracksPage = api.get(&format!("/api/v1/tracks?page={page}&size=500&sort=title,asc"))?;
-        let n = p.list.len();
-        out.extend(p.list);
-        if n < 500 || out.len() as i64 >= p.total || page >= 60 {
+        let (list, total) = fetch(page)?;
+        let received = list.len();
+        let mut added = 0usize;
+        for item in list {
+            if seen.insert(id_of(&item)) {
+                out.push(item);
+                added += 1;
+            }
+        }
+        if received == 0 || received < page_size || (total > 0 && out.len() as i64 >= total) {
             break;
+        }
+        if added == 0 {
+            return Err(ApiErr::new("列表分页未前进，加载已中止"));
         }
         page += 1;
     }
     Ok(out)
 }
 
-fn fetch_all_albums(api: &Api) -> Result<Vec<Album>, crate::api::ApiErr> {
-    let mut out = Vec::new();
-    let mut page = 1;
-    loop {
-        let p: AlbumsPage = api.get(&format!("/api/v1/albums?page={page}&size=100"))?;
-        let n = p.list.len();
-        out.extend(p.list);
-        if n < 100 || out.len() as i64 >= p.total || page >= 60 {
-            break;
-        }
-        page += 1;
-    }
-    Ok(out)
+fn fetch_all_tracks(api: &Api) -> Result<Vec<Track>, ApiErr> {
+    fetch_all_pages(
+        500,
+        |page| {
+            let p: TracksPage = api.get(&format!("/api/v1/tracks?page={page}&size=500&sort=title,asc"))?;
+            Ok((p.list, p.total))
+        },
+        |t: &Track| t.id.clone(),
+    )
 }
 
-fn fetch_all_favorites(api: &Api) -> Result<Vec<Track>, crate::api::ApiErr> {
-    let mut out = Vec::new();
-    let mut page = 1;
-    loop {
-        let p: ListPage<Track> = api.get(&format!("/api/v1/favorites?page={page}&size=500"))?;
-        let n = p.list.len();
-        out.extend(p.list);
-        if n < 500 || out.len() as i64 >= p.total || page >= 60 {
-            break;
-        }
-        page += 1;
-    }
-    Ok(out)
+fn fetch_all_albums(api: &Api) -> Result<Vec<Album>, ApiErr> {
+    fetch_all_pages(
+        100,
+        |page| {
+            let p: AlbumsPage = api.get(&format!("/api/v1/albums?page={page}&size=100"))?;
+            Ok((p.list, p.total))
+        },
+        |a: &Album| a.id.clone(),
+    )
+}
+
+fn fetch_all_favorites(api: &Api) -> Result<Vec<Track>, ApiErr> {
+    fetch_all_pages(
+        500,
+        |page| {
+            let p: ListPage<Track> = api.get(&format!("/api/v1/favorites?page={page}&size=500"))?;
+            Ok((p.list, p.total))
+        },
+        |t: &Track| t.id.clone(),
+    )
+}
+
+fn fetch_artist_tracks(api: &Api, id: &str) -> Result<Vec<Track>, ApiErr> {
+    fetch_all_pages(
+        500,
+        |page| {
+            let p: TracksPage = api.get(&format!("/api/v1/artists/{id}/tracks?page={page}&size=500"))?;
+            Ok((p.list, p.total))
+        },
+        |t: &Track| t.id.clone(),
+    )
 }
 
 impl AppCtx {
@@ -563,12 +593,12 @@ impl AppCtx {
         };
         let user = api.get::<MeData>("/api/v1/me").ok().map(|m| m.user);
         let tracks = fetch_all_tracks(&api).map_err(|e| e.msg)?;
-        let albums = fetch_all_albums(&api).unwrap_or_default();
-        let artists = api.get::<Vec<Artist>>("/api/v1/artists").unwrap_or_default();
-        let favorites = fetch_all_favorites(&api).unwrap_or_default();
-        let history = api.get::<ListPage<Track>>("/api/v1/history?limit=100").map(|p| p.list).unwrap_or_default();
-        let recommend = api.get::<ListPage<Track>>("/api/v1/recommend?limit=30").map(|p| p.list).unwrap_or_default();
-        let playlists = api.get::<ListPage<Playlist>>("/api/v1/playlists").map(|p| p.list).unwrap_or_default();
+        let albums = fetch_all_albums(&api).map_err(|e| e.msg)?;
+        let artists = api.get::<Vec<Artist>>("/api/v1/artists").map_err(|e| e.msg)?;
+        let favorites = fetch_all_favorites(&api).map_err(|e| e.msg)?;
+        let history = api.get::<ListPage<Track>>("/api/v1/history?limit=100").map(|p| p.list).map_err(|e| e.msg)?;
+        let recommend = api.get::<ListPage<Track>>("/api/v1/recommend?limit=30").map(|p| p.list).map_err(|e| e.msg)?;
+        let playlists = api.get::<ListPage<Playlist>>("/api/v1/playlists").map(|p| p.list).map_err(|e| e.msg)?;
         {
             let mut g = self.inner.lock().unwrap();
             if let Some(ref u) = user {
@@ -600,7 +630,7 @@ impl AppCtx {
 
     pub fn artist_tracks(&self, id: &str) -> Result<Vec<Track>, String> {
         let api = { self.inner.lock().unwrap().api.clone() };
-        api.get::<TracksPage>(&format!("/api/v1/artists/{id}/tracks?page=1&size=500")).map(|p| p.list).map_err(|e| e.msg)
+        fetch_artist_tracks(&api, id).map_err(|e| e.msg)
     }
 
     pub fn playlist_detail(&self, id: &str) -> Result<PlaylistDetail, String> {
@@ -1313,4 +1343,62 @@ fn fetch_github_versions() -> Option<Value> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod paging_tests {
+    use super::*;
+
+    #[derive(Clone, Debug)]
+    struct Item {
+        id: String,
+    }
+
+    #[test]
+    fn fetch_all_pages_has_no_sixty_page_cap() {
+        let mut calls = 0;
+        let out = fetch_all_pages::<Item, _, _>(
+            2,
+            |page| {
+                calls += 1;
+                assert!(page <= 65);
+                Ok((
+                    vec![Item { id: format!("t{}", page * 2 - 1) }, Item { id: format!("t{}", page * 2) }],
+                    130,
+                ))
+            },
+            |item: &Item| item.id.clone(),
+        )
+        .expect("超过 60 页也应完整拉取");
+        assert_eq!(out.len(), 130);
+        assert_eq!(calls, 65);
+    }
+
+    #[test]
+    fn fetch_all_pages_propagates_page_error() {
+        let err = fetch_all_pages::<Item, _, _>(
+            2,
+            |page| {
+                if page == 1 {
+                    Ok((vec![Item { id: "t1".into() }, Item { id: "t2".into() }], 4))
+                } else {
+                    Err(ApiErr::new("网络中断"))
+                }
+            },
+            |item: &Item| item.id.clone(),
+        )
+        .expect_err("后续页失败必须返回错误");
+        assert!(err.msg.contains("网络中断"));
+    }
+
+    #[test]
+    fn fetch_all_pages_rejects_repeated_page() {
+        let err = fetch_all_pages::<Item, _, _>(
+            2,
+            |_| Ok((vec![Item { id: "t1".into() }, Item { id: "t2".into() }], 4)),
+            |item: &Item| item.id.clone(),
+        )
+        .expect_err("重复页应返回错误而不是静默截断");
+        assert!(err.msg.contains("分页未前进"));
+    }
 }

@@ -122,7 +122,7 @@ object RouteSelector {
  */
 class QnRouter(
     private val raw: OkHttpClient = QnHttp.raw(),
-    private val store: EndpointStore = InMemoryEndpointStore(),
+    private var store: EndpointStore = InMemoryEndpointStore(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val nanoTime: () -> Long = System::nanoTime,
     /** 局域网发现（默认 [UdpDiscovery.discover]；单测可注入假实现） */
@@ -179,7 +179,7 @@ class QnRouter(
     // ---------------------------------------------------------------- 状态恢复 / 绑定
 
     /** 恢复会话保存的 serverId / 显示名 / 端点列表与上次选中的端点（[SessionStore] 读出来的） */
-    fun restore(serverId: String, name: String, endpoints: List<Endpoint>, currentUrl: String? = null) {
+    fun restore(serverId: String, name: String, endpoints: List<Endpoint>, currentUrl: String? = null, token: String? = null) {
         synchronized(cache) {
             this.serverId = serverId
             this.serverName = name
@@ -193,6 +193,16 @@ class QnRouter(
         }
         current = null
         current = pickCurrent(currentUrl)
+        if (!token.isNullOrBlank()) {
+            synchronized(cache) {
+                store.save(serverId, RouteSelector.prune(cache.values.toList(), clock()))
+            }
+        }
+    }
+
+    /** 替换端点持久化实现；Android 宿主在恢复会话前设置。 */
+    fun setStore(store: EndpointStore) {
+        this.store = store
     }
 
     /** 用户手输地址（或上次地址）直接绑定为当前端点（不探测，随后由 [pickBest] 择优） */

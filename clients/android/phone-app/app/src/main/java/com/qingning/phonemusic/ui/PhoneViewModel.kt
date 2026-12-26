@@ -22,12 +22,14 @@ import com.qingning.eco.client.CastStatusInfo
 import com.qingning.eco.client.Playlist
 import com.qingning.eco.client.PlaylistDetail
 import com.qingning.eco.client.QrLoginScan
+import com.qingning.eco.client.loadAllTrackPages
 import com.qingning.phonemusic.data.model.LinkState
 import com.qingning.phonemusic.data.model.groupByArtist
 import com.qingning.phonemusic.data.model.Track
 import com.qingning.phonemusic.playback.PlayMode
 import com.qingning.phonemusic.playback.PlaybackBridge
 import com.qingning.phonemusic.ui.components.formatBytes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1847,15 +1849,18 @@ class PhoneViewModel : ViewModel() {
         link = LinkState.Connecting
         prepare(context)
         viewModelScope.launch {
-            runCatching { LibraryRepository.connect(host, user, password) }
-                .onSuccess {
-                    link = LinkState.Online(LibraryRepository.host, LibraryRepository.username)
-                    restoreStarted = true // 已经由这里接管，Activity 重建时 restoreSession 不再重跑
-                    val first = runCatching { LibraryRepository.loadTracks(1) }.getOrDefault(emptyList())
-                    if (first.isNotEmpty()) tracks = first
-                    finishLoadingLibrary(first)
-                }
-                .onFailure { link = LinkState.Failed(it.message ?: "连接失败") }
+            try {
+                LibraryRepository.connect(host, user, password)
+                link = LinkState.Online(LibraryRepository.host, LibraryRepository.username)
+                restoreStarted = true // 已经由这里接管，Activity 重建时 restoreSession 不再重跑
+                val first = LibraryRepository.loadTracks(1)
+                if (first.isNotEmpty()) tracks = first
+                finishLoadingLibrary(first)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                link = LinkState.Failed(e.message ?: "连接失败")
+            }
         }
     }
 
@@ -1889,9 +1894,16 @@ class PhoneViewModel : ViewModel() {
             return
         }
         viewModelScope.launch {
-            val first = runCatching { LibraryRepository.tryRestoreTracks() }.getOrDefault(emptyList())
-            if (first.isNotEmpty()) tracks = first
-            finishLoadingLibrary(first)
+            try {
+                val first = LibraryRepository.tryRestoreTracks()
+                if (first.isNotEmpty()) tracks = first
+                finishLoadingLibrary(first)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 网络/分页失败不能当作空曲库，也不覆盖本地落盘快照
+                Log.w("FnPhone", "restore library failed: ${e.message}")
+            }
         }
     }
 
@@ -1921,11 +1933,18 @@ class PhoneViewModel : ViewModel() {
      * Activity 重建、服务还在放歌，队列被顶掉，听起来就是自己换了一首歌。
      */
     private suspend fun finishLoadingLibrary(first: List<Track>) {
-        val acc = loadAllTracks(first)
+        val previousTracks = tracks
+        val acc = try {
+            loadAllTracks(first)
+        } catch (e: Exception) {
+            // 逐页进度可能已经临时写入 tracks：失败时回滚，保留原曲库且不写快照
+            tracks = previousTracks
+            throw e
+        }
         if (acc.isNotEmpty()) tracks = acc
-        // 收藏与历史都要在算推荐之前就位，否则第一屏推荐是「无偏好」的随机结果
-        favorites = runCatching { LibraryRepository.loadFavoriteIds() }.getOrDefault(emptySet())
-        serverHistory = runCatching { LibraryRepository.loadHistory() }.getOrDefault(emptyList())
+        // 收藏与历史都要在算推荐之前就位；请求失败保留旧状态，成功空结果才清空
+        runCatching { LibraryRepository.loadFavoriteIds() }.onSuccess { favorites = it }
+        runCatching { LibraryRepository.loadHistory() }.onSuccess { serverHistory = it }
         refreshRecommendedAsync()
         loadPlaylists()
         if (acc.isEmpty()) return
@@ -1946,31 +1965,42 @@ class PhoneViewModel : ViewModel() {
         withContext(Dispatchers.IO) { LibraryCache.save(ctx, key, tracks, fav, hist, rec) }
     }
 
-    /** 逐页拉全量曲目；[progressive] 为 true 时边拉边更新 tracks，首屏不用等 11 页 */
-    private suspend fun loadAllTracks(first: List<Track>, progressive: Boolean = true): List<Track> {
-        if (first.isEmpty()) return emptyList()
-        val acc = ArrayList<Track>(first)
-        val seen = acc.mapTo(HashSet()) { it.id }
-        var page = 2
-        while (page <= 40) {
-            val chunk = runCatching { LibraryRepository.loadTracks(page) }.getOrDefault(emptyList())
-            if (chunk.isEmpty()) break
-            acc += chunk.filter { seen.add(it.id) }
-            // 后台静默刷新时不逐页赋值：只在最后给一次，少触发几轮界面重组
-            if (progressive) tracks = acc.toList()
-            page++
-        }
-        return acc.toList()
-    }
+    /**
+     * 逐页拉全量曲目；[progressive] 为 true 时边拉边更新 tracks，首屏不用等全部页。
+     * 任意一页失败都会抛错（由 [finishLoadingLibrary] 回滚 / [refreshLibrary] 保留旧数据）。
+     */
+    private suspend fun loadAllTracks(first: List<Track>, progressive: Boolean = true): List<Track> =
+        loadAllTrackPages(
+            first = first,
+            idOf = { it.id },
+            pageSize = 500,
+            fetch = { page, size -> LibraryRepository.loadTracks(page, size) },
+            onProgress = { next -> if (progressive) tracks = next },
+        )
 
     /**
      * 后台刷新曲库 / 收藏 / 历史 / 推荐，刷新完写快照。
      * **不动正在播放的队列**（跟「重新扫描」同一套规则），队列为空时才建队列。
+     * 任一请求失败时保留本地已有状态并返回 false，绝不用不完整结果覆盖快照。
      * 数据都没变时不重算推荐、不重写快照（[force] 为 true 时无论如何都重算，供「重新扫描」用）。
      */
-    private suspend fun refreshLibrary(force: Boolean = false) {
-        val first = runCatching { LibraryRepository.loadTracks(1) }.getOrDefault(emptyList())
-        val fresh = loadAllTracks(first, progressive = false)
+    private suspend fun refreshLibrary(force: Boolean = false): Boolean {
+        val first = try {
+            LibraryRepository.loadTracks(1)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("FnPhone", "refresh library failed: ${e.message}")
+            return false
+        }
+        val fresh = try {
+            loadAllTracks(first, progressive = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("FnPhone", "refresh library pages failed: ${e.message}")
+            return false
+        }
         var changed = false
         if (fresh.isNotEmpty() && fresh != tracks) {
             tracks = fresh
@@ -1982,19 +2012,22 @@ class PhoneViewModel : ViewModel() {
                 onLibraryReady()
             }
         }
-        val newFav = runCatching { LibraryRepository.loadFavoriteIds() }.getOrDefault(favorites)
-        if (newFav != favorites) {
-            favorites = newFav
-            changed = true
+        runCatching { LibraryRepository.loadFavoriteIds() }.onSuccess { newFav ->
+            if (newFav != favorites) {
+                favorites = newFav
+                changed = true
+            }
         }
-        val newHist = runCatching { LibraryRepository.loadHistory() }.getOrDefault(serverHistory)
-        if (newHist != serverHistory) {
-            serverHistory = newHist
-            changed = true
+        runCatching { LibraryRepository.loadHistory() }.onSuccess { newHist ->
+            if (newHist != serverHistory) {
+                serverHistory = newHist
+                changed = true
+            }
         }
         if (changed || force) refreshRecommendedAsync()
         if (fresh.isNotEmpty() && (changed || force)) saveSnapshot(fresh)
         loadPlaylists()
+        return true
     }
 
     /**
@@ -2006,9 +2039,10 @@ class PhoneViewModel : ViewModel() {
         scanning = true
         viewModelScope.launch {
             try {
-                refreshLibrary(force = true)
+                val ok = refreshLibrary(force = true)
                 appContext?.let {
-                    Toast.makeText(it, "重新扫描完成 · 曲库 ${tracks.size} 首", Toast.LENGTH_SHORT).show()
+                    val msg = if (ok) "重新扫描完成 · 曲库 ${tracks.size} 首" else "重新扫描失败，已保留本地曲库"
+                    Toast.makeText(it, msg, Toast.LENGTH_SHORT).show()
                 }
             } finally {
                 scanning = false

@@ -180,7 +180,7 @@ object LibraryRepository {
     /** 自助修改登录密码（服务端 0.3.10）：成功后该账号其他会话失效，当前会话保留；返回被踢下线会话数 */
     suspend fun changePassword(oldPassword: String, newPassword: String): Int = qn.changePassword(oldPassword, newPassword)
 
-    suspend fun loadTracks(page: Int = 1): List<Track> = qn.tracks(page, 500)
+    suspend fun loadTracks(page: Int = 1, size: Int = 500): List<Track> = qn.tracks(page, size)
 
     suspend fun loadLyric(trackId: String): String? = runCatching { qn.lyric(trackId) }.getOrNull()
 
@@ -194,16 +194,18 @@ object LibraryRepository {
     suspend fun transcodeQuit(trackId: String): Boolean =
         runCatching { qn.transcodeQuit(trackId) }.getOrDefault(false)
 
-    suspend fun loadFavoriteIds(): Set<String> = runCatching { qn.favoriteIds() }.getOrDefault(emptySet())
+    /** 收藏 ID：失败直接抛错，调用方据此保留旧状态（不能把失败当空收藏） */
+    suspend fun loadFavoriteIds(): Set<String> = qn.favoriteIds()
 
-    /** 服务端播放历史（只用于判断「听过哪些」） */
-    suspend fun loadHistory(): List<Track> = runCatching { qn.playHistory(200) }.getOrDefault(emptyList())
+    /** 服务端播放历史（只用于判断「听过哪些」）；失败直接抛错，调用方保留旧历史 */
+    suspend fun loadHistory(): List<Track> = qn.playHistory(200)
 
     suspend fun setFavorite(trackId: String, on: Boolean): Boolean =
         runCatching { qn.setFavorite(trackId, on) }.getOrDefault(false)
 
     /** 有会话时静默恢复，失败不打扰（下次打开再试） */
-    suspend fun tryRestoreTracks(): List<Track> = runCatching { qn.tracks(1, 500) }.getOrDefault(emptyList())
+    /** 恢复已有会话时先拉首页；失败直接抛错，由调用方保留本地快照（不能当作空曲库） */
+    suspend fun tryRestoreTracks(): List<Track> = qn.tracks(1, 500)
 
     /** 上次保存的服务器地址 / 账号（连接页预填与显示用；登出后仍保留，密码从不落盘） */
     fun savedHost(): String = sessionStore?.load()?.host.orEmpty()

@@ -1285,9 +1285,47 @@ async fn get_artist(State(st): State<AppState>, _user: AuthUser, Path(id): Path<
 }
 
 async fn artist_tracks(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
-    // 分批取完全部曲目：单页上限 5000，足够覆盖任何个人曲库里的单个艺术家（含「群星」这类大合集）
-    let q = TracksQuery { page: Some(1), size: Some(5000), sort: Some("album,asc".into()), favorite: None, artist_id: Some(id), album_id: None, q: None };
-    Ok(ok(tracks_page(&st, &user.user_id, &q)?))
+    // 单页上限 5000；超出时按 total 继续翻页并合并，避免「群星」等大合集被静默截断
+    const PAGE_SIZE: i64 = 5000;
+    let mut all: Vec<JsonValue> = Vec::new();
+    let mut page = 1i64;
+    let mut total: i64;
+    let mut prev_first: Option<String> = None;
+    loop {
+        let q = TracksQuery {
+            page: Some(page),
+            size: Some(PAGE_SIZE),
+            sort: Some("album,asc".into()),
+            favorite: None,
+            artist_id: Some(id.clone()),
+            album_id: None,
+            q: None,
+        };
+        let res = tracks_page(&st, &user.user_id, &q)?;
+        let page_total = res.get("total").and_then(JsonValue::as_i64).unwrap_or(0);
+        total = page_total;
+        let batch: Vec<JsonValue> = res
+            .get("list")
+            .and_then(JsonValue::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let received = batch.len();
+        let first_id = batch
+            .first()
+            .and_then(|v| v.get("id"))
+            .and_then(JsonValue::as_str)
+            .map(str::to_string);
+        if received > 0 && first_id.is_some() && first_id == prev_first {
+            return Err(AppError::internal("艺术家曲目分页未前进，加载已中止"));
+        }
+        prev_first = first_id;
+        all.extend(batch);
+        if received == 0 || received < PAGE_SIZE as usize || (total > 0 && all.len() as i64 >= total) {
+            break;
+        }
+        page += 1;
+    }
+    Ok(ok(json!({ "total": total, "page": 1, "size": all.len(), "list": all })))
 }
 
 #[derive(Deserialize)]

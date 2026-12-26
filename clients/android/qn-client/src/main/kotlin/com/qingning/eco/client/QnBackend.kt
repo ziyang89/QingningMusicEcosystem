@@ -75,7 +75,7 @@ class QnBackend(
 
     /** 恢复上次会话：serverId / 显示名 / 端点列表 / 上次端点 / token */
     fun restoreSession(serverId: String, name: String, endpoints: List<Endpoint>, currentUrl: String?, token: String?) {
-        router.restore(serverId, name, endpoints, currentUrl)
+        router.restore(serverId, name, endpoints, currentUrl, token)
         auth.token = token
         auth.mediaBase = router.baseUrl
     }
@@ -215,16 +215,20 @@ class QnBackend(
     override suspend fun favoriteIds(): Set<String> {
         val out = LinkedHashSet<String>()
         var page = 1
-        while (page <= 20) {
+        while (true) {
             val data = request("GET", "/api/v1/favorites?page=$page&size=500")
             val arr = data.arr("list") ?: break
             if (arr.isEmpty()) break
+            var added = 0
             for (item in arr) {
                 val id = (item as? JsonObject)?.str("id").orEmpty()
-                if (id.isNotBlank()) out.add(id)
+                if (id.isNotBlank() && out.add(id)) added++
+            }
+            if (added == 0) {
+                throw QnException(ErrorKind.Unknown, 0, 0, "收藏分页未前进，已保留原收藏")
             }
             val total = data.int("total") ?: 0
-            if (out.size >= total || arr.size < 500) break
+            if ((total > 0 && out.size >= total) || arr.size < 500) break
             page++
         }
         return out

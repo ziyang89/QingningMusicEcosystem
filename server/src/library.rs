@@ -88,6 +88,13 @@ struct Entry {
     mtime: i64,
 }
 
+/// 目录遍历结果：entries 是实际读到的文件；read_errors 记录遍历/元数据读取失败。
+/// 只要 read_errors 非空，本次扫描视为「不完整」，不得执行缺失对账（missing=1）。
+struct Collected {
+    entries: Vec<Entry>,
+    read_errors: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 struct Parsed {
     title: String,
@@ -118,6 +125,8 @@ struct Summary {
     skipped: i64,
     missing: i64,
     errors: i64,
+    /// 遍历/读取失败次数；> 0 表示扫描不完整，已跳过缺失对账
+    incomplete: i64,
 }
 
 pub fn path_string(p: &Path) -> String {
@@ -561,10 +570,17 @@ pub fn spawn_scan(state: AppState) -> bool {
                 st.skipped = s.skipped;
                 st.missing = s.missing;
                 st.errors = s.errors;
-                st.message = format!(
-                    "扫描完成：共 {} 个文件，新增 {}，更新 {}（其中移动/改名保留 {}），跳过 {}，缺失 {}，失败 {}",
-                    s.total_found, s.added, s.updated, s.moved, s.skipped, s.missing, s.errors
-                );
+                st.message = if s.incomplete > 0 {
+                    format!(
+                        "扫描完成（不完整）：共 {} 个文件，新增 {}，更新 {}（其中移动/改名保留 {}），跳过 {}，缺失 {}，失败 {}；{} 处目录/文件读取失败，本次已跳过缺失判定",
+                        s.total_found, s.added, s.updated, s.moved, s.skipped, s.missing, s.errors, s.incomplete
+                    )
+                } else {
+                    format!(
+                        "扫描完成：共 {} 个文件，新增 {}，更新 {}（其中移动/改名保留 {}），跳过 {}，缺失 {}，失败 {}",
+                        s.total_found, s.added, s.updated, s.moved, s.skipped, s.missing, s.errors
+                    )
+                };
                 tracing::info!("{}", st.message);
                 drop(st);
                 // 扫描完成后自动在后台补全缺失的封面与歌词（不阻塞扫描结果返回）
@@ -610,15 +626,18 @@ fn scan_roots(state: &AppState) -> Result<Vec<PathBuf>, String> {
     Ok(roots)
 }
 
-/// 阶段 1：遍历音乐目录收集音频文件（边遍历边回报进度）
-fn collect_entries(state: &AppState, roots: &[PathBuf]) -> Result<Vec<Entry>, String> {
+/// 阶段 1：遍历音乐目录收集音频文件（边遍历边回报进度）。
+/// 不吞 WalkDir / metadata 的读取错误：记录下来并让上层跳过缺失对账，避免权限、
+/// I/O、挂载异常把仍然存在的歌曲误判为 missing。
+fn collect_entries(state: &AppState, roots: &[PathBuf]) -> Result<Collected, String> {
     let mut entries: Vec<Entry> = Vec::new();
+    let mut read_errors: Vec<String> = Vec::new();
     report_progress(state, |st| {
         st.stage = "walk".into();
         st.message = "正在遍历音乐目录…".into();
     });
     for root in roots {
-        for e in WalkDir::new(root)
+        for item in WalkDir::new(root)
             .follow_links(false)
             .into_iter()
             .filter_entry(|e| {
@@ -628,11 +647,19 @@ fn collect_entries(state: &AppState, roots: &[PathBuf]) -> Result<Vec<Entry>, St
                 let n = e.file_name().to_string_lossy();
                 !(n.starts_with('.') || n.starts_with('$') || n.eq_ignore_ascii_case("System Volume Information") || n.eq_ignore_ascii_case("#recycle"))
             })
-            .flatten()
         {
             if state.scan_cancel.load(Ordering::Relaxed) {
                 return Err(CANCELLED.into());
             }
+            let e = match item {
+                Ok(e) => e,
+                Err(err) => {
+                    let at = err.path().map(path_string).unwrap_or_else(|| path_string(root));
+                    tracing::warn!("扫描遍历失败（本次跳过缺失判定）：{}：{}", at, err);
+                    read_errors.push(format!("{}：{}", at, err));
+                    continue;
+                }
+            };
             if !e.file_type().is_file() {
                 continue;
             }
@@ -642,7 +669,12 @@ fn collect_entries(state: &AppState, roots: &[PathBuf]) -> Result<Vec<Entry>, St
             }
             let md = match e.metadata() {
                 Ok(m) => m,
-                Err(_) => continue,
+                Err(err) => {
+                    let at = path_string(p);
+                    tracing::warn!("读取文件元数据失败（本次跳过缺失判定）：{}：{}", at, err);
+                    read_errors.push(format!("{}：{}", at, err));
+                    continue;
+                }
             };
             let mtime = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
             entries.push(Entry { path: p.to_path_buf(), size: md.len() as i64, mtime });
@@ -656,7 +688,7 @@ fn collect_entries(state: &AppState, roots: &[PathBuf]) -> Result<Vec<Entry>, St
             }
         }
     }
-    Ok(entries)
+    Ok(Collected { entries, read_errors })
 }
 
 /// 阶段 2：读取现有曲库索引（path → id/mtime/size/missing）
@@ -722,6 +754,30 @@ fn parse_entries(state: &AppState, to_parse: &[&Entry], ffprobe: &str, total_to_
     Ok(parsed)
 }
 
+/// 缺失对账候选：只对「本次实际扫到文件」的根目录标记缺失。
+/// [scan_complete] 为 false（遍历/读取出现任何错误）时返回空，绝不把读取异常当歌曲删除。
+fn missing_in_scanned_roots(
+    all: &[(String, String, i64)],
+    seen: &HashSet<String>,
+    root_lower: &[String],
+    scan_complete: bool,
+) -> Vec<String> {
+    if !scan_complete {
+        return Vec::new();
+    }
+    let mut mark: Vec<String> = Vec::new();
+    for (id, path, _) in all {
+        let lower = path.to_ascii_lowercase();
+        let in_scanned_root = root_lower.iter().any(|r| {
+            lower.starts_with(r.as_str()) && lower.as_bytes().get(r.len()).map(|b| *b == b'\\' || *b == b'/').unwrap_or(false)
+        });
+        if in_scanned_root && !seen.contains(path) {
+            mark.push(id.clone());
+        }
+    }
+    mark
+}
+
 /// 阶段 4/5：单事务写入曲库 + 缺失对账 + 回收孤立封面
 fn write_scan_result(
     state: &AppState,
@@ -729,6 +785,7 @@ fn write_scan_result(
     existing: &HashMap<String, Existing>,
     root_lower: &[String],
     seen: &HashSet<String>,
+    scan_complete: bool,
     summary: &mut Summary,
 ) -> Result<(), String> {
     let covers_dir = state.covers_dir();
@@ -758,20 +815,12 @@ fn write_scan_result(
             }
         }
 
-        // 缺失对账：只对「本次实际扫到文件」的根目录标记缺失，未挂载/不存在的根目录不动
+        // 缺失对账：只对「本次实际扫到文件」的根目录标记缺失，未挂载/不存在的根目录不动；
+        // 扫描不完整（遍历/读取错误）时完全跳过，避免把权限/I/O/挂载异常误判成歌曲删除
         let mut stmt = tx.prepare("SELECT id, path, missing FROM tracks WHERE missing = 0")?;
         let all: Vec<(String, String, i64)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.flatten().collect();
         stmt.finalize()?;
-        let mut mark: Vec<String> = Vec::new();
-        for (id, path, _) in &all {
-            let lower = path.to_ascii_lowercase();
-            let in_scanned_root = root_lower.iter().any(|r| {
-                lower.starts_with(r.as_str()) && lower.as_bytes().get(r.len()).map(|b| *b == b'\\' || *b == b'/').unwrap_or(false)
-            });
-            if in_scanned_root && !seen.contains(path) {
-                mark.push(id.clone());
-            }
-        }
+        let mark = missing_in_scanned_roots(&all, seen, root_lower, scan_complete);
         for id in &mark {
             tx.execute("UPDATE tracks SET missing = 1, updated_at = ?2 WHERE id = ?1", params![id, now])?;
         }
@@ -910,8 +959,14 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
     let roots = scan_roots(state)?;
     let root_lower: Vec<String> = roots.iter().map(|r| path_string(r).to_ascii_lowercase()).collect();
 
-    // 1) 收集音频文件
-    let entries = collect_entries(state, &roots)?;
+    // 1) 收集音频文件；遍历/读取错误会让本次扫描标记为不完整
+    let collected = collect_entries(state, &roots)?;
+    let entries = collected.entries;
+    let read_errors = collected.read_errors;
+    let scan_complete = read_errors.is_empty();
+    if !scan_complete {
+        tracing::warn!("扫描不完整：{} 处目录/文件读取失败，将跳过缺失对账", read_errors.len());
+    }
     let total_found = entries.len() as i64;
     tracing::info!("扫描：找到 {} 个音频文件（{} 个目录）", total_found, roots.len());
     report_progress(state, |st| {
@@ -952,7 +1007,7 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
     let processed = parsed.len() as i64;
     let parse_failed = parsed.iter().filter(|x| x.is_err()).count();
     tracing::info!("扫描：解析完成 {} 首（失败 {}），开始写入曲库", processed, parse_failed);
-    let mut summary = Summary { total_found, processed, skipped, ..Default::default() };
+    let mut summary = Summary { total_found, processed, skipped, incomplete: read_errors.len() as i64, ..Default::default() };
 
     // 4/5) 写库 + 对账
     report_progress(state, |st| {
@@ -962,7 +1017,7 @@ fn run_scan_sync(state: &AppState) -> Result<Summary, String> {
         st.current.clear();
         st.message = "正在写入曲库…".into();
     });
-    write_scan_result(state, &parsed, &existing, &root_lower, &seen, &mut summary)?;
+    write_scan_result(state, &parsed, &existing, &root_lower, &seen, scan_complete, &mut summary)?;
     Ok(summary)
 }
 
@@ -1095,4 +1150,38 @@ pub fn library_stats(conn: &Connection) -> rusqlite::Result<(i64, i64, i64, i64,
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok((tracks, albums, artists, duration_ms, size_bytes, formats))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_reconciliation_skipped_when_scan_incomplete() {
+        let all = vec![
+            ("id1".to_string(), "/music/a.flac".to_string(), 0),
+            ("id2".to_string(), "/music/b.flac".to_string(), 0),
+            ("id3".to_string(), "/other/c.flac".to_string(), 0),
+        ];
+        let seen: HashSet<String> = HashSet::from(["/music/a.flac".to_string()]);
+        let roots = vec!["/music".to_string()];
+
+        // 完整扫描：只标记扫描根目录内、确实没被扫到的歌曲
+        assert_eq!(missing_in_scanned_roots(&all, &seen, &roots, true), vec!["id2".to_string()]);
+        // 不完整扫描（权限/I/O/挂载读取失败）：不标记任何歌曲缺失
+        assert!(missing_in_scanned_roots(&all, &seen, &roots, false).is_empty());
+    }
+
+    #[test]
+    fn missing_reconciliation_respects_root_boundary() {
+        let all = vec![
+            ("id1".to_string(), "/music2/a.flac".to_string(), 0),
+            ("id2".to_string(), "/music/b/../c.flac".to_string(), 0),
+        ];
+        let seen = HashSet::new();
+        let roots = vec!["/music".to_string()];
+        let mark = missing_in_scanned_roots(&all, &seen, &roots, true);
+        // /music2 不属于 /music 根目录，不应被标记
+        assert_eq!(mark, vec!["id2".to_string()]);
+    }
 }

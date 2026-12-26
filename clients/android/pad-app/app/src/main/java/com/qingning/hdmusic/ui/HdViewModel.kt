@@ -19,9 +19,11 @@ import com.qingning.hdmusic.data.Recommender
 import com.qingning.eco.client.CastLast
 import com.qingning.eco.client.CastState
 import com.qingning.eco.client.CastStatusInfo
+import com.qingning.eco.client.CastStopOutcome
 import com.qingning.eco.client.Playlist
 import com.qingning.eco.client.PlaylistDetail
 import com.qingning.eco.client.loadAllTrackPages
+import com.qingning.eco.client.stopCastWithTimeout
 import com.qingning.hdmusic.data.model.LinkState
 import com.qingning.hdmusic.data.model.groupByArtist
 import com.qingning.hdmusic.data.model.Track
@@ -34,7 +36,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 enum class Dest(val label: String) {
@@ -170,7 +171,7 @@ class HdViewModel : ViewModel() {
     var sleepCustomMin by mutableStateOf(45)
         private set
 
-    /** 定时关闭：播完当前歌曲后退出应用（记下开启时那首的 id，切歌即触发） */
+    /** 定时关闭：播完当前歌曲后退出应用（跟踪目标曲目 id；手动切歌后改为跟踪新曲，自然播完才触发） */
     var sleepAfterTrack by mutableStateOf(false)
         private set
 
@@ -185,10 +186,8 @@ class HdViewModel : ViewModel() {
     var exitAppTick by mutableStateOf(0)
         private set
 
+    /** 定时关闭「播完当前歌曲」当前跟踪的曲目 id（开启时那首；手动切歌后更新为新曲） */
     private var sleepTrackId: String? = null
-
-    /** 定时关闭「播完当前歌曲」：上一次轮询到的进度，用来识别单曲循环重播 */
-    private var sleepLastPos = 0L
 
     /** 落盘用（Toast 提示与读写模式偏好），connect / restoreSession 时拿到 */
     private var appContext: Context? = null
@@ -207,6 +206,9 @@ class HdViewModel : ViewModel() {
         /** 定时关闭：自定义时长范围（分钟） */
         const val SLEEP_MIN_MINUTES = 1
         const val SLEEP_MAX_MINUTES = 720
+
+        /** 定时关闭退出前停掉小爱流转的等待上限：超时未确认则明确提示，不假装已停 */
+        const val CAST_STOP_TIMEOUT_MS = 5_000L
     }
 
     private fun loadPlayMode(ctx: Context) {
@@ -542,6 +544,7 @@ class HdViewModel : ViewModel() {
      */
     private fun startAt(i: Int, position: Long = 0L, rebuildQueue: Boolean = true) {
         index = i
+        retargetSleepAfterTrack()
         positionMs = position
         playerDurationMs = 0L
         playing = true
@@ -624,7 +627,6 @@ class HdViewModel : ViewModel() {
         sleepCustom = false
         sleepAfterTrack = true
         sleepTrackId = queue.getOrNull(index)?.id
-        sleepLastPos = positionMs
         appContext?.let { Toast.makeText(it, "将在当前歌曲播完后退出青柠音乐", Toast.LENGTH_SHORT).show() }
     }
 
@@ -654,10 +656,13 @@ class HdViewModel : ViewModel() {
         sleepCustom = false
         sleepAfterTrack = false
         sleepTrackId = null
-        sleepLastPos = 0L
     }
 
-    /** 轮询里调用：到点 / 当前歌曲播完 → 退出应用 */
+    /**
+     * 轮询里调用：倒计时到点 → 退出应用。
+     * 「播完当前歌曲」不在这里靠进度跳变猜，而是由播放器自然结束回调 [onNaturalTrackEnded]
+     * 或流转自然结束 [castDoEnded] 触发，这样手动切歌 / 拖进度条都不会误判。
+     */
     private fun checkSleepTimer() {
         if (sleepUntilMs > 0L) {
             val left = sleepUntilMs - System.currentTimeMillis()
@@ -667,26 +672,27 @@ class HdViewModel : ViewModel() {
                 sleepLeftMs = left
                 sleepRemainMin = ((left + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
             }
-            return
-        }
-        if (sleepAfterTrack) {
-            val cur = queue.getOrNull(index)?.id
-            // 切到下一首（索引变了）或单曲循环重播（进度从接近末尾跳回开头）都算「当前这首播完」；
-            // 要求跳变前的位置接近曲尾，避免用户中途往回拖进度条被误判成播完
-            val dur = durationMs
-            val restarted = sleepLastPos > 10_000L && positionMs + 2_000L < sleepLastPos &&
-                (dur <= 0L || sleepLastPos >= dur - 5_000L)
-            if (cur != sleepTrackId || restarted) {
-                exitForSleep()
-            } else {
-                sleepLastPos = positionMs
-            }
         }
     }
 
     /**
+     * 播放器自然播完一首（仅自动续播 / 单曲循环重播时回调；手动切歌不会进来）。
+     * 定时关闭在等「播完当前歌曲」且播完的正是跟踪曲目 → 退出应用。
+     */
+    private fun onNaturalTrackEnded(mediaId: String) {
+        if (!sleepAfterTrack) return
+        if (mediaId == sleepTrackId) exitForSleep()
+    }
+
+    /** 定时关闭「播完当前歌曲」：切到新曲后把目标改到新曲（手动切歌不触发退出，等新曲播完） */
+    private fun retargetSleepAfterTrack() {
+        if (sleepAfterTrack) sleepTrackId = queue.getOrNull(index)?.id
+    }
+
+    /**
      * 定时关闭到点：停止播放并退出应用。
-     *  - 正在流转小爱音箱：先调 castStop 停掉音箱并释放占用（最多等 3 秒），再退出；
+     *  - 正在流转小爱音箱：先调 castStop 停掉音箱并释放占用（最多等 [CAST_STOP_TIMEOUT_MS]）；
+     *    成功 / 失败 / 超时三种结果显式区分，失败或超时时提示用户音箱可能仍在播放，不假装已停止；
      *  - 本机：落盘「暂停」状态（下次打开从断点继续，不自动开播）→ 停播并释放播放服务 / 通知；
      *  - 最后 [exitAppTick]++，由 AppRoot 结束任务退出。
      */
@@ -703,7 +709,14 @@ class HdViewModel : ViewModel() {
         Log.i("FnHd", "sleep timer fired -> exit app (cast=$wasCasting pos=$positionMs)")
         viewModelScope.launch {
             if (wasCasting) {
-                withTimeoutOrNull(3_000L) { runCatching { LibraryRepository.castStop() } }
+                val outcome = stopCastWithTimeout(CAST_STOP_TIMEOUT_MS) { LibraryRepository.castStop() }
+                if (outcome != CastStopOutcome.Stopped) {
+                    val why = if (outcome == CastStopOutcome.Timeout) "超时未确认" else "请求失败"
+                    Log.w("FnHd", "sleep timer: castStop $outcome ($why); exiting local app, speaker may still be playing")
+                    appContext?.let {
+                        Toast.makeText(it, "已退出青柠音乐，但未能确认小爱音箱已停止（$why），请检查音箱", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
             PlaybackBridge.shutdown()
             exitAppTick++
@@ -794,6 +807,7 @@ class HdViewModel : ViewModel() {
         if (mediaIndex in queue.indices && mediaIndex != index) {
             // 自动续播 / 媒体键切的歌也走这里，别让推荐只统计手动切歌
             index = mediaIndex
+            retargetSleepAfterTrack()
             notePlay()
         }
         // 播够 30 秒才算一次「真的听了」，快速划过的歌不抬高偏好分
@@ -933,6 +947,7 @@ class HdViewModel : ViewModel() {
             if (!PlaybackBridge.ready) return@launch
             PlaybackBridge.applyPlayMode(playMode)
             PlaybackBridge.onPlaybackError = { idx, code -> handlePlaybackError(idx, code) }
+            PlaybackBridge.onTrackEnded = { mediaId -> onNaturalTrackEnded(mediaId) }
             if (libraryLoaded && queue.isNotEmpty() &&
                 PlaybackBridge.setQueue(queue, forceHlsIds)
             ) {
@@ -1101,20 +1116,26 @@ class HdViewModel : ViewModel() {
         }
     }
 
+    /** 歌单详情请求代次：快速切换 / 关闭时让旧请求的响应作废，避免串到别的歌单 */
+    private var playlistOpenSeq = 0
+
     /** 打开歌单详情：先用列表里的摘要占位，再拉完整曲目 */
     fun openPlaylist(id: String) {
         if (id.isBlank()) return
+        val seq = ++playlistOpenSeq
         libraryFilter = "playlists"
         dest = Dest.Library
         overlay = Overlay.None
         playlists.firstOrNull { it.id == id }?.let { p ->
             playlistDetail = PlaylistDetail(p.id, p.name, p.description, p.trackCount, p.coverTrackId, p.coverUri, p.createdAt, p.updatedAt, emptyList())
         }
+        playlistBusy = true
         viewModelScope.launch {
-            playlistBusy = true
             val d = runCatching { LibraryRepository.playlist(id) }.getOrNull()
+            // 返回时校验目标：期间已点开另一个歌单或已关闭 → 丢弃过期响应，不覆盖当前详情
+            if (seq != playlistOpenSeq) return@launch
             playlistBusy = false
-            if (d != null) {
+            if (d != null && d.id == id) {
                 playlistDetail = d
                 playlists = playlists.map { p ->
                     if (p.id == d.id) p.copy(
@@ -1134,7 +1155,70 @@ class HdViewModel : ViewModel() {
 
     /** 关闭歌单详情，回到歌单列表 */
     fun closePlaylist() {
+        playlistOpenSeq++
+        playlistBusy = false
         playlistDetail = null
+    }
+
+    /** 歌单改名（名称已由输入框校验）；返回时校验目标仍是当前歌单 */
+    fun renamePlaylist(name: String, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+        val d = playlistDetail ?: return
+        val n = name.trim()
+        if (n.isEmpty()) return
+        if (playlistBusy) { onDone(false, "正在处理中，请稍候再试"); return }
+        val targetId = d.id
+        playlistBusy = true
+        viewModelScope.launch {
+            runCatching { LibraryRepository.updatePlaylist(targetId, name = n) }
+                .onSuccess { p ->
+                    playlistBusy = false
+                    playlists = playlists.map { if (it.id == p.id) p else it }
+                    if (playlistDetail?.id == targetId) {
+                        playlistDetail = playlistDetail?.copy(name = p.name, updatedAt = p.updatedAt)
+                    }
+                    onDone(true, p.name)
+                }
+                .onFailure { e ->
+                    playlistBusy = false
+                    onDone(false, e.message ?: "修改名称失败")
+                }
+        }
+    }
+
+    /**
+     * 调整歌单内曲目顺序：[index] 与相邻位置（[delta] = -1 上移 / +1 下移）互换。
+     * 先乐观更新界面，服务端重排失败则回滚；返回时校验目标仍是同一歌单。
+     */
+    fun movePlaylistTrack(index: Int, delta: Int) {
+        val d = playlistDetail ?: return
+        val to = index + delta
+        if (index !in d.tracks.indices || to !in d.tracks.indices) return
+        if (playlistBusy) return
+        val targetId = d.id
+        val ids = d.tracks.map { it.id }.toMutableList()
+        val movedId = ids.removeAt(index)
+        ids.add(to, movedId)
+        val reordered = d.tracks.toMutableList()
+        val movedTrack = reordered.removeAt(index)
+        reordered.add(to, movedTrack)
+        playlistDetail = d.copy(tracks = reordered)
+        playlistBusy = true
+        viewModelScope.launch {
+            runCatching { LibraryRepository.reorderPlaylistTracks(targetId, ids) }
+                .onSuccess { p ->
+                    playlistBusy = false
+                    playlists = playlists.map { if (it.id == p.id) it.copy(trackCount = p.trackCount, updatedAt = p.updatedAt) else it }
+                    if (playlistDetail?.id == targetId) {
+                        playlistDetail = playlistDetail?.copy(updatedAt = p.updatedAt)
+                    }
+                }
+                .onFailure { e ->
+                    playlistBusy = false
+                    // 返回前已切走 / 关闭歌单：不要动当前详情；仍是同一歌单则回滚视图顺序
+                    if (playlistDetail?.id == targetId) playlistDetail = d
+                    toast(e.message ?: "调整顺序失败")
+                }
+        }
     }
 
     /** 新建歌单（名称已由输入框校验）；成功后插到列表最前 */
@@ -1197,7 +1281,10 @@ class HdViewModel : ViewModel() {
                         playlists = playlists.map { if (it.id == playlistId) it.copy(trackCount = it.trackCount + added) else it }
                     }
                     if (playlistDetail?.id == playlistId) {
-                        runCatching { LibraryRepository.playlist(playlistId) }.getOrNull()?.let { playlistDetail = it }
+                        // 返回时再校验一次：请求期间可能已切到别的歌单 / 关闭
+                        runCatching { LibraryRepository.playlist(playlistId) }.getOrNull()
+                            ?.takeIf { it.id == playlistId && playlistDetail?.id == playlistId }
+                            ?.let { playlistDetail = it }
                     }
                     onDone(true, msg)
                 }
@@ -1239,13 +1326,15 @@ class HdViewModel : ViewModel() {
     fun removeFromPlaylist(trackId: String) {
         val d = playlistDetail ?: return
         if (trackId.isBlank() || playlistBusy) return
+        val targetId = d.id
         playlistBusy = true
         viewModelScope.launch {
-            val ok = runCatching { LibraryRepository.removePlaylistTrack(d.id, trackId) }.getOrDefault(false)
-            val fresh = if (ok) runCatching { LibraryRepository.playlist(d.id) }.getOrNull() else null
+            val ok = runCatching { LibraryRepository.removePlaylistTrack(targetId, trackId) }.getOrDefault(false)
+            val fresh = if (ok) runCatching { LibraryRepository.playlist(targetId) }.getOrNull() else null
             playlistBusy = false
             if (ok && fresh != null) {
-                playlistDetail = fresh
+                // 返回时校验仍是同一歌单：期间切走 / 关闭则不覆盖当前详情
+                if (playlistDetail?.id == targetId) playlistDetail = fresh
                 playlists = playlists.map { p ->
                     if (p.id == fresh.id) p.copy(
                         trackCount = fresh.trackCount,
@@ -1506,6 +1595,7 @@ class HdViewModel : ViewModel() {
         val safe = i.coerceIn(0, queue.lastIndex)
         val t = queue[safe]
         index = safe
+        retargetSleepAfterTrack()
         positionMs = 0L
         playerDurationMs = 0L
         playing = true
@@ -1705,6 +1795,11 @@ class HdViewModel : ViewModel() {
         val token = lc.token
         if (token.isNotBlank() && castEndedToken == token) return
         castEndedToken = token
+        // 定时关闭「播完当前歌曲」：音箱自然放完的正是跟踪曲目 → 退出（手动切歌走 castStartTrack 不会进这里）
+        if (sleepAfterTrack && lc.trackId == sleepTrackId) {
+            exitForSleep()
+            return
+        }
         if (queue.isEmpty()) {
             castPlaying = false
             playing = false

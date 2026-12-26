@@ -151,13 +151,14 @@ fun HdInputDialog(
     lead: String? = null,
     placeholder: String,
     hint: String = "",
+    initialValue: String = "",
     minLen: Int = 1,
     maxLen: Int = 60,
     confirmText: String = "确定",
     onSubmit: (String, (Boolean, String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var value by remember { mutableStateOf("") }
+    var value by remember { mutableStateOf(initialValue) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }

@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -161,6 +163,8 @@ fun PlaylistsPane(vm: HdViewModel) {
 @Composable
 fun PlaylistDetailPane(vm: HdViewModel, d: PlaylistDetail) {
     var showDel by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
+    var reorder by remember { mutableStateOf(false) }
     val tracks = d.tracks
     val totalMs = remember(tracks) { tracks.sumOf { it.durationMs.coerceAtLeast(0L) } }
 
@@ -217,6 +221,14 @@ fun PlaylistDetailPane(vm: HdViewModel, d: PlaylistDetail) {
                                 onClick = if (tracks.isEmpty()) null else ({ vm.playPlaylist() }),
                             )
                             FnChip(
+                                "改名",
+                                modifier = Modifier.weight(1f),
+                                tone = ChipTone.White,
+                                height = 48.dp,
+                                fontSize = 15.sp,
+                                onClick = { showRename = true },
+                            )
+                            FnChip(
                                 if (vm.playlistBusy) "处理中…" else "删除歌单",
                                 modifier = Modifier.weight(1f),
                                 tone = ChipTone.White,
@@ -231,7 +243,22 @@ fun PlaylistDetailPane(vm: HdViewModel, d: PlaylistDetail) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("曲目", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.W700, color = FnColor.Fg)
                     Spacer(Modifier.width(10.dp))
-                    Text("${tracks.size} 首 · 点右侧 × 移出歌单", fontSize = 13.sp, color = FnColor.Fg3)
+                    Text(
+                        "${tracks.size} 首 · " + if (reorder) "点 ↑ ↓ 调整顺序" else "点右侧 × 移出歌单",
+                        fontSize = 13.sp,
+                        color = FnColor.Fg3,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (tracks.size > 1) {
+                        FnChip(
+                            if (reorder) "完成排序" else "调整顺序",
+                            tone = if (reorder) ChipTone.Brand else ChipTone.Neutral,
+                            height = 36.dp,
+                            fontSize = 13.sp,
+                            selected = reorder,
+                            onClick = { reorder = !reorder },
+                        )
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
             }
@@ -289,6 +316,38 @@ fun PlaylistDetailPane(vm: HdViewModel, d: PlaylistDetail) {
                     }
                     Text(formatTime(t.durationMs), fontSize = 13.sp, color = FnColor.Fg3)
                     Spacer(Modifier.width(4.dp))
+                    if (reorder) {
+                        val canUp = i > 0
+                        val canDown = i < tracks.lastIndex
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clip(FnShape.Full)
+                                .clickable(enabled = canUp, interactionSource = null, indication = null) { vm.movePlaylistTrack(i, -1) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "把 ${t.title} 上移",
+                                tint = if (canUp) FnColor.Fg2 else FnColor.Fg3.copy(alpha = 0.35f),
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clip(FnShape.Full)
+                                .clickable(enabled = canDown, interactionSource = null, indication = null) { vm.movePlaylistTrack(i, 1) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "把 ${t.title} 下移",
+                                tint = if (canDown) FnColor.Fg2 else FnColor.Fg3.copy(alpha = 0.35f),
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                    }
                     Box(
                         Modifier
                             .size(48.dp)
@@ -316,6 +375,24 @@ fun PlaylistDetailPane(vm: HdViewModel, d: PlaylistDetail) {
                 }
             }
         }
+    }
+
+    if (showRename) {
+        HdInputDialog(
+            title = "修改歌单名称",
+            lead = "给「${d.name}」起个新名字（最多 60 个字符）。",
+            placeholder = "歌单名称（最多 60 个字符）",
+            hint = "1–60 个字符",
+            initialValue = d.name,
+            confirmText = "保存",
+            onSubmit = { name, done ->
+                vm.renamePlaylist(name) { ok, msg ->
+                    if (ok) vm.toast("已改名为「$msg」")
+                    done(ok, msg)
+                }
+            },
+            onDismiss = { showRename = false },
+        )
     }
 
     if (showDel) {

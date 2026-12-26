@@ -37,7 +37,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/v1/health` | 公开。`{ name, version, time, musicDirs, transcode, onlineMeta }`（`onlineMeta` = 是否开启歌词/封面在线补全；`musicDirs` 仅登录后返回，未登录为空数组） |
-| GET | `/api/v1/client/version` | **公开（0.3.6）**。`?platform=tv\|pad\|car\|phone\|windows&channel=release` → `{ platform, channel, available, version, versionCode, url, notes, mandatory }`。每次请求实时读取 `data_dir/clients.json`（改完即生效，无需重启）：结构为 `{ "<platform>": { "<channel>": { version, versionCode, url, notes, mandatory, sha256? } } }`，`channel` 省略为 `release`，找不到指定渠道时回落到该平台的 `release`；**1.0.0 起**文件不存在/损坏/无该平台时自动从 GitHub Release `versions.json` 推导条目（`tv→tv`、`pad/hd→hd`、`car→car`、`phone→phone`、`windows→windows`、`tv` + `channel=legacy` 或 `platform=tvlegacy` → `tvLegacy`；`url` 缺省为 `https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/<asset>`；多源并发竞速 GitHub 直连与 gh-proxy 镜像，成功缓存 10 分钟、失败缓存 30 秒；`QN_VERSIONS_FALLBACK=off` 关闭兜底、`QN_VERSIONS_URLS` 覆盖源地址）；`clients.json` 始终优先，可覆盖版本/地址/说明/强制更新/灰度渠道；两边都没有时返回 `available=false` 与空字段（200，不报错）；缺 `platform` 返回 400（`40000`）。响应字段：`{ platform, channel, available, version, versionCode, url, asset, size, notes, mandatory, sha256, source }`（`source` = `clients.json` / `github` / 空串；`sha256` 小写；`size` 为附件字节数，`versions.json` / `clients.json` 未提供时为 0）。响应 `Cache-Control: no-store` |
+| GET | `/api/v1/client/version` | **公开（0.3.6）**。`?platform=tv\|pad\|car\|phone\|windows&channel=release` → `{ platform, channel, available, version, versionCode, url, notes, mandatory }`。**平台 / 渠道规范化**：规范名为 `phone` / `pad` / `car` / `tv` / `windows` 与 `release` / `legacy`（其他自定义渠道如 `beta` 原样保留），兼容旧参数 `hd → pad`、`tvlegacy → tv + legacy`、`channel=tvlegacy → legacy`，响应回显规范化后的 `platform` / `channel`。每次请求实时读取 `data_dir/clients.json`（改完即生效，无需重启）：结构为 `{ "<platform>": { "<channel>": { version, versionCode, url, notes, mandatory, sha256? } } }`，`channel` 省略为 `release`，找不到指定渠道时回落到该平台的 `release`（键查找兼容 `pad ↔ hd`、`tv` + `legacy ↔ tvLegacy / tvlegacy`）；**1.0.0 起**文件不存在/损坏/无该平台时自动从 GitHub Release `versions.json` 推导条目（`tv→tv`、`pad/hd→hd`、`car→car`、`phone→phone`、`windows→windows`、`tv` + `channel=legacy` 或 `platform=tvlegacy` → `tvLegacy`；`url` 缺省为 `https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/<asset>`；多源并发竞速 GitHub 直连与 gh-proxy 镜像，成功缓存 10 分钟、失败缓存 30 秒；`QN_VERSIONS_FALLBACK=off` 关闭兜底、`QN_VERSIONS_URLS` 覆盖源地址）；`clients.json` 始终优先，可覆盖版本/地址/说明/强制更新/灰度渠道；两边都没有时返回 `available=false` 与空字段（200，不报错）；缺 `platform` 返回 400（`40000`）。响应字段：`{ platform, channel, available, version, versionCode, url, asset, size, notes, mandatory, sha256, source }`（`source` = `clients.json` / `github` / 空串；`sha256` 小写；`size` 为附件字节数，`versions.json` / `clients.json` 未提供时为 0）。响应 `Cache-Control: no-store` |
 | GET | `/api/v1/client/downloads` | **公开（1.0.0）**。Web 端「设置 → 客户端下载」卡片的数据源：`{ releaseUrl, siteUrl, backupUrl, items: [{ platform, name, hint, tag, available, version, versionCode, size, asset, url, sha256, source }], server: { name, hint, version, size, url, asset } }`（`siteUrl` = 项目介绍页；`backupUrl` = 备用下载（百度网盘），可用 `QN_BACKUP_URL` 覆盖，空串则前端不显示）。`items` 固定 6 项（顺序：`windows` / `phone` / `pad` / `tv` / `tvLegacy` / `car`；`tvLegacy` 对应 `tv` + `channel=legacy`，带 `tag: "Android 5/6 老电视"`）；每项与 `/api/v1/client/version` 同一套解析（`clients.json` 优先 → GitHub `versions.json` 兜底，`url` 为 `releases/latest/download/<asset>`，`size` 为字节数、未知为 0）；`server` 取 `versions.json` 的 `server` 条目，没有时用本进程版本拼 `QingNingMusic_<version>_x86.fpk`；`releaseUrl` 指向 `releases/latest`。`Cache-Control: no-store` |
 | GET | `/api/v1/tls/status` | 登录 | HTTPS 状态 → `{ enabled, certPath, keyPath, certExists, keyExists }` |
 | PUT | `/api/v1/tls` | 管理员 | body `{ cert: "<PEM 证书链>", key: "<PEM 私钥>" }`：校验证书与私钥匹配后写入 data 目录 `cert.pem` / `key.pem` 并立即启用 HTTPS（热生效，无需重启）→ `{ enabled: true }`；内容无效 400 |
@@ -56,15 +56,19 @@
 | POST | `/api/v1/users/{id}/role` | 管理员 | 设置/取消管理员：body `{ isAdmin }`；**仅最高权限管理员可调用**（其他人 403）；最高权限管理员的角色不可更改（400）；不能改自己，不能取消最后一个管理员 → `{ user }` |
 | DELETE | `/api/v1/users/{id}` | 管理员 | 删除（注销）账号：同时清除其登录会话、收藏与播放记录；曲库文件与其他账号数据不受影响 → `{ deleted }`。**最高权限管理员不能被任何人删除/注销（400）**；任何人都不能删除当前登录的自己（400）；后设置的管理员只能由最高权限管理员删除（其他人 403） |
 
-`data_dir/clients.json` 示例（客户端版本检查数据源；`versionCode` 为整数且单调递增，`url` 填 GitHub Release 附件直链）：
+`data_dir/clients.json` 示例（客户端版本检查数据源；`versionCode` 为整数且单调递增，`url` 填 GitHub Release 附件直链或自定义下载地址；推荐使用规范键 `pad` / `tv` + `legacy`，旧的 `hd` / `tvLegacy` 键仍兼容）：
 
 ```json
 {
   "tv": {
-    "release": { "version": "2.0.0", "versionCode": 20000, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/download/android-v2.0.0/QingningTV-2.0.0.apk", "notes": "首个生态版", "mandatory": false }
+    "release": { "version": "2.0.1", "versionCode": 47, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/QingNingMusic-TV-2.0.1-release.apk", "notes": "", "mandatory": false },
+    "legacy": { "version": "2.0.1", "versionCode": 44, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/QingNingMusic-TV-2.0.1-legacy-release.apk", "notes": "", "mandatory": false }
+  },
+  "pad": {
+    "release": { "version": "2.0.3", "versionCode": 17, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/QingNingMusic-HD-2.0.3-release.apk", "notes": "", "mandatory": false }
   },
   "phone": {
-    "release": { "version": "1.0.0", "versionCode": 10000, "url": "", "notes": "", "mandatory": false }
+    "release": { "version": "2.0.2", "versionCode": 21, "url": "", "notes": "", "mandatory": false }
   }
 }
 ```
@@ -205,7 +209,9 @@
 
 补充：`QN_XIAOMI_ACCOUNT_BASE` / `QN_XIAOMI_API_BASE` 环境变量可覆盖小米账号 / Mina API 地址（默认 `https://account.xiaomi.com`、`https://api2.mina.mi.com`），用于对接模拟云端联调。
 
-## 6. 与青柠客户端现有 `FnMusicApi` 的对应（P4 适配参考）
+## 6. 与旧飞牛音乐接口（`FnMusicApi`）的对应（历史对照）
+
+> TV 兼容版（`tv-app-legacy`）已迁移到生态版 `/api/v1/*`（共用 `qn-client`），不再调用下表左侧的旧接口；本节仅保留字段 / 语义对照，供排查旧版本或做其它客户端适配时参考
 
 | 青柠现有调用 | 青柠对应 | 备注 |
 | --- | --- | --- |

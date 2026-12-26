@@ -137,7 +137,7 @@ fun SplashScreen(modifier: Modifier = Modifier) {
                 LoadingDots()
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "正在连接飞牛 NAS 音乐库",
+                    "正在连接青柠音乐曲库",
                     fontSize = 12.5.sp,
                     letterSpacing = 1.sp,
                     color = FnColor.Fg3,

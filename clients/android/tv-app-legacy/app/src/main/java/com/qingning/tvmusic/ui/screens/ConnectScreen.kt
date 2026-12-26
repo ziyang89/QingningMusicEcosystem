@@ -170,7 +170,7 @@ fun ConnectScreen(vm: TvViewModel) {
             statusOk = false
         }
         busy || qrStatus == QrLoginStatus.CONNECTING -> {
-            statusText = "已收到手机信息，正在连接 NAS…"
+            statusText = "已收到手机信息，正在连接服务端…"
             statusTint = FnColor.Mint
             statusOk = true
         }
@@ -216,7 +216,7 @@ fun ConnectScreen(vm: TvViewModel) {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                if (manualMode) "连接飞牛 NAS" else "扫码连接飞牛 NAS",
+                if (manualMode) "连接青柠音乐" else "扫码连接青柠音乐",
                 fontSize = 46.sp,
                 lineHeight = 54.sp,
                 fontWeight = FontWeight.W800,
@@ -224,7 +224,7 @@ fun ConnectScreen(vm: TvViewModel) {
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                if (manualMode) "用遥控器填写 NAS 地址、账号与密码，连接一次后无需重复登录。"
+                if (manualMode) "用遥控器填写服务端地址、账号与密码，连接一次后无需重复登录。"
                 else "电视打字太麻烦：用手机相机或微信扫一扫，在手机上填写并登录。",
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
@@ -273,8 +273,8 @@ fun ConnectScreen(vm: TvViewModel) {
                         Spacer(Modifier.height(12.dp))
                         StepRow(
                             "2",
-                            "在手机上填写 NAS 地址、账号、密码",
-                            if (savedHost.isNotBlank()) "已自动带入电视上保存的 $savedHost" else "例如 https://192.168.5.6:5667",
+                            "在手机上填写服务端地址、账号、密码",
+                            if (savedHost.isNotBlank()) "已自动带入电视上保存的 $savedHost" else "例如 http://192.168.5.6:58300",
                         )
                         Spacer(Modifier.height(12.dp))
                         StepRow("3", "点「发送到电视并登录」", "电视收到后自动登录并进入首页")
@@ -333,9 +333,9 @@ fun ConnectScreen(vm: TvViewModel) {
                 )
             } else {
                 // ================= 手动输入（兜底） =================
-                TvField("NAS 地址", host, { host = it }, "例如 192.168.1.10:5667", Modifier.focusRequester(hostFocus))
+                TvField("服务端地址", host, { host = it }, "例如 192.168.5.6:58300", Modifier.focusRequester(hostFocus))
                 Spacer(Modifier.height(10.dp))
-                TvField("账号", user, { user = it }, "fnOS 用户名")
+                TvField("账号", user, { user = it }, "用户名")
                 Spacer(Modifier.height(10.dp))
                 TvField("密码", password, { password = it }, "留空则使用临时令牌", secret = true, imeAction = ImeAction.Done, onDone = {
                     if (!busy) vm.connect(ctx, host, user, password)
@@ -345,7 +345,7 @@ fun ConnectScreen(vm: TvViewModel) {
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TvPillButton(
-                        text = if (busy) "连接中…" else "连接飞牛 NAS",
+                        text = if (busy) "连接中…" else "连接青柠音乐",
                         icon = Icons.Rounded.Check,
                         primary = true,
                         enabled = !busy,
@@ -370,7 +370,7 @@ fun ConnectScreen(vm: TvViewModel) {
                     when (link) {
                         is LinkState.Failed -> "连接失败：${link.reason}"
                         LinkState.Connecting -> "正在连接…"
-                        else -> "NAS 与电视需在同一局域网；支持 http 与 https。"
+                        else -> "服务端与电视需在同一局域网；支持 http 与 https。"
                     },
                     fontSize = 13.sp,
                     color = if (link is LinkState.Failed) FnColor.Alarm else FnColor.Fg3,

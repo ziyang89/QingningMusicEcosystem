@@ -114,12 +114,12 @@
 ### Android 各端（`clients/android/`，Kotlin + Compose，共享 `qn-client` / `qn-qr-ui`）
 
 - **手机端 `phone-app` 2.0.2**：竖屏三 tab + 右上搜索；首页横滑推荐卡；黑胶 + 唱臂播放页（收藏左侧「定时关闭」图标：居中玻璃弹窗——快捷时长 15 / 30 / 45 / 60 / 90 / 120 分钟、播完当前歌曲后退出、自定义 1–720 分钟；到点停止播放并退出应用，正在流转小爱音箱时先停音箱再退出；开启中图标变红并显示剩余时间 mm:ss / 本曲后）；歌单 / 收藏 / 流转弹层 / 修改密码 / 扫一扫授权大屏登录（「我的」右上角扫码图标，确认弹层带倒计时）；「我的 → 关于 → 应用更新」检查并下载安装新版本。
-- **平板端 `pad-app` 2.0.3**：横屏双栏布局（左侧常驻正在播放与歌词区），**歌单管理**（音乐库「歌单」分类：我的歌单网格、新建歌单、歌单详情播放全部 / 移出曲目 / 删除歌单；歌曲行点「＋」打开「添加到歌单」弹窗，可新建歌单并添加）、小爱流转、扫码登录、修改密码、应用内更新；播放页顶栏收藏图标左侧「定时关闭」（与手机端同一套居中弹窗与规则，卡片宽 452dp；开启中变红色倒计时胶囊）。
+- **平板端 `pad-app` 2.0.3**：横屏双栏布局（左侧常驻正在播放与歌词区），**歌单管理**（音乐库「歌单」分类：我的歌单网格、新建歌单、歌单详情播放全部 / 改名 / 调整顺序（↑↓）/ 移出曲目 / 删除歌单；歌曲行点「＋」打开「添加到歌单」弹窗，可新建歌单并添加）、小爱流转、扫码登录、修改密码、应用内更新；播放页顶栏收藏图标左侧「定时关闭」（与手机端同一套居中弹窗与规则，卡片宽 452dp；开启中变红色倒计时胶囊）。
 - **TV 端 `tv-app` 2.0.1**：遥控器焦点导航、大屏播放页、小爱流转、服务端统一扫码登录（出码 → 手机确认 → 自动登录）、应用内更新。
 - **车机端 `car-app` 2.0.1**：方向盘媒体键、驾驶模式、通知栏元数据、progressive 转码、小爱流转、扫码登录、应用内更新。
-- **TV 兼容版 `tv-app-legacy` 2.0.1**：独立包名 `com.qingning.tvmusic.legacy`，面向 Android 5/6 老电视。
+- **TV 兼容版 `tv-app-legacy` 2.0.1（源码已改，待下次发版）**：独立包名 `com.qingning.tvmusic.legacy`，面向 Android 5/6 老电视；已从旧飞牛音乐接口迁移到生态版服务端 API，与其余 Android 端共用 `qn-client`（登录、曲库、收藏、历史、歌词、媒体地址与 Bearer 鉴权，带旧会话迁移与端点持久化）。
 - **音效功能已移除（2.0.1）**：手机 / 平板 / 车机三端不再提供 DSP 音效（删除音效胶囊、音效面板与相关代码）。
-- **统一更新检查（2.0.0 起）**：五端均「先问已连接服务端 `/api/v1/client/version`（拿到版本与附件名）→ 失败再并发竞速 GitHub 直连与 gh-proxy 镜像读取 `versions.json`」，下载走 GitHub / 镜像并用系统安装器校验签名。
+- **统一更新检查（2.0.0 起）**：五端均「先问已连接服务端 `/api/v1/client/version`（platform / channel 用规范名：`phone` / `pad` / `car` / `tv` + `legacy`，与服务端 `clients.json`、下载卡片一致；拿到版本、附件名、下载地址与 SHA-256）→ 失败再并发竞速 GitHub 直连与 gh-proxy 镜像读取 `versions.json`」，下载优先用返回的下载地址并校验 SHA-256（提供时），再由系统安装器校验签名。
 
 ### 服务端（`server/`，Rust 单二进制 + 内置 Web 端）
 
@@ -207,8 +207,8 @@ docker run -d --name qingning-music --restart unless-stopped \
 
 ## 版本与更新机制
 
-- 服务端：`GET /api/v1/client/version?platform=windows|phone|pad|car|tv&channel=release`（优先读服务端数据目录 `clients.json`，改完即时生效；文件缺失或没有对应平台时自动从 GitHub Release `versions.json` 推导条目 —— 见 [`docs/API.md`](docs/API.md)，可用 `QN_VERSIONS_FALLBACK=off` 关闭兜底）。响应含 `version / versionCode / url / asset / notes / mandatory / sha256 / source`。
-- 客户端更新（服务端优先，GitHub 兜底）：Windows 端先问服务端（拿到版本、下载地址与 SHA-256 校验），服务端不可用再读 GitHub `versions.json`；Android 五端（手机 / 平板 / TV / TV 兼容版 / 车机）先问当前已连接服务端的 `/api/v1/client/version`，失败再并发竞速 GitHub 直连与 gh-proxy 镜像读取 [`versions.json`](../../releases/latest/download/versions.json)（`versionCode` / `versionName` / `asset` / `sha256`），下载仍走 GitHub / 镜像并用系统安装器校验签名。
+- 服务端：`GET /api/v1/client/version?platform=windows|phone|pad|car|tv&channel=release`（`tv` + `channel=legacy` 为 TV 兼容版，响应会回显规范化后的 platform / channel；优先读服务端数据目录 `clients.json`，改完即时生效，兼容旧键 `hd` / `tvLegacy`；文件缺失或没有对应平台时自动从 GitHub Release `versions.json` 推导条目 —— 见 [`docs/API.md`](docs/API.md)，可用 `QN_VERSIONS_FALLBACK=off` 关闭兜底）。响应含 `version / versionCode / url / asset / notes / mandatory / sha256 / source`。
+- 客户端更新（服务端优先，GitHub 兜底）：Windows 端先问服务端（拿到版本、下载地址与 SHA-256 校验），服务端不可用再读 GitHub `versions.json`；Android 五端（手机 / 平板 / TV / TV 兼容版 / 车机）先问当前已连接服务端的 `/api/v1/client/version`，失败再并发竞速 GitHub 直连与 gh-proxy 镜像读取 [`versions.json`](../../releases/latest/download/versions.json)（`versionCode` / `versionName` / `asset` / `sha256`）；下载优先用服务端 / `versions.json` 返回的地址，提供 `sha256` 时校验安装包，再由系统安装器校验签名。
 - Release 附件命名：`QingNingMusic-Windows-<ver>-x64.msi`、`QingNingMusic-Phone-<ver>-release.apk`、`QingNingMusic-TV-<ver>-release.apk`、`QingNingMusic-TV-<ver>-legacy-release.apk`、`QingNingMusic-HD-<ver>-release.apk`、`QingNingMusic-Car-<ver>-release.apk`、`QingNingMusic_<ver>_x86.fpk`、`versions.json`。
 - Windows 端自动更新流程：检查版本（服务端 → GitHub）→ 流式下载并显示进度 → SHA-256 校验 → `msiexec /passive` 安装 → 当前进程退出，安装完成后自动启动新版本。
 
@@ -242,7 +242,7 @@ docker run -d --name qingning-music --restart unless-stopped \
 │  └─ src/                 main / config / db / models / auth / library / cover / online / tidy
 │                          api / social / qrlogin / setup / update / error / state / network / netbind / tls / xiaomi / pinyin
 ├─ Dockerfile             服务端 Docker 镜像（多阶段构建，内置 ffmpeg）；docker-compose.yml 为编排示例
-├─ .github/workflows/     ci.yml（测试）/ docker.yml（镜像构建推送）/ pages.yml（介绍页部署）
+├─ .github/workflows/     ci.yml（测试）/ fnos.yml（飞牛 fpk 打包）/ docker.yml（镜像构建推送）/ pages.yml（介绍页部署）
 ├─ clients/windows/        Windows 桌面端（Rust 核心 + Tauri 2 / WebView2）
 │  ├─ src-tauri/           Rust 核心：api / core / player / audio / lyrics / models / session / taskbar / media / syswin
 │  ├─ web/                 前端：index.html / style.css / app.js / lyrics.html / lyrics.css / lyrics.js
@@ -275,8 +275,9 @@ python scripts/external_access_test.py --bin server/target/release/qingning-musi
 ```
 
 GitHub Actions：
-- `ci.yml`：服务端测试与回归、`qn-client` JVM 单测、Windows 客户端测试、飞牛 fpk 构建（tag / 手动触发）。
-- `docker.yml`：改动 `server/`、`web/`、`Dockerfile` 等或打 tag 时，构建并推送双架构镜像 `ghcr.io/ziyang89/qingning-music`（`latest` + 服务端版本号），并在 runner 上跑容器冒烟测试。
+- `ci.yml`：`main` 推送 / PR / 手动触发 —— 服务端测试与回归、`qn-client` JVM 单测、Windows 客户端测试（`main` 与 tag 同时推送时不会重复跑）。
+- `fnos.yml`：`server-v*` tag / 手动触发时打包飞牛 fpk（x86_64 musl，未签名）。
+- `docker.yml`：`main` 改动 `server/`、`web/`、`Dockerfile`、`docker-compose.yml` 等时，构建并推送双架构镜像 `ghcr.io/ziyang89/qingning-music`（`latest` + 服务端版本号），并在 runner 上跑容器冒烟测试（不再由 release tag 重复触发）。
 - `pages.yml`：推送 `promo/` 时自动部署产品介绍页（GitHub Pages）。
 
 ---

@@ -119,7 +119,7 @@ fun HomeScreen(vm: TvViewModel, refocusTick: Int = 0) {
                 Column {
                     Text(greeting, fontSize = 36.sp, lineHeight = 44.sp, fontWeight = FontWeight.W800, color = FnColor.Fg)
                     Text(
-                        "飞牛 NAS 已连接 · ${vm.tracks.size.coerceAtLeast(vm.queue.size)} 首 · 高音质优先",
+                        "青柠音乐已连接 · ${vm.tracks.size.coerceAtLeast(vm.queue.size)} 首 · 高音质优先",
                         fontSize = 15.sp,
                         lineHeight = 22.sp,
                         color = FnColor.Fg2,

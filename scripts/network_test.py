@@ -173,6 +173,10 @@ def fallback_tests(bin_path, base_port):
         st, _, cv = http(base, "GET", "/api/v1/client/version?platform=tvlegacy")
         d = (cv or {}).get("data") or {}
         check("platform=tvlegacy → tvLegacy 通道", d.get("version") == "1.7.4" and d.get("versionCode") == 41, str(d))
+        check("platform=tvlegacy 回显规范名 tv + legacy", d.get("platform") == "tv" and d.get("channel") == "legacy", str(d))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=hd")
+        d = (cv or {}).get("data") or {}
+        check("platform=hd 兼容映射并回显规范名 pad", d.get("version") == "1.0.12" and d.get("versionCode") == 13 and d.get("platform") == "pad" and d.get("source") == "github", str(d))
         st, _, cv = http(base, "GET", "/api/v1/client/version?platform=macos")
         d = (cv or {}).get("data") or {}
         check("未知平台 → available=false（不报错）", st == 200 and d.get("available") is False and d.get("source") == "", str(d))
@@ -457,6 +461,9 @@ def main():
                     "beta": {"version": "2.1.0-beta1", "versionCode": 20101, "url": "https://example.com/tv-2.1.0.apk", "notes": "beta", "mandatory": True},
                 },
                 "phone": {"release": {"version": "1.0.0", "versionCode": 10000, "url": "", "notes": "", "mandatory": False}},
+                # 旧键名兼容：pad 客户端按规范名询问时能命中旧的 hd 键；tv+legacy 能命中旧的 tvLegacy 键
+                "hd": {"release": {"version": "1.2.3", "versionCode": 123, "url": "https://example.com/hd.apk", "notes": "", "mandatory": False}},
+                "tvLegacy": {"release": {"version": "1.7.4", "versionCode": 41, "url": "https://example.com/tv-legacy.apk", "notes": "", "mandatory": False}},
             }, f)
         st, hd, cv = http(base, "GET", "/api/v1/client/version?platform=tv")
         d = (cv or {}).get("data") or {}
@@ -467,6 +474,12 @@ def main():
             str(d),
         )
         check("client/version Cache-Control: no-store", "no-store" in hd.get("cache-control", ""), hd.get("cache-control", ""))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=pad")
+        d_pad = (cv or {}).get("data") or {}
+        check("clients.json 旧键 hd 可被规范名 pad 命中（回显 pad）", d_pad.get("available") is True and d_pad.get("version") == "1.2.3" and d_pad.get("platform") == "pad" and d_pad.get("source") == "clients.json", str(d_pad))
+        st, _, cv = http(base, "GET", "/api/v1/client/version?platform=tv&channel=legacy")
+        d_leg = (cv or {}).get("data") or {}
+        check("clients.json 旧键 tvLegacy 可被 tv+legacy 命中（回显 tv/legacy）", d_leg.get("available") is True and d_leg.get("version") == "1.7.4" and d_leg.get("platform") == "tv" and d_leg.get("channel") == "legacy" and d_leg.get("source") == "clients.json", str(d_leg))
         st, _, cv = http(base, "GET", "/api/v1/client/version?platform=TV&channel=beta")
         d = (cv or {}).get("data") or {}
         check("platform 大小写无关 + channel=beta", d.get("version") == "2.1.0-beta1" and d.get("mandatory") is True and d.get("channel") == "beta", str(d))

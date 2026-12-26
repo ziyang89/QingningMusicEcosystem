@@ -77,6 +77,50 @@ fn urls() -> Vec<String> {
     }
 }
 
+/// 规范化平台 / 渠道：对外统一为 platform ∈ phone / pad / car / tv / windows，channel ∈ release / legacy
+/// （其他自定义渠道如 beta 原样保留）。兼容旧参数：hd → pad、tvlegacy → tv + legacy、channel=tvlegacy → legacy。
+pub fn canonical_platform_channel(platform: &str, channel: &str) -> (String, String) {
+    let p = platform.trim().to_ascii_lowercase();
+    let c = channel.trim().to_ascii_lowercase();
+    let c = if c.is_empty() { "release".to_string() } else { c };
+    match p.as_str() {
+        "hd" => ("pad".to_string(), c),
+        "tvlegacy" => ("tv".to_string(), "legacy".to_string()),
+        "tv" if c == "tvlegacy" || c == "legacy" => ("tv".to_string(), "legacy".to_string()),
+        _ => (p, c),
+    }
+}
+
+/// 在 `clients.json` 里按规范平台 / 渠道取条目：
+///  - 先按规范键查，再兼容旧键（pad ↔ hd；tv + legacy ↔ tvLegacy / tvlegacy）；
+///  - 先在所有候选键里找**精确渠道**（旧键 tvLegacy 下的 release 即视为 legacy），
+///    都没有时才回落到各平台键的 release（避免 tv/release 抢在 tvLegacy 之前命中）。
+pub fn clients_lookup(doc: &Value, platform: &str, channel: &str) -> Option<Value> {
+    let platform_keys: Vec<&str> = match platform {
+        "pad" => vec!["pad", "hd"],
+        "tv" if channel == "legacy" => vec!["tv", "tvLegacy", "tvlegacy"],
+        _ => vec![platform],
+    };
+    for pk in &platform_keys {
+        let Some(p) = doc.get(*pk) else { continue };
+        let exact: &[&str] = match (*pk, channel) {
+            ("tvLegacy", "legacy") | ("tvlegacy", "legacy") => &["release"],
+            _ => std::slice::from_ref(&channel),
+        };
+        for ch in exact {
+            if let Some(e) = p.get(*ch) {
+                return Some(e.clone());
+            }
+        }
+    }
+    for pk in &platform_keys {
+        if let Some(e) = doc.get(*pk).and_then(|p| p.get("release")) {
+            return Some(e.clone());
+        }
+    }
+    None
+}
+
 /// 平台 / 渠道 → `versions.json` 里的键（Android 端沿用各自 `AppUpdater.CHANNEL`：phone / hd / car / tv / tvLegacy）
 pub fn map_platform(platform: &str, channel: &str) -> Option<&'static str> {
     match platform {
@@ -220,6 +264,48 @@ mod tests {
         assert_eq!(map_platform("phone", "release"), Some("phone"));
         assert_eq!(map_platform("windows", "release"), Some("windows"));
         assert_eq!(map_platform("macos", "release"), None);
+    }
+
+    #[test]
+    fn canonical_platform_channel_aliases() {
+        assert_eq!(canonical_platform_channel("TV", "Legacy"), ("tv".into(), "legacy".into()));
+        assert_eq!(canonical_platform_channel("tv", "tvlegacy"), ("tv".into(), "legacy".into()));
+        assert_eq!(canonical_platform_channel("tvlegacy", "release"), ("tv".into(), "legacy".into()));
+        assert_eq!(canonical_platform_channel("hd", ""), ("pad".into(), "release".into()));
+        assert_eq!(canonical_platform_channel("pad", "release"), ("pad".into(), "release".into()));
+        assert_eq!(canonical_platform_channel("tv", "beta"), ("tv".into(), "beta".into()));
+        assert_eq!(canonical_platform_channel("phone", "release"), ("phone".into(), "release".into()));
+    }
+
+    #[test]
+    fn clients_lookup_supports_alias_keys() {
+        let doc = json!({
+            "pad": {"release": {"version": "2.0.3"}},
+            "tv": {"legacy": {"version": "2.0.1"}},
+            "phone": {"release": {"version": "2.0.2"}}
+        });
+        assert_eq!(clients_lookup(&doc, "pad", "release").unwrap()["version"], "2.0.3");
+        assert_eq!(clients_lookup(&doc, "tv", "legacy").unwrap()["version"], "2.0.1");
+        assert_eq!(clients_lookup(&doc, "phone", "nightly").unwrap()["version"], "2.0.2");
+        assert!(clients_lookup(&doc, "car", "release").is_none());
+        // 旧键写法继续生效：hd ↔ pad，tvLegacy / tvlegacy ↔ tv + legacy
+        let old = json!({
+            "hd": {"release": {"version": "1.0.0"}},
+            "tvLegacy": {"release": {"version": "1.0.1"}},
+            "tvlegacy": {"release": {"version": "1.0.2"}}
+        });
+        assert_eq!(clients_lookup(&old, "pad", "release").unwrap()["version"], "1.0.0");
+        assert_eq!(clients_lookup(&old, "tv", "legacy").unwrap()["version"], "1.0.1");
+        let old2 = json!({ "tvlegacy": {"release": {"version": "1.0.2"}} });
+        assert_eq!(clients_lookup(&old2, "tv", "legacy").unwrap()["version"], "1.0.2");
+        // 明确渠道优先于回落：tv 只有 release 时，legacy 仍应命中旧键 tvLegacy；两者都没有才回落 tv/release
+        let mixed = json!({
+            "tv": {"release": {"version": "2.0.0"}},
+            "tvLegacy": {"release": {"version": "1.7.4"}}
+        });
+        assert_eq!(clients_lookup(&mixed, "tv", "legacy").unwrap()["version"], "1.7.4");
+        let only_tv = json!({ "tv": {"release": {"version": "2.0.0"}} });
+        assert_eq!(clients_lookup(&only_tv, "tv", "legacy").unwrap()["version"], "2.0.0");
     }
 
     #[test]

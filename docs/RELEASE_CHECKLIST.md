@@ -34,7 +34,7 @@
 - [x] Android：`qn-client` 单测（64）；五端 `assembleRelease`；归档 `dist/QingNingMusic-*` 附件名
 - [x] 真机抽验：更新检查在服务端优先路径下返回正确（Windows 设置 → 应用更新；手机「我的 → 关于 → 应用更新」；TV / 平板 / 车机设置），失败时回退 GitHub
 - [x] 服务端 fpk：`bash scripts/build-fnos.sh`，产物改名 `QingNingMusic_1.0.0_x86.fpk`
-- [x] `python tools/make_versions_json.py` 生成 `versions.json`（核对各通道 versionCode / asset / windows sha256）
+- [x] `python tools/make_versions_json.py` 生成 `versions.json`（核对各通道 versionCode / asset / windows sha256；未发布源码改动下次发版会为各 Android 通道额外写入 APK `sha256`）
 - [x] 提交并推送 `main`，CI 全绿
 
 ## 3. 发布步骤
@@ -131,7 +131,8 @@
 
 ## 9. Docker 镜像（服务端）
 
-- 工作流 `.github/workflows/docker.yml`：`main` 上改动 `server/`、`web/`、`Dockerfile`、`docker-compose.yml` 或打 `v*` / `server-v*` tag 时自动构建并推送 `ghcr.io/ziyang89/qingning-music:latest` 与 `:<server/Cargo.toml version>`（`linux/amd64` + `linux/arm64`），并在 runner 上跑容器冒烟测试（ping / health / setup/status / Web 首页 200 / ffmpeg）。
+- 工作流 `.github/workflows/docker.yml`：`main` 上改动 `server/`、`web/`、`Dockerfile`、`docker-compose.yml`（或手动触发）时自动构建并推送 `ghcr.io/ziyang89/qingning-music:latest` 与 `:<server/Cargo.toml version>`（`linux/amd64` + `linux/arm64`），并在 runner 上跑容器冒烟测试（ping / health / setup/status / Web 首页 200 / ffmpeg）；release tag 不再重复触发（版本号变更随 `main` 推送已构建，`latest` 始终跟随 `main`）。
+- 工作流拆分：`ci.yml` 只在 `main` 推送 / PR / 手动触发时跑测试；飞牛 fpk 打包在 `fnos.yml`（`server-v*` tag 或手动触发）；release tag `vYYYY.MM.DD` 不触发 CI / Docker，避免 `main` 与 tag 同时推送重复构建。
 - 发版时无需手工构建镜像：推送后自动出对应版本号 tag；`latest` 始终跟随 `main` 最新一次构建。
 - 首次推送后确认 GHCR 包可见性为 **Public**（Packages → qingning-music → Package settings → Change visibility → Public），否则匿名 `docker pull` 会 401。
 - 本地构建验证：仓库根目录 `docker build -t qingning-music .`，`docker compose up -d`（`docker-compose.yml` 里把音乐目录改成自己的）。

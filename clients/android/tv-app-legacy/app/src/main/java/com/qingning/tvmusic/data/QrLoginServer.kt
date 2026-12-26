@@ -184,7 +184,7 @@ class QrLoginServer(
         val user = json?.optString("user")?.trim().orEmpty()
         val password = json?.optString("password").orEmpty()
         if (host.isBlank() || user.isBlank()) {
-            respond(out, 400, "application/json; charset=utf-8", JSONObject().put("ok", false).put("message", "请填写 NAS 地址和账号").toString())
+            respond(out, 400, "application/json; charset=utf-8", JSONObject().put("ok", false).put("message", "请填写服务端地址和账号").toString())
             return
         }
         status = QrLoginStatus.CONNECTING
@@ -303,20 +303,20 @@ button.ghost{background:rgba(255,255,255,.08);color:#F1E9EC;font-weight:600;font
     <div class="mark"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="18" r="3" fill="#fff"/><circle cx="17" cy="16" r="3" fill="#fff"/></svg></div>
     <div><b>青柠音乐</b><span>手机扫码登录 · TV</span></div>
   </div>
-  <h1>在手机上连接飞牛 NAS</h1>
+  <h1>在手机上连接青柠音乐</h1>
   <p class="p">在这里填写后点「发送到电视并登录」，电视会自动登录并进入首页。</p>
   <div id="formCard" class="card">
     <div class="field">
-      <label for="host">NAS 地址</label>
-      <input id="host" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例如 https://192.168.5.6:5667" value="$hostEsc">
+      <label for="host">服务端地址</label>
+      <input id="host" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例如 http://192.168.5.6:58300" value="$hostEsc">
     </div>
     <div class="field">
       <label for="user">账号</label>
-      <input id="user" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="fnOS 用户名" value="$userEsc">
+      <input id="user" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="用户名" value="$userEsc">
     </div>
     <div class="field">
       <label for="pass">密码</label>
-      <input id="pass" type="password" autocomplete="current-password" placeholder="fnOS 登录密码">
+      <input id="pass" type="password" autocomplete="current-password" placeholder="登录密码">
     </div>
     <button id="submit" type="button">发送到电视并登录</button>
   </div>
@@ -352,7 +352,7 @@ button.ghost{background:rgba(255,255,255,.08);color:#F1E9EC;font-weight:600;font
     var host = document.getElementById('host').value.trim();
     var user = document.getElementById('user').value.trim();
     var pass = document.getElementById('pass').value;
-    if (!host || !user) { setStatus('err', '请填写 NAS 地址和账号。'); return; }
+    if (!host || !user) { setStatus('err', '请填写服务端地址和账号。'); return; }
     lastSubmit = Date.now();
     againEl.className = 'hidden';
     setSubmitting(true);
@@ -364,7 +364,7 @@ button.ghost{background:rgba(255,255,255,.08);color:#F1E9EC;font-weight:600;font
     }).then(function(r){ return r.json(); }).then(function(j){
       if (!j.ok) { setSubmitting(false); setStatus('err', j.message || '提交失败，请重试。'); return; }
       state = 'connecting';
-      setStatus('', '已发送，电视正在连接 NAS…');
+      setStatus('', '已发送，电视正在连接服务端…');
     }).catch(function(){ setSubmitting(false); setStatus('err', '和电视的连接断开了，请确认手机与电视在同一局域网后重试。'); });
   });
   retry.addEventListener('click', function(){
@@ -398,7 +398,7 @@ button.ghost{background:rgba(255,255,255,.08);color:#F1E9EC;font-weight:600;font
         }
       } else if (j.status === 'connecting') {
         if (state === 'waiting') { state = 'connecting'; }
-        if (state === 'connecting') { setStatus('', '电视正在连接 NAS，请稍候…'); }
+        if (state === 'connecting') { setStatus('', '电视正在连接服务端，请稍候…'); }
       } else if (j.status === 'waiting' && state === 'failed') {
         // 电视端刷新了二维码：继续等待重新提交
       }

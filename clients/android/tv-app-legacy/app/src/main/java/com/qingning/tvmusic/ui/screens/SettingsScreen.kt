@@ -119,7 +119,7 @@ fun SettingsScreen(vm: TvViewModel, refocusTick: Int = 0) {
                 val link = vm.link
                 SettingRow(
                     icon = Icons.Rounded.Wifi,
-                    title = "飞牛 NAS",
+                    title = "青柠音乐服务端",
                     subtitle = if (link is LinkState.Online) "${link.host} · ${link.user} · 已连接" else "未连接",
                     value = "断开",
                     valueTint = FnColor.Fg,

@@ -119,14 +119,16 @@ struct ClientVersionQuery {
 
 /// 解析某平台 / 渠道的版本条目：先读 `data_dir/clients.json`（每次请求实时读），
 /// 没有时（且未关闭兜底）再从 GitHub Release `versions.json` 推导。返回 (条目, 来源)。
+/// 平台 / 渠道先统一成规范名（pad / tv + legacy），并兼容旧键（hd / tvLegacy / tvlegacy）。
 async fn client_entry(st: &AppState, platform: &str, channel: &str) -> (Option<JsonValue>, &'static str) {
+    let (platform, channel) = crate::update::canonical_platform_channel(platform, channel);
+    let (platform, channel) = (platform.as_str(), channel.as_str());
     let doc: Option<JsonValue> = std::fs::read(st.data_dir.join("clients.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok());
-    let entry: Option<JsonValue> = doc.as_ref().and_then(|d| {
-        let p = d.get(platform)?;
-        p.get(channel).or_else(|| p.get("release"))
-    }).cloned();
+    let entry: Option<JsonValue> = doc
+        .as_ref()
+        .and_then(|d| crate::update::clients_lookup(d, platform, channel));
     if entry.is_some() {
         return (entry, "clients.json");
     }
@@ -141,12 +143,12 @@ async fn client_entry(st: &AppState, platform: &str, channel: &str) -> (Option<J
 }
 
 async fn client_version(State(st): State<AppState>, Query(q): Query<ClientVersionQuery>) -> AppResult<Response> {
-    let platform = q.platform.unwrap_or_default().trim().to_ascii_lowercase();
-    if platform.is_empty() || platform.len() > 24 {
+    let raw_platform = q.platform.unwrap_or_default();
+    let raw_platform = raw_platform.trim();
+    if raw_platform.is_empty() || raw_platform.len() > 24 {
         return Err(AppError::bad_request("缺少 platform 参数（tv / pad / car / phone / windows）"));
     }
-    let channel = q.channel.unwrap_or_default().trim().to_ascii_lowercase();
-    let channel = if channel.is_empty() { "release".to_string() } else { channel };
+    let (platform, channel) = crate::update::canonical_platform_channel(raw_platform, q.channel.as_deref().unwrap_or(""));
     let (entry, source) = client_entry(&st, &platform, &channel).await;
     let text = |e: &JsonValue, k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let (version, version_code, url, asset, notes, mandatory, sha256, size) = match entry.as_ref() {

@@ -58,6 +58,22 @@ object PlaybackBridge {
     /** 播放器报错回调：主线程调用，参数为出错时的 mediaItemIndex 与错误码名 */
     var onPlaybackError: ((index: Int, code: String) -> Unit)? = null
 
+    /**
+     * 曲目**自然播完**回调：主线程调用，参数为播完那首的 mediaId。
+     * 只在播放器自己走到曲尾自动续播（AUTO）或单曲循环重播（REPEAT）时触发；
+     * 手动切歌 / 上一首 / 点列表 / 跳转与重排队列都不会触发。
+     * 事件来自 [PlaybackService] 里真实 ExoPlayer 的监听（MediaController 收不到单曲循环的
+     * onMediaItemTransition），经 [dispatchTrackEnded] 转给这里。
+     * 定时关闭「播完当前歌曲」用它判断，不再靠轮询进度跳变猜。
+     */
+    @Volatile
+    var onTrackEnded: ((mediaId: String) -> Unit)? = null
+
+    /** 由 [PlaybackService] 在真实 ExoPlayer 检测到自然播完时调用 */
+    fun dispatchTrackEnded(mediaId: String) {
+        onTrackEnded?.invoke(mediaId)
+    }
+
     fun connect(context: Context) {
         val app = context.applicationContext
         appContext = app

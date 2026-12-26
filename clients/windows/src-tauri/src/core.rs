@@ -1143,7 +1143,10 @@ impl AppCtx {
                     let notes = win.get("notes").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let sha = win.get("sha256").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
                     if !ver.is_empty() && !asset.is_empty() {
-                        let url = format!("https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/{asset}");
+                        // 与服务端 / Android 一致：versions.json 显式给了 url 就用它，否则用 releases/latest/download/<asset>
+                        let url = win.get("url").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| format!("https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/{asset}"));
                         best = Some((ver, url, notes, sha));
                     }
                 }

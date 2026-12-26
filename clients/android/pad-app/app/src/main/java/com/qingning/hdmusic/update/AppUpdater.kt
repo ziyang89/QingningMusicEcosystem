@@ -26,6 +26,7 @@ import okhttp3.Response
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -54,8 +55,16 @@ object AppUpdater {
     private const val KEY_SRC = "src_base"
     private const val TAG = "AppUpdater"
 
-    /** versions.json 里本包对应的键：TV 主版 = "tv"；TV 兼容版工程改成 "tvLegacy" */
+    /** versions.json 里本包对应的键：手机 phone / 平板 hd / TV tv / TV 兼容版 tvLegacy / 车机 car */
     private const val CHANNEL = "hd"
+
+    /** 问服务端 `/api/v1/client/version` 用的规范平台与渠道（与服务端 clients.json、下载卡片一致） */
+    private val SERVER_PLATFORM = when (CHANNEL) {
+        "hd" -> "pad"
+        "tvLegacy" -> "tv"
+        else -> CHANNEL
+    }
+    private val SERVER_CHANNEL = if (CHANNEL == "tvLegacy") "legacy" else "release"
 
     enum class Phase { IDLE, CHECKING, UP_TO_DATE, AVAILABLE, DOWNLOADING, READY, ERROR }
 
@@ -66,6 +75,10 @@ object AppUpdater {
         val progress: Int = -1,
         val message: String = "",
         val apkPath: String = "",
+        /** 服务端 / versions.json 给出的下载地址（为空时用镜像源 + asset 拼接） */
+        val url: String = "",
+        /** 安装包 SHA-256（为空时跳过校验，最终仍由系统安装器验签） */
+        val sha256: String = "",
     )
 
     var state by mutableStateOf(State())
@@ -85,7 +98,13 @@ object AppUpdater {
 
     private var busy = false
 
-    private class Latest(val versionCode: Long, val versionName: String, val asset: String)
+    private class Latest(
+        val versionCode: Long,
+        val versionName: String,
+        val asset: String,
+        val url: String = "",
+        val sha256: String = "",
+    )
 
     fun currentVersionName(ctx: Context): String = versionInfo(ctx).second
 
@@ -143,7 +162,13 @@ object AppUpdater {
                 val (code, name) = withContext(Dispatchers.IO) { versionInfo(app) }
                 Log.i(TAG, "check done in ${SystemClock.elapsedRealtime() - t0}ms, latest=${latest.versionCode}")
                 state = if (latest.versionCode > code) {
-                    State(phase = Phase.AVAILABLE, latestVersion = latest.versionName, asset = latest.asset)
+                    State(
+                        phase = Phase.AVAILABLE,
+                        latestVersion = latest.versionName,
+                        asset = latest.asset,
+                        url = latest.url,
+                        sha256 = latest.sha256,
+                    )
                 } else if (silent) {
                     State()
                 } else {
@@ -182,13 +207,14 @@ object AppUpdater {
     }
 
     /**
-     * 问服务端 /api/v1/client/version（platform 用本端通道名的小写：phone / hd / car / tv / tvlegacy）。
+     * 问服务端 /api/v1/client/version（platform / channel 用规范名：phone / pad / car / tv / windows，
+     * 渠道 release / legacy —— 与服务端 clients.json、下载卡片同一套映射）。
      * 返回 null 表示服务端不可用 / 未登录 / 没有该平台条目，调用方回落到 GitHub versions.json。
      */
     private fun fetchFromServer(ctx: Context): Latest? {
         val base = serverBase(ctx)
         if (base.isEmpty()) return null
-        val url = "$base/api/v1/client/version?platform=${CHANNEL.lowercase()}&channel=release"
+        val url = "$base/api/v1/client/version?platform=$SERVER_PLATFORM&channel=$SERVER_CHANNEL"
         return try {
             serverClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                 if (!resp.isSuccessful) return null
@@ -197,9 +223,11 @@ object AppUpdater {
                 if (!data.optBoolean("available", false)) return null
                 val code = data.optLong("versionCode", 0L)
                 val name = data.optString("version", "")
-                val asset = data.optString("asset", "").ifEmpty { data.optString("url", "").substringAfterLast('/') }
+                val remoteUrl = data.optString("url", "").trim()
+                val asset = data.optString("asset", "").trim().ifEmpty { remoteUrl.substringAfterLast('/') }
+                val sha = data.optString("sha256", "").trim().lowercase()
                 if (code <= 0L || asset.isEmpty()) return null
-                Latest(code, name, asset)
+                Latest(code, name, asset, remoteUrl, sha)
             }
         } catch (e: Exception) {
             Log.w(TAG, "server check failed: ${e.message}")
@@ -252,11 +280,13 @@ object AppUpdater {
             ?: throw IllegalStateException("版本信息缺失")
         val code = obj.optLong("versionCode", 0L)
         val name = obj.optString("versionName", "")
-        val asset = obj.optString("asset", "")
+        val asset = obj.optString("asset", "").trim()
+        val url = obj.optString("url", "").trim()
+        val sha = obj.optString("sha256", "").trim().lowercase()
         if (code <= 0L || asset.isEmpty()) {
             throw IllegalStateException("版本信息缺失")
         }
-        return Latest(code, name, asset)
+        return Latest(code, name, asset, url, sha)
     }
 
     /** 并发请求所有源，第一个返回合法版本信息的胜出，其余立即取消 */
@@ -314,10 +344,12 @@ object AppUpdater {
         val app = ctx.applicationContext
         val asset = state.asset
         val version = state.latestVersion
+        val url = state.url
+        val sha256 = state.sha256
         state = state.copy(phase = Phase.DOWNLOADING, progress = 0, message = "")
         scope.launch {
             try {
-                val target = withContext(Dispatchers.IO) { downloadApk(app, asset, version) }
+                val target = withContext(Dispatchers.IO) { downloadApk(app, asset, version, url, sha256) }
                 state = State(
                     phase = Phase.READY,
                     latestVersion = version,
@@ -335,8 +367,11 @@ object AppUpdater {
         }
     }
 
-    /** 下载安装包：先从记住的源下，失败再按顺序换其他源重试 */
-    private fun downloadApk(app: Context, asset: String, version: String): String {
+    /**
+     * 下载安装包：优先用服务端 / versions.json 给出的下载地址（clients.json 可覆盖成自定义地址），
+     * 再依次尝试记住的镜像源与其他源；给了 [sha256] 时校验安装包，不一致视为该源失败并换下一个源。
+     */
+    private fun downloadApk(app: Context, asset: String, version: String, url: String, sha256: String): String {
         val dir = File(app.filesDir, "update")
         if (!dir.exists()) {
             dir.mkdirs()
@@ -345,10 +380,13 @@ object AppUpdater {
         val dst = File(dir, asset)
         var lastErr: Exception? = null
         val saved = savedBase(app)
-        val order = (listOfNotNull(saved) + BASES.filter { it != saved }).distinct()
-        for (base in order) {
+        val mirrorBases = (listOfNotNull(saved) + BASES.filter { it != saved }).distinct()
+        val candidates = ArrayList<String>()
+        if (url.startsWith("https://") || url.startsWith("http://")) candidates.add(url)
+        mirrorBases.forEach { candidates.add(it + asset) }
+        for (target in candidates.distinct()) {
             try {
-                val req = Request.Builder().url(base + asset).build()
+                val req = Request.Builder().url(target).build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         throw IllegalStateException("HTTP ${resp.code}")
@@ -382,22 +420,44 @@ object AppUpdater {
                     tmp.delete()
                     throw IllegalStateException("下载内容为空")
                 }
+                if (sha256.isNotEmpty()) {
+                    val actual = sha256Of(tmp)
+                    if (!actual.equals(sha256, ignoreCase = true)) {
+                        tmp.delete()
+                        throw IllegalStateException("安装包校验失败（SHA-256 不一致）")
+                    }
+                }
                 if (dst.exists()) {
                     dst.delete()
                 }
                 if (!tmp.renameTo(dst)) {
                     throw IllegalStateException("保存安装包失败")
                 }
-                saveBase(app, base)
-                Log.i(TAG, "download ok via $base")
+                val usedBase = mirrorBases.firstOrNull { target == it + asset }
+                if (usedBase != null) saveBase(app, usedBase)
+                Log.i(TAG, "download ok via $target")
                 return dst.absolutePath
             } catch (e: Exception) {
                 lastErr = e
-                Log.w(TAG, "download failed via $base: ${e.message}")
+                Log.w(TAG, "download failed via $target: ${e.message}")
                 tmp.delete()
             }
         }
         throw lastErr ?: IllegalStateException("下载失败")
+    }
+
+    /** 安装包 SHA-256（小写十六进制） */
+    private fun sha256Of(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     private fun onProgress(version: String, pct: Int) {

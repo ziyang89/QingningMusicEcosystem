@@ -233,9 +233,13 @@ object LibraryRepository {
     suspend fun playlists(): List<Playlist> = qn.playlists()
     suspend fun playlist(id: String): PlaylistDetail = qn.playlist(id)
     suspend fun createPlaylist(name: String, description: String? = null): Playlist = qn.createPlaylist(name, description)
+    suspend fun updatePlaylist(id: String, name: String? = null, description: String? = null): Playlist =
+        qn.updatePlaylist(id, name, description)
     suspend fun deletePlaylist(id: String) = qn.deletePlaylist(id)
     suspend fun addPlaylistTracks(id: String, trackIds: List<String>): Int = qn.addPlaylistTracks(id, trackIds)
     suspend fun removePlaylistTrack(id: String, trackId: String): Boolean = qn.removePlaylistTrack(id, trackId)
+    suspend fun reorderPlaylistTracks(id: String, trackIds: List<String>): Playlist =
+        qn.reorderPlaylistTracks(id, trackIds)
 
     /** 系统网络变化（Wi-Fi ↔ 蜂窝）/ 回前台：重新发现与选路（后台进行，不阻塞） */
     fun onNetworkChanged() {

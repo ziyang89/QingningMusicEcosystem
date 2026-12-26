@@ -4,6 +4,8 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -44,6 +46,19 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true) // 拔钥匙/断开蓝牙自动暂停
             .build()
+
+        // 曲目自然播完（AUTO 自动续播 / REPEAT 单曲循环重播）只在真实 ExoPlayer 上可靠：
+        // MediaController 在单曲循环时收不到 onMediaItemTransition。定时关闭「播完当前歌曲」靠它触发。
+        var lastId = player.currentMediaItem?.mediaId
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val prevId = lastId
+                lastId = mediaItem?.mediaId
+                val natural = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                if (natural && !prevId.isNullOrBlank()) PlaybackBridge.dispatchTrackEnded(prevId)
+            }
+        })
 
         // 点通知 / 系统媒体卡片上的曲目信息时回到播放界面
         val openApp = PendingIntent.getActivity(

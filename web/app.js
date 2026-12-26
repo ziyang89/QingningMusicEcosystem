@@ -68,6 +68,9 @@
     pendingSeek: 0,
     lastPosSave: 0,
     currentArtistId: '',
+    currentPlaylistId: '',
+    currentPlaylist: null,
+    plOrdering: false,
     searchPoll: 0,
     favs: new Set(),
     scanning: false,
@@ -244,6 +247,9 @@
       const prevFocus = document.activeElement;
       const minLen = o.minLen || 1;
       const maxLen = o.maxLen || 128;
+      const unit = o.unit || '位';
+      // secret === false：普通文本输入（歌单名称等），不显示密码眼睛按钮
+      const secret = o.secret !== false;
       const scrim = document.createElement('div');
       scrim.className = 'dlg-scrim';
       scrim.innerHTML =
@@ -257,8 +263,8 @@
         + '<div class="dlg__body">'
         + (o.lead ? '<p class="dlg-lead">' + esc(o.lead) + '</p>' : '')
         + '<div class="dlg-field" id="qnDlgField"><div class="dlg-field__box">'
-        + '<input class="dlg-input" id="qnDlgInput" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="' + esc(o.placeholder || '') + '" aria-describedby="qnDlgHint">'
-        + '<button type="button" class="dlg-eye" id="qnDlgEye" aria-label="显示密码" aria-pressed="false" title="显示密码">' + ICON('eye') + '</button>'
+        + '<input class="dlg-input" id="qnDlgInput" type="' + (secret ? 'password' : 'text') + '" autocomplete="' + (secret ? 'new-password' : 'off') + '" autocapitalize="off" spellcheck="false" placeholder="' + esc(o.placeholder || '') + '" aria-describedby="qnDlgHint">'
+        + (secret ? '<button type="button" class="dlg-eye" id="qnDlgEye" aria-label="显示密码" aria-pressed="false" title="显示密码">' + ICON('eye') + '</button>' : '')
         + '</div><p class="dlg-hint" id="qnDlgHint" role="status"></p></div>'
         + '</div>'
         + '<div class="dlg__foot">'
@@ -273,15 +279,16 @@
       const hint = box.querySelector('#qnDlgHint');
       const okBtn = box.querySelector('[data-dlg="ok"]');
       const cancelBtn = box.querySelector('[data-dlg="cancel"]');
+      if (o.initial) input.value = String(o.initial);
       let done = false;
       const refresh = () => {
         const len = Array.from(input.value).length;
         let bad = '';
         let ok = false;
-        if (len === 0) hint.textContent = '请输入 ' + minLen + '–' + maxLen + ' 位' + (o.hint ? '：' + o.hint : '');
-        else if (len < minLen) bad = '至少 ' + minLen + ' 位，还差 ' + (minLen - len) + ' 位';
-        else if (len > maxLen) bad = '最多 ' + maxLen + ' 位，已超出 ' + (len - maxLen) + ' 位';
-        else { ok = true; hint.textContent = '长度 ' + len + ' / ' + maxLen + ' 位'; }
+        if (len === 0) hint.textContent = '请输入 ' + minLen + '–' + maxLen + ' ' + unit + (o.hint ? '：' + o.hint : '');
+        else if (len < minLen) bad = '至少 ' + minLen + ' ' + unit + '，还差 ' + (minLen - len) + ' ' + unit;
+        else if (len > maxLen) bad = '最多 ' + maxLen + ' ' + unit + '，已超出 ' + (len - maxLen) + ' ' + unit;
+        else { ok = true; hint.textContent = '长度 ' + len + ' / ' + maxLen + ' ' + unit; }
         if (bad) hint.textContent = bad;
         field.classList.toggle('is-bad', !!bad);
         hint.classList.toggle('is-bad', !!bad);
@@ -310,18 +317,18 @@
       const onKey = (ev) => {
         if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(null); return; }
         if (ev.key === 'Tab') {
-          const list = [input, eyeBtn, cancelBtn, okBtn].filter((el) => !el.disabled);
+          const list = [input, eyeBtn, cancelBtn, okBtn].filter((el) => el && !el.disabled);
           const i = list.indexOf(document.activeElement);
           ev.preventDefault();
           const next = ev.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : (i < 0 || i >= list.length - 1 ? 0 : i + 1);
-          list[next].focus();
+          if (list[next]) list[next].focus();
         }
       };
       input.addEventListener('input', refresh);
       input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); submit(); } });
       okBtn.addEventListener('click', submit);
       cancelBtn.addEventListener('click', () => close(null));
-      eyeBtn.addEventListener('click', () => {
+      if (eyeBtn) eyeBtn.addEventListener('click', () => {
         const show = input.type === 'password';
         input.type = show ? 'text' : 'password';
         eyeBtn.setAttribute('aria-pressed', String(show));
@@ -337,6 +344,7 @@
       requestAnimationFrame(() => {
         scrim.classList.add('is-open');
         input.focus({ preventScroll: true });
+        if (o.initial) { try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* ignore */ } }
       });
     });
   }
@@ -974,6 +982,9 @@
     setPlayIcon(!!playing);
     syncDiscSpin();
     paintCastTag();
+    if ('mediaSession' in navigator) {
+      try { navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; } catch (e) { /* ignore */ }
+    }
   }
   function castSetVolume(raw, immediate) {
     const v = Math.max(0, Math.min(100, Math.round(Number(raw) || 0)));
@@ -1270,14 +1281,29 @@
       refreshCastPresence();
     }
   }
-  /** 流转模式下的播放/暂停按钮：发给音箱 */
-  async function castTogglePlay() {
+  /**
+   * 流转模式：把音箱明确设为播放（true）或暂停（false）。
+   * 与 [castTogglePlay] 不同，这里是幂等语义：系统媒体键的 play / pause 必须走这里，
+   * 否则「已是播放态再收到 play」会被错误地切成暂停。
+   */
+  async function castSetPlaying(target) {
     if (!state.castOn) return;
     const cs = state.castSync;
     if (!cs) return;
-    if (!cs.token) { castPlayIndex(state.qIndex); return; } // 上次推送没成功：重推当前曲
+    target = !!target;
+    if (!cs.token) {
+      // 上次推送没成功：要播放就重推当前曲；要暂停则只需把 UI 置为暂停
+      if (target) castPlayIndex(state.qIndex);
+      else { cs.playing = false; castSetPlayingUi(false); castPaintProgress(); }
+      return;
+    }
+    if (!!cs.playing === target && !(state.castOpPending > 0)) {
+      // 已经是目标状态：只校准 UI，不重复给音箱发指令
+      castSetPlayingUi(target);
+      castPaintProgress();
+      return;
+    }
     const wasPlaying = !!cs.playing;
-    const target = !wasPlaying;
     const seq = (state.castOpSeq = (state.castOpSeq || 0) + 1);
     state.castOpPending = (state.castOpPending || 0) + 1;
     if (wasPlaying) { cs.posBase = castPosMs(); cs.at = Date.now(); }
@@ -1286,7 +1312,7 @@
     castSetPlayingUi(target);
     castPaintProgress();
     try {
-      const d = await api('/api/v1/cast/' + (wasPlaying ? 'pause' : 'resume'), { method: 'POST' });
+      const d = await api('/api/v1/cast/' + (target ? 'resume' : 'pause'), { method: 'POST' });
       if (state.castOn && state.castSync === cs && seq === state.castOpSeq) {
         const stt = (d && d.status) || {};
         if (state.cast) state.cast.status = stt;
@@ -1310,6 +1336,13 @@
       state.castOpPending = Math.max(0, (state.castOpPending || 1) - 1);
       if (state.castOn && state.castSync === cs && seq === state.castOpSeq) castStartSync(900);
     }
+  }
+  /** 流转模式下的播放/暂停按钮：切换当前状态 */
+  function castTogglePlay() {
+    if (!state.castOn) return;
+    const cs = state.castSync;
+    if (!cs) return;
+    castSetPlaying(!cs.playing);
   }
   /** 本机从指定进度装载并播放当前曲（取消推送 / 音箱被占用 / 推送失败时用） */
   function localResumeTrack(t, posMs, autoplay) {
@@ -2069,7 +2102,9 @@
       + '<td class="col-dur num">' + fmtTime((t.durationMs || 0) / 1000) + '</td>'
       + '<td><div class="row-acts">'
       + (opts.inPlaylist
-        ? '<button type="button" class="icon-btn row-plrm" data-pl-remove="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-label="把 ' + esc(t.title) + ' 移出歌单" title="移出歌单">' + ICON('close') + '</button>'
+        ? '<button type="button" class="icon-btn row-plup" data-pl-up="' + i + '" aria-label="把 ' + esc(t.title) + ' 上移" title="上移"' + (i <= 0 ? ' disabled' : '') + '>' + ICON('up') + '</button>'
+        + '<button type="button" class="icon-btn row-pldown" data-pl-down="' + i + '" aria-label="把 ' + esc(t.title) + ' 下移" title="下移"' + (typeof opts.playlistLast === 'number' && i >= opts.playlistLast ? ' disabled' : '') + '>' + ICON('down') + '</button>'
+        + '<button type="button" class="icon-btn row-plrm" data-pl-remove="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-label="把 ' + esc(t.title) + ' 移出歌单" title="移出歌单">' + ICON('close') + '</button>'
         : '<button type="button" class="icon-btn row-pladd" data-pl-add="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-label="把 ' + esc(t.title) + ' 添加到歌单" title="添加到歌单">' + ICON('plus') + '</button>')
       + '<button type="button" class="icon-btn row-fav' + (fav ? ' liked' : '') + '" data-fav="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-pressed="' + fav + '" aria-label="' + (fav ? '取消收藏 ' : '收藏 ') + esc(t.title) + '" title="' + (fav ? '取消收藏' : '收藏') + '">'
       + ICON(fav ? 'heart-fill' : 'heart') + '</button></div></td></tr>';
@@ -2190,6 +2225,7 @@
       const tracks = d.tracks || [];
       state.view = 'playlist';
       state.currentPlaylistId = id;
+      state.currentPlaylist = d;
       state.viewTracks = tracks;
       setActiveNav('playlists');
       document.title = d.name + ' - 青柠音乐';
@@ -2205,10 +2241,11 @@
         + '<p class="detail__meta">' + meta + '</p>'
         + '<div class="detail__actions">'
         + '<button type="button" class="btn-primary" id="plPlayBtn">' + ICON('play') + '<span>播放全部</span></button>'
+        + '<button type="button" class="btn-ghost" data-pl-rename>' + ICON('edit') + '<span>改名</span></button>'
         + '<button type="button" class="btn-ghost" data-pl-del>' + ICON('trash') + '<span>删除歌单</span></button>'
         + '</div></div></div>'
-        + '<div class="tbl-wrap"><div class="sec-h"><h2>曲目</h2><span class="s">共 ' + tracks.length + ' 首 · 点右侧 × 可移出歌单</span></div>'
-        + (tracks.length ? tblHtml(tracks, { plain: true, inPlaylist: true }) : emptyHtml('note', '歌单还是空的', '在歌曲列表右侧点「＋」把歌曲加进来。'))
+        + '<div class="tbl-wrap"><div class="sec-h"><h2>曲目</h2><span class="s">共 ' + tracks.length + ' 首 · 点右侧 ↑ ↓ 调整顺序，× 移出歌单</span></div>'
+        + (tracks.length ? tblHtml(tracks, { plain: true, inPlaylist: true, playlistLast: tracks.length - 1 }) : emptyHtml('note', '歌单还是空的', '在歌曲列表右侧点「＋」把歌曲加进来。'))
         + '</div></section>';
       $('content').scrollTop = 0;
       $('backBtn').onclick = () => { setView('playlists'); };
@@ -2219,7 +2256,8 @@
     const name = await qnPrompt({
       eyebrow: '歌单', icon: 'note', title: '新建歌单',
       lead: '给歌单起个名字，之后可以随时把喜欢的歌加进来。',
-      placeholder: '歌单名称（最多 60 个字符）', hint: '1–60 个字符', minLen: 1, maxLen: 60, confirmText: '创建歌单',
+      placeholder: '歌单名称（最多 60 个字符）', hint: '1–60 个字符', unit: '个字符', secret: false,
+      minLen: 1, maxLen: 60, confirmText: '创建歌单',
     });
     if (name === null) return;
     try {
@@ -2259,7 +2297,8 @@
         const name = await qnPrompt({
           eyebrow: '歌单', icon: 'note', title: '新建歌单并添加',
           lead: '新歌单创建后会自动把这首歌加进去。',
-          placeholder: '歌单名称（最多 60 个字符）', hint: '1–60 个字符', minLen: 1, maxLen: 60, confirmText: '创建并添加',
+          placeholder: '歌单名称（最多 60 个字符）', hint: '1–60 个字符', unit: '个字符', secret: false,
+          minLen: 1, maxLen: 60, confirmText: '创建并添加',
         });
         if (name === null) return;
         try {
@@ -2285,8 +2324,43 @@
     try {
       await api('/api/v1/playlists/' + encodeURIComponent(plId) + '/tracks/' + encodeURIComponent(trackId), { method: 'DELETE' });
       toast('已移出歌单');
-      await openPlaylist(plId);
+      // 返回时校验：期间切到别的歌单 / 页面则不再刷新，避免把用户拉回旧歌单
+      if (state.view === 'playlist' && state.currentPlaylistId === plId) await openPlaylist(plId);
     } catch (e) { toast(e.message); }
+  }
+  async function renamePlaylistFlow(plId) {
+    if (!plId) return;
+    const cur = (state.currentPlaylist && state.currentPlaylist.id === plId) ? state.currentPlaylist : null;
+    const name = await qnPrompt({
+      eyebrow: '歌单', icon: 'note', title: '修改歌单名称',
+      lead: cur ? '给「' + cur.name + '」起个新名字（最多 60 个字符）。' : '给歌单起个新名字（最多 60 个字符）。',
+      placeholder: '歌单名称（最多 60 个字符）', hint: '1–60 个字符', unit: '个字符', secret: false,
+      initial: cur ? cur.name : '',
+      minLen: 1, maxLen: 60, confirmText: '保存',
+    });
+    if (name === null) return;
+    try {
+      const d = await api('/api/v1/playlists/' + encodeURIComponent(plId), { method: 'PUT', body: { name } });
+      if (state.currentPlaylist && state.currentPlaylist.id === plId) state.currentPlaylist = Object.assign({}, state.currentPlaylist, { name: d.name });
+      toast('已改名为「' + d.name + '」');
+      if (state.view === 'playlist' && state.currentPlaylistId === plId) await openPlaylist(plId);
+    } catch (e) { toast(e.message); }
+  }
+  async function movePlaylistTrack(plId, index, delta) {
+    if (!plId || state.plOrdering) return;
+    if (state.view !== 'playlist' || state.currentPlaylistId !== plId) return;
+    const tracks = (state.viewTracks || []).slice();
+    const to = index + delta;
+    if (!(index >= 0 && index < tracks.length && to >= 0 && to < tracks.length)) return;
+    const moved = tracks.splice(index, 1)[0];
+    tracks.splice(to, 0, moved);
+    state.plOrdering = true;
+    try {
+      await api('/api/v1/playlists/' + encodeURIComponent(plId) + '/tracks/order', { method: 'PUT', body: { trackIds: tracks.map((t) => t.id) } });
+      // 返回时校验仍是同一歌单：期间切走则不再刷新
+      if (state.view === 'playlist' && state.currentPlaylistId === plId) await openPlaylist(plId);
+    } catch (e) { toast(e.message); }
+    finally { state.plOrdering = false; }
   }
   async function deletePlaylistFlow(plId) {
     if (!plId) return;
@@ -2300,6 +2374,7 @@
       await api('/api/v1/playlists/' + encodeURIComponent(plId), { method: 'DELETE' });
       toast('已删除歌单');
       state.currentPlaylistId = '';
+      state.currentPlaylist = null;
       await setView('playlists');
     } catch (e) { toast(e.message); }
   }
@@ -3460,6 +3535,12 @@
       if (plAdd) { e.stopPropagation(); openPlaylistPicker(plAdd.dataset.plAdd, plAdd.dataset.title || ''); return; }
       const plRm = e.target.closest('[data-pl-remove]');
       if (plRm) { e.stopPropagation(); removeFromPlaylist(state.currentPlaylistId, plRm.dataset.plRemove); return; }
+      const plUp = e.target.closest('[data-pl-up]');
+      if (plUp) { e.stopPropagation(); movePlaylistTrack(state.currentPlaylistId, Number(plUp.dataset.plUp), -1); return; }
+      const plDown = e.target.closest('[data-pl-down]');
+      if (plDown) { e.stopPropagation(); movePlaylistTrack(state.currentPlaylistId, Number(plDown.dataset.plDown), 1); return; }
+      const plRename = e.target.closest('[data-pl-rename]');
+      if (plRename) { renamePlaylistFlow(state.currentPlaylistId); return; }
       const plDel = e.target.closest('[data-pl-del]');
       if (plDel) { deletePlaylistFlow(state.currentPlaylistId); return; }
       const row = e.target.closest('tr.trk');
@@ -3568,8 +3649,8 @@
   }
 
   function bindAudioEvents() {
-    audio.addEventListener('play', () => { if (state.castOn) return; state.playing = true; setPlayIcon(true); syncDiscSpin(); });
-    audio.addEventListener('pause', () => { if (state.castOn) return; state.playing = false; setPlayIcon(false); syncDiscSpin(); savePlaybackPos(); });
+    audio.addEventListener('play', () => { if (state.castOn) return; state.playing = true; setPlayIcon(true); syncDiscSpin(); if ('mediaSession' in navigator) { try { navigator.mediaSession.playbackState = 'playing'; } catch (e) { /* ignore */ } } });
+    audio.addEventListener('pause', () => { if (state.castOn) return; state.playing = false; setPlayIcon(false); syncDiscSpin(); savePlaybackPos(); if ('mediaSession' in navigator) { try { navigator.mediaSession.playbackState = 'paused'; } catch (e) { /* ignore */ } } });
     audio.addEventListener('ended', () => nextTrack(true));
     audio.addEventListener('error', () => {
       const t = currentTrack();
@@ -3616,8 +3697,9 @@
       try {
         navigator.mediaSession.setActionHandler('previoustrack', prevTrack);
         navigator.mediaSession.setActionHandler('nexttrack', () => nextTrack(false));
-        navigator.mediaSession.setActionHandler('play', () => { if (state.castOn) castTogglePlay(); else audio.play().catch(() => {}); });
-        navigator.mediaSession.setActionHandler('pause', () => { if (state.castOn) castTogglePlay(); else audio.pause(); });
+        // play / pause 必须用明确的播放/暂停语义，不能共用切换按钮，否则重复触发会反向切歌态
+        navigator.mediaSession.setActionHandler('play', () => { if (state.castOn) castSetPlaying(true); else audio.play().catch(() => {}); });
+        navigator.mediaSession.setActionHandler('pause', () => { if (state.castOn) castSetPlaying(false); else audio.pause(); });
         navigator.mediaSession.setActionHandler('seekbackward', () => seekBy(-10));
         navigator.mediaSession.setActionHandler('seekforward', () => seekBy(10));
         navigator.mediaSession.setActionHandler('seekto', (d) => {

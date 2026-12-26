@@ -135,3 +135,5 @@
 - 发版时无需手工构建镜像：推送后自动出对应版本号 tag；`latest` 始终跟随 `main` 最新一次构建。
 - 首次推送后确认 GHCR 包可见性为 **Public**（Packages → qingning-music → Package settings → Change visibility → Public），否则匿名 `docker pull` 会 401。
 - 本地构建验证：仓库根目录 `docker build -t qingning-music .`，`docker compose up -d`（`docker-compose.yml` 里把音乐目录改成自己的）。
+
+**已构建验证（2026-12-26，run `51950533412`）**：`ghcr.io/ziyang89/qingning-music` 标签 `latest` / `1.0.2`；索引 digest `sha256:f309ed756bc5e5f75b64260a95a21d50d848347af8808a259df50c1113fea856`（linux/amd64 `sha256:eb201673…` + linux/arm64），amd64 压缩后约 202 MB；匿名拉取 HTTP 200（公开包，无需登录）；容器冒烟：ping ok、health version 1.0.2 transcode=true、setup/status needsAccount=true、Web 首页 200、ffmpeg 5.1.9。

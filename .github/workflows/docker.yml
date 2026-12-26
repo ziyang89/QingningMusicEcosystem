@@ -22,19 +22,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  image:
-    name: 构建并推送 ghcr.io/ziyang89/qingning-music（amd64 + arm64）
-    runs-on: ubuntu-latest
+  # 双架构各用原生 runner 构建（amd64: ubuntu-latest / arm64: ubuntu-24.04-arm），按 digest 推送，最后合并清单；
+  # 不用 QEMU 模拟，避免 Rust 编译被模拟拖到 30 分钟以上
+  build:
+    name: 构建镜像（${{ matrix.platform }}）
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-
-      - name: 读取服务端版本号
-        id: ver
-        run: |
-          echo "version=$(grep -m1 '^version' server/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
-
-      - name: 设置 QEMU（arm64 构建）
-        uses: docker/setup-qemu-action@v3
 
       - name: 设置 Buildx
         uses: docker/setup-buildx-action@v3
@@ -46,24 +50,29 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 构建并推送（linux/amd64 + linux/arm64）
+      - name: 构建并推送单架构镜像（按 digest）
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/ziyang89/qingning-music:latest
-            ghcr.io/ziyang89/qingning-music:${{ steps.ver.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=ghcr.io/ziyang89/qingning-music,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
 
-      - name: 镜像冒烟测试（amd64 本地构建并运行容器）
+      - name: 导出 digest
+        run: |
+          mkdir -p digests
+          echo "${{ steps.build.outputs.digest }}" > "digests/linux-${{ matrix.arch }}.digest"
+
+      - name: 镜像冒烟测试（仅 amd64，直接运行刚推送的镜像）
+        if: matrix.platform == 'linux/amd64'
         run: |
           set -euo pipefail
-          docker build -t qingning-music:smoke .
+          IMG="ghcr.io/ziyang89/qingning-music@${{ steps.build.outputs.digest }}"
+          docker pull "$IMG"
           mkdir -p smoke-data
-          docker run -d --name qn-smoke -p 58300:58300 -v "$PWD/smoke-data:/data" qingning-music:smoke
+          docker run -d --name qn-smoke -p 58300:58300 -v "$PWD/smoke-data:/data" "$IMG"
           trap 'docker logs qn-smoke 2>&1 | tail -n 40 || true; docker rm -f qn-smoke >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 60); do
             curl -sf http://127.0.0.1:58300/api/v1/ping >/dev/null && break
@@ -74,3 +83,49 @@ jobs:
           echo "setup: $(curl -sf http://127.0.0.1:58300/api/v1/setup/status)"
           curl -sf -o /dev/null -w "web index: HTTP %{http_code}\n" http://127.0.0.1:58300/
           docker exec qn-smoke ffmpeg -version | head -n 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*.digest
+
+  manifest:
+    name: 合并清单并打标签（latest + 服务端版本号）
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: 设置 Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 读取服务端版本号
+        id: ver
+        run: |
+          echo "version=$(grep -m1 '^version' server/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: 合并 amd64 + arm64 清单并推送标签
+        run: |
+          set -euo pipefail
+          ls -l digests
+          IMG=ghcr.io/ziyang89/qingning-music
+          AMD="$(cat digests/linux-amd64.digest)"
+          ARM="$(cat digests/linux-arm64.digest)"
+          docker buildx imagetools create \
+            -t "$IMG:latest" \
+            -t "$IMG:${{ steps.ver.outputs.version }}" \
+            "$IMG@$AMD" "$IMG@$ARM"
+          docker buildx imagetools inspect "$IMG:latest"

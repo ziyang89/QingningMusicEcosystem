@@ -95,7 +95,7 @@ docker build -t qingning-music .
 docker compose up -d        # 或 docker run，见 docker-compose.yml（/data 数据卷、/music 只读音乐目录、58300 + 58309/udp）
 ```
 
-- 推送：`.github/workflows/docker.yml` 在 `main` 改动 `server/`、`web/`、`Dockerfile`、`docker-compose.yml` 或打 `v*` / `server-v*` tag 时自动构建并推送 `ghcr.io/ziyang89/qingning-music:latest` 与 `:<Cargo.toml 版本>`（`linux/amd64` + `linux/arm64`，QEMU + buildx，GHA 层缓存），并在 runner 上跑容器冒烟测试（`/api/v1/ping`、`/api/v1/health`、`/api/v1/setup/status`、Web 首页 200、`ffmpeg -version`）。
+- 推送：`.github/workflows/docker.yml` 在 `main` 改动 `server/`、`web/`、`Dockerfile`、`docker-compose.yml` 或打 `v*` / `server-v*` tag 时自动构建并推送 `ghcr.io/ziyang89/qingning-music:latest` 与 `:<Cargo.toml 版本>`（`linux/amd64` 用 `ubuntu-latest`、`linux/arm64` 用 `ubuntu-24.04-arm` 原生 runner 各建单架构镜像按 digest 推送，再 `imagetools create` 合并清单；GHA 层缓存），并在 runner 上跑容器冒烟测试（`/api/v1/ping`、`/api/v1/health`、`/api/v1/setup/status`、Web 首页 200、`ffmpeg -version`）。
 - `.dockerignore` 只放行 `server/` 与 `web/`（内嵌前端），构建上下文很小。
 - 首次推送后确认 GHCR 包可见性为 **Public**（GitHub → Packages → qingning-music → Package settings → Change visibility），否则匿名 `docker pull` 会 401。
 - 不锁定平台：本地 `docker buildx build --platform linux/amd64,linux/arm64 -t ... --push .` 可同时出双架构镜像。

@@ -137,3 +137,17 @@
 - 本地构建验证：仓库根目录 `docker build -t qingning-music .`，`docker compose up -d`（`docker-compose.yml` 里把音乐目录改成自己的）。
 
 **已构建验证（2026-12-26，run `51950533412`）**：`ghcr.io/ziyang89/qingning-music` 标签 `latest` / `1.0.2`；索引 digest `sha256:f309ed756bc5e5f75b64260a95a21d50d848347af8808a259df50c1113fea856`（linux/amd64 `sha256:eb201673…` + linux/arm64），amd64 压缩后约 202 MB；匿名拉取 HTTP 200（公开包，无需登录）；容器冒烟：ping ok、health version 1.0.2 transcode=true、setup/status needsAccount=true、Web 首页 200、ffmpeg 5.1.9。
+
+## 10. 服务端 1.0.3 / 平板 2.0.3 发布记录（2026-12-27 · Web PWA + 平板歌单管理）
+
+| 项 | 结果 |
+| --- | --- |
+| 服务端 1.0.3 | `QingNingMusic_1.0.3_x86.fpk`，7,447,152 字节（7.1 MiB），sha256 `2de62f8116dfd719b880a2d69c17259c7ffa9f1bb4e34a9a3e072502d8f0e4bc`；Web 端 PWA（`/manifest.webmanifest`、`/sw.js`、`/icons/*`） |
+| Docker 镜像 | `ghcr.io/ziyang89/qingning-music` 标签 `latest` / `1.0.3`（linux/amd64 + linux/arm64，工作流 success） |
+| Android 平板端 2.0.3 | `QingNingMusic-HD-2.0.3-release.apk`，16,140,464 字节（15.4 MiB），sha256 `806c8a2b141548387274141667149c8a900ecb898ebae5256c26592c0e18e58a`；versionCode 17；歌单管理 |
+| 其他端 | Windows 1.0.0 / 手机 2.0.2 / TV·TV 兼容版 2.0.1 / 车机 2.0.1 不变 |
+| versions.json | hd 17 / 2.0.3 / 16,140,464；server 1.0.3 / 7,447,152；其余通道不变 |
+| 验证 | Edge CDP：`getAppManifest` 无错、`getInstallabilityErrors` 为空、SW 缓存 16 项、断网可开登录页；`web_qr_ui.mjs` 37/37；`cargo test` 35+1；平板真机 fa705e3e（真实 NAS 3621 首）：歌单分类 / 新建 / 添加到歌单（含新建并添加）/ 详情 / 播放全部 / 移出 / 删除确认 / 返回键，全通过（测试歌单已清） |
+| 截图 | `docs/screenshots/pad-{playlists,playlist-detail,playlist-picker}.jpg`（真机 1600×1000），README 平板端歌单截图行 |
+| Release | `v2026.12.27`（Latest）「青柠音乐 · 全端合集（2026-12-27 · 1.0.3）」，8 附件（HD 2.0.3 / fpk 1.0.3 + Phone 2.0.2 / TV / TV 兼容版 / Car 2.0.1 + MSI 1.0.0 + versions.json） |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 同步 HD 2.0.3、fpk 1.0.3、versions.json，删除旧 HD 2.0.2 / fpk 1.0.2，sha256 一致 |

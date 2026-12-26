@@ -22,8 +22,8 @@ android {
         applicationId = "com.qingning.carmusic"
         minSdk = 24
         targetSdk = 35
-        versionCode = 51
-        versionName = "2.0.1"
+        versionCode = 52
+        versionName = "2.0.4"
         // 车机横屏，不做多语言；文案全部中文硬编码在 Compose 里
         resourceConfigurations += listOf("zh", "en")
     }

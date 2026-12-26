@@ -152,3 +152,15 @@
 | 截图 | `docs/screenshots/pad-{playlists,playlist-detail,playlist-picker}.jpg`（真机 1600×1000），README 平板端歌单截图行 |
 | Release | `v2026.12.27`（Latest）「青柠音乐 · 全端合集（2026-12-27 · 1.0.3）」，8 附件（HD 2.0.3 / fpk 1.0.3 + Phone 2.0.2 / TV / TV 兼容版 / Car 2.0.1 + MSI 1.0.0 + versions.json） |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 同步 HD 2.0.3、fpk 1.0.3、versions.json，删除旧 HD 2.0.2 / fpk 1.0.2，sha256 一致 |
+
+## 11. 全代码审查修复发布记录（2026-12-27 · 服务端 1.0.4 / Android 统一 2.0.4 / Windows 1.0.1）
+
+| 项 | 结果 |
+| --- | --- |
+| 飞牛服务端 1.0.4 fpk | `QingNingMusic_1.0.4_x86.fpk`，7,467,264 字节（7.1 MiB），sha256 `958ab75d3ba2563740f1417356f3a50b9406a102d40948cda2fa90b2c354d986`；含 13 项审查修复（扫描不完整跳过缺失对账、更新渠道规范化与 SHA-256、Web 歌单改名/排序、流转媒体键语义、PWA 缓存隔离） |
+| Windows 桌面端 1.0.1 | `QingNingMusic-Windows-1.0.1-x64.msi`，5,160,960 字节（4.92 MiB），sha256 `62f4069e42dbb2f6b349f9094314918845a90d7e39e12bc743705144790d74de`；内置 exe FileVersion / ProductVersion 均为 1.0.1；更新检查回退 `versions.json` 时优先条目 `url`，`load_library` 失败保留旧状态，分页移除 60 页上限 |
+| Android 2.0.4 | Phone `QingNingMusic-Phone-2.0.4-release.apk`（17,621,129，code 22，sha256 `da46c86c…bd1f49`）/ HD `QingNingMusic-HD-2.0.4-release.apk`（16,140,470，code 18，sha256 `c4b271f3…3e9f8`）/ TV `QingNingMusic-TV-2.0.4-release.apk`（16,482,895，code 47，sha256 `455fc490…66715`）/ TV 兼容版 `QingNingMusic-TV-2.0.4-legacy-release.apk`（16,504,290，code 44，sha256 `62ffac00…9189c0`）/ Car `QingNingMusic-Car-2.0.4-release.apk`（16,025,889，code 52，sha256 `e5750781…e5ad8a`）；aapt 校验 versionName 均 2.0.4 |
+| versions.json | 各 Android 通道 2.0.4 + 对应 versionCode / sha256 / size；windows 1.0.1 / 10001 / sha256；server 1.0.4 / 7,467,264 |
+| 验证 | 服端 `cargo test` 39+1、`network_test.py` 172、Windows `cargo test` 6、`qn-client` 73 项此前已通过；本次 fpk 内置二进制确认含 `qn-shell-` / `castSetPlaying` / `i-up`；MSI 解包前 exe 版本 1.0.1；真机反馈见 ROADMAP 2026-12-27 审查修复计划 |
+| Release | `v2026.12.27-2`（Latest）「青柠音乐 · 全端合集（2026-12-27 · 1.0.4）」；附件 5 APK 2.0.4 + MSI 1.0.1 + fpk 1.0.4 + `versions.json` |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步全部新附件与 `versions.json`，删除旧版安装包，sha256 逐一校验一致 |

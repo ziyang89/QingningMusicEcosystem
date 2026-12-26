@@ -307,7 +307,7 @@
 
 #### 2026-12-27 全代码审查修复计划
 
-> 基于提交 `cd41a89` 的全仓只读审查，按轻重缓急排序。本轮在本地修改、构建与真机验证，经用户确认后提交推送（未发布新 Release、未同步 NAS）。
+> 基于提交 `cd41a89` 的全仓只读审查，按轻重缓急排序。本轮在本地修改、构建与真机验证，经用户确认后提交推送（提交 `2b83744`、`4e9cbf5`）；2026-12-27 随服务端 1.0.4 / Android 2.0.4 / Windows 1.0.1 发布（Release `v2026.12.27-2`）并同步 NAS。
 **真机验收记录（2026-12-27）**：手机 fe1de91a（2.0.2）、平板 fa705e3e（2.0.3）、HK1 电视（TV 兼容版 2.0.1）安装最新 Release 构建，连本地生态版 dev 服务端（192.168.5.17:58300，8 首测试曲 + mock 小米云 59080）：TV 兼容版登录 / 曲库 / 收藏 / 播放 / 更新检查（已是最新）通过；手机 / 平板更新检查（clients.json 规范通道命中「已是最新版本」）通过；手机单曲循环自然播完退出、手动切歌不误退出、流转 + 1 分钟定时到点停音箱并退出通过；平板歌单新建 → 加 2 首 → 改名 → 上下移（服务端曲序一致）→ 移出 → 删除通过；平板自然播完退出通过；服务端内嵌 Web 新资源（`sw.js` `qn-shell-`、`app.js` `castSetPlaying`、`index.html` `i-up`）确认已随最新二进制生效。测后手机 / 平板 / 电视均切回真实 NAS（donggua 3621 首）。
 
 | 编号 | 优先级 | 审查发现 | 影响 / 位置 | 处理计划 | 验收标准 | 状态 |
@@ -324,7 +324,7 @@
 | P2-5 | P2 | PWA 清理缓存可能波及非自有缓存 | `web/sw.js` | 统一 `CACHE_PREFIX = 'qn-shell-'`，activate 只删该前缀下的旧缓存；离线兜底只查自有缓存 | 非自有 Cache Storage 数据保留 | ✅ 本地实现与语法校验通过 |
 | P3-1 | P3 | 各端更新渠道来源不统一 | 更新检查链路 | 服务端统一规范平台 / 渠道（`phone/pad/car/tv/windows` + `release/legacy`，兼容 `hd` / `tvlegacy` 参数与旧 `clients.json` 键）；Android 五端按规范名询问并优先用服务端 / `versions.json` 的下载地址、提供 `sha256` 时校验包；Windows 回退时优先用条目 `url`；`make_versions_json.py` 为 APK 补 `sha256` | 渠道 / 版本 / 下载链接一致 | ✅ 本地实现与测试通过（`update.rs` 单测 + `network_test.py` 172 项 + Windows `cargo test` 6 项 + Android 五端 Release 构建） |
 | P3-2 | P3 | main 与 tag 同时推送可能重复触发构建 | `.github/workflows/ci.yml`、`docker.yml` | `ci.yml` 触发去掉 tag 并加 concurrency；飞牛 fpk 打包拆到 `fnos.yml`（`server-v*` tag / 手动触发）；`docker.yml` 去掉 `v*` / `server-v*` tag 触发（随 `main` 路径变更构建，保留 `workflow_dispatch`） | 单次发布只构建一次 | ✅ 本地实现（YAML 人工核对；待下次推送验证实际运行） |
-| P3-3 | P3 | TV 兼容版及部分文档与实际行为不一致 | 文档 | 同步 README / USER_GUIDE / API / DEVELOPMENT / RELEASE_CHECKLIST / CHANGELOG：TV 兼容版迁移生态接口、更新渠道规范化与 SHA-256、平板与 Web 歌单改名/排序、定时关闭新行为、CI/fnos/Docker 触发变化 | 文档与当前代码行为一致 | ✅ 本地完成（未发版条目标注「未发布 / 待下次发版」） |
+| P3-3 | P3 | TV 兼容版及部分文档与实际行为不一致 | 文档 | 同步 README / USER_GUIDE / API / DEVELOPMENT / RELEASE_CHECKLIST / CHANGELOG：TV 兼容版迁移生态接口、更新渠道规范化与 SHA-256、平板与 Web 歌单改名/排序、定时关闭新行为、CI/fnos/Docker 触发变化 | 文档与当前代码行为一致 | ✅ 已完成并随 1.0.4 / 2.0.4 发布 |
 
 - 体验优化与 bug 修复：按用户反馈滚动进 backlog；各端大库性能、歌词 / 封面补全、小爱流转稳定性。
 - 可选项：Windows 英文版 MSI；Kotlin `ui-core` 渐进抽取；跨语言一致性测试向量；NAS `clients.json` 自动同步。

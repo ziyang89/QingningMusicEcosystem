@@ -164,6 +164,13 @@ h2 { font-size: clamp(44px, 4.7vw, 68px); line-height: 1.28; letter-spacing: -.0
 .closing { text-align: center; padding: 110px 0 124px; isolation: isolate; }
 .closing::before { content: ''; position: absolute; z-index: -1; inset: 0; background: radial-gradient(ellipse at 50% 100%, #e51b3e17, transparent 70%); pointer-events: none; }
 .closing h2 { font-size: clamp(50px, 6.1vw, 88px); line-height: 1.22; letter-spacing: -.02em; margin: 24px 0 36px; }
+.support { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 48px; border-top: 1px solid var(--rule); padding: 64px 0; }
+.support .kicker { margin: 0 0 12px; }
+.support h2 { font-size: clamp(28px, 3.2vw, 42px); line-height: 1.25; letter-spacing: -.01em; margin: 0 0 14px; }
+.support p { margin: 0; color: var(--muted); font-size: 14px; max-width: 520px; }
+.support-qr { margin: 0; display: grid; justify-items: center; gap: 10px; }
+.support-qr img { display: block; width: 168px; height: 168px; padding: 10px; border-radius: 16px; background: #fff; box-shadow: 0 10px 40px #0006; }
+.support-qr figcaption { font-size: 11px; color: var(--muted); letter-spacing: .08em; }
 .footer { display: flex; justify-content: space-between; gap: 18px; padding: 24px 0 32px; border-top: 1px solid var(--rule); font-size: 10px; color: var(--muted); }
 .screenshot-preview { display: block; width: 100%; border: 0; padding: 0; background: transparent; text-align: inherit; cursor: zoom-in; }
 .lightbox { display: none; position: fixed; inset: 0; z-index: 50; place-items: center; padding: 40px; background: #05070bf5; backdrop-filter: blur(12px); }
@@ -263,6 +270,8 @@ h2 { font-size: clamp(44px, 4.7vw, 68px); line-height: 1.28; letter-spacing: -.0
   .closing { padding: 74px 0 86px; }
   .closing h2 { font-size: clamp(39px, 8.5vw, 64px); line-height: 1.3; letter-spacing: 0; }
   .footer { flex-direction: column; gap: 8px; }
+  .support { grid-template-columns: 1fr; gap: 24px; padding: 44px 0; }
+  .support-qr { justify-items: start; }
   .motion-ready [data-reveal] { transform: translateY(18px); transition-duration: .65s; }
 }
 @media(prefers-reduced-motion: reduce) {

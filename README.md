@@ -5,14 +5,15 @@
 [![Windows](https://img.shields.io/badge/Windows-1.0.0-0078D6)](../../releases/latest)
 [![Android](https://img.shields.io/badge/Android-2.0.2-3DDC84)](../../releases/latest)
 [![fnOS](https://img.shields.io/badge/fnOS-fpk-00A6ED)](../../releases/latest)
+[![Docker](https://img.shields.io/badge/ghcr.io-qingning--music-2496ED?logo=docker&logoColor=white)](https://github.com/ziyang89/QingningMusicEcosystem/pkgs/container/qingning-music)
 
 > **青柠音乐生态版**是「青柠音乐」的独立演进分支：把自建音乐库做成**一个服务端 + 多端客户端**的完整生态。
-> 服务端（Rust）负责曲库扫描与管理、歌词/封面/头像在线补全、转码、多账号权限、扫码登录与小爱音箱流转；Web 端内置于服务端；
+> 服务端（Rust）负责曲库扫描与管理、歌词/封面/头像在线补全、转码、多账号权限、扫码登录与小爱音箱流转，支持**飞牛 fnOS 应用包**或 **Docker 镜像**一键部署；Web 端内置于服务端；
 > 另有 **Windows 桌面端**（Rust + Tauri 2）、**Android 手机端 / 平板端 / TV 端 / 车机端 / 老电视兼容版**（Kotlin + Compose，共享 `qn-client` 与 `qn-qr-ui`）。
 >
-> 与原来的「青柠音乐」（连接飞牛 NAS 的本地播放器客户端，仓库 [`ziyang89/QingningMusic`](https://github.com/ziyang89/QingningMusic)）区分：本仓库是**独立服务端 + 生态版客户端**，不共用版本号与发布包。
+> 与原来的「青柠音乐」（连接飞牛 NAS 的本地播放器客户端，仓库 [`ziyang89/QingningMusic`](https://github.com/ziyang89/QingningMusic)，**已停止功能更新、仅修复重大 Bug**）区分：本仓库是**独立服务端 + 生态版客户端**，不共用版本号与发布包。
 
-**最新下载：** [Releases 最新版本（全端合集）](../../releases/latest) · [Windows 安装包](../../releases/latest/download/QingNingMusic-Windows-1.0.0-x64.msi) · [飞牛服务端 fpk](../../releases/latest/download/QingNingMusic_1.0.2_x86.fpk) · [手机端 APK](../../releases/latest/download/QingNingMusic-Phone-2.0.2-release.apk)
+**最新下载：** [Releases 最新版本（全端合集）](../../releases/latest) · [Windows 安装包](../../releases/latest/download/QingNingMusic-Windows-1.0.0-x64.msi) · [飞牛服务端 fpk](../../releases/latest/download/QingNingMusic_1.0.2_x86.fpk) · [手机端 APK](../../releases/latest/download/QingNingMusic-Phone-2.0.2-release.apk) · [Docker 镜像](https://github.com/ziyang89/QingningMusicEcosystem/pkgs/container/qingning-music)
 
 ---
 
@@ -44,7 +45,7 @@
 | --- | --- | --- | --- |
 | ![手机首页](docs/screenshots/phone-home.jpg) | ![手机播放页](docs/screenshots/phone-player.jpg) | ![手机歌词](docs/screenshots/phone-lyrics.jpg) | ![手机我的](docs/screenshots/phone-mine.jpg) |
 
-*手机端（2.0.2）：三 tab 布局 + 每日推荐轮播卡与最近添加；黑胶唱片机播放页（歌词 / 音质 / 定时关闭）；全屏滚动歌词页；我的页（账号、曲库、播放与缓存、应用更新、扫一扫）*
+*手机端（2.0.2）：三 tab 布局 + 每日推荐轮播卡与最近添加；黑胶唱片机播放页（歌词 / 格式 / 定时关闭 / 收藏 / 流转）；全屏滚动歌词页；我的页（账号、曲库、播放与缓存、应用更新、扫一扫）*
 
 | 平板端 · 首页（双栏） | 平板端 · 播放页 | 平板端 · 设置 |
 | --- | --- | --- |
@@ -147,7 +148,7 @@
 ### Windows 安装步骤
 
 1. 从 [Releases](../../releases/latest) 下载 `QingNingMusic-Windows-1.0.0-x64.msi`（4.92 MiB，SHA-256 见 Release 说明）。
-2. 双击运行 MSI，按**中文安装向导**选择安装目录并完成安装（应用名称、开始菜单与桌面快捷方式均为「青柠音乐」；安装目录默认为 `C:/Program Files\青柠音乐`，可执行文件为 `QingNingMusic.exe`）。
+2. 双击运行 MSI，按**中文安装向导**选择安装目录并完成安装（应用名称、开始菜单与桌面快捷方式均为「青柠音乐」；安装目录默认为 `C:\Program Files\青柠音乐`，可执行文件为 `QingNingMusic.exe`）。
 3. 首次启动：输入服务端地址（如 `http://192.168.5.6:58300`，同一局域网可点「扫描局域网」自动发现），使用账号密码登录，或点「手机扫码」用已登录的手机端扫码确认。
 4. 安装完成后，可在「设置 → 应用更新」检查新版本并一键下载安装；在「设置 → 启动与桌面」开启开机自动启动。
 5. 点击右上角关闭或按 Alt+F4 会隐藏到右下角托盘继续播放；真正退出请右键托盘图标 →「退出青柠音乐」。
@@ -191,7 +192,7 @@ docker run -d --name qingning-music --restart unless-stopped \
 1. 下载对应 APK（手机 / 平板 / TV / TV 兼容版 / 车机），在系统设置中允许「安装未知来源应用」后安装。
 2. 打开应用：可手动输入服务端地址（如 `http://192.168.5.6:58300`）或使用「扫描局域网服务器」自动发现；输入账号密码登录。
 3. 已登录的手机端可在「我的」右上角「扫一扫」扫描网页 / TV / 平板 / 车机 / Windows 端登录页的二维码，确认后完成授权登录。
-4. 应用内「我的 → 关于 → 应用更新」可检查并下载安装新版本（读取 Release 的 `versions.json`）。
+4. 应用内「我的 → 关于 → 应用更新」可检查并下载安装新版本（先询问已连接服务端的 `/api/v1/client/version`，失败再读取 Release 的 `versions.json`）。
 
 ---
 
@@ -209,7 +210,7 @@ docker run -d --name qingning-music --restart unless-stopped \
 | 参数 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `--bind` | `QN_BIND` | `[::]:58300` | 监听地址（双栈；Windows 下分别监听 IPv4/IPv6） |
-| `--data-dir` | `QN_DATA_DIR` | `./data` | 数据目录：`qingning.db`、`covers/`、`lyrics/`、`cast_cache/`、`server_id`、`net.json`、`xiaomi*.json` |
+| `--data-dir` | `QN_DATA_DIR` | `./data` | 数据目录：`qingning.db`、`covers/`、`lyrics/`、`cast_cache/`、`server_id`、`net.json`、`setup.json`（首次引导进度）、`xiaomi*.json`、`cert.pem` / `key.pem`（HTTPS） |
 | `--music-dirs` | `QN_MUSIC_DIRS` | 空 | 音乐目录，逗号分隔（只读访问，不改文件） |
 | `--admin-user` | `QN_ADMIN_USER` | `admin` | 首次启动创建的管理员用户名 |
 | `--admin-password` | `QN_ADMIN_PASSWORD` | 不设置 | 首次启动管理员密码（已有用户时不覆盖）。不设置时**不自动建号**，首次打开 Web 端按引导设置管理员账号密码（飞牛包 1.0.2 起不再内置默认密码）；显式提供则直接建号并跳过引导 |
@@ -230,8 +231,9 @@ docker run -d --name qingning-music --restart unless-stopped \
 ```
 ├─ server/                 Rust 服务端（单二进制 qingning-music）
 │  └─ src/                 main / config / db / models / auth / library / cover / online / tidy
-│                          api / social / qrlogin / error / state / network / netbind / tls / xiaomi / pinyin
+│                          api / social / qrlogin / setup / update / error / state / network / netbind / tls / xiaomi / pinyin
 ├─ Dockerfile             服务端 Docker 镜像（多阶段构建，内置 ffmpeg）；docker-compose.yml 为编排示例
+├─ .github/workflows/     ci.yml（测试）/ docker.yml（镜像构建推送）/ pages.yml（介绍页部署）
 ├─ clients/windows/        Windows 桌面端（Rust 核心 + Tauri 2 / WebView2）
 │  ├─ src-tauri/           Rust 核心：api / core / player / audio / lyrics / models / session / taskbar / media / syswin
 │  ├─ web/                 前端：index.html / style.css / app.js / lyrics.html / lyrics.css / lyrics.js
@@ -251,18 +253,22 @@ docker run -d --name qingning-music --restart unless-stopped \
 ## 测试
 
 ```bash
-# 服务端（Rust 单测 + Python 回归，CI 自动执行）
-cd server && cargo test --locked
+# 服务端（Rust 单测 + Python 回归，CI 自动执行；以下均在仓库根目录执行）
+(cd server && cargo test --locked)
 python scripts/network_test.py --bin server/target/release/qingning-music
-python scripts/accounts_test.py --bin server/target/release/qingning-music
+python scripts/accounts_test.py
 python scripts/social_test.py --bin server/target/release/qingning-music
 python scripts/qrlogin_test.py --bin server/target/release/qingning-music
+python scripts/external_access_test.py --bin server/target/release/qingning-music
 
 # Windows 客户端（CI 自动执行）
-cd clients/windows/src-tauri && cargo test --locked
+(cd clients/windows/src-tauri && cargo test --locked)
 ```
 
-GitHub Actions（`.github/workflows/ci.yml`）：服务端测试与回归、`qn-client` JVM 单测、Windows 客户端测试、飞牛 fpk 构建（tag / 手动触发）。
+GitHub Actions：
+- `ci.yml`：服务端测试与回归、`qn-client` JVM 单测、Windows 客户端测试、飞牛 fpk 构建（tag / 手动触发）。
+- `docker.yml`：改动 `server/`、`web/`、`Dockerfile` 等或打 tag 时，构建并推送双架构镜像 `ghcr.io/ziyang89/qingning-music`（`latest` + 服务端版本号），并在 runner 上跑容器冒烟测试。
+- `pages.yml`：推送 `promo/` 时自动部署产品介绍页（GitHub Pages）。
 
 ---
 

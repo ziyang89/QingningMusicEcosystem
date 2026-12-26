@@ -85,6 +85,7 @@ const revealGroups = [
   ['.trust-grid > div:first-child', 0],
   ['.trust-facts > div', 70],
   ['.closing > *', 80],
+  ['.support > *', 80],
 ];
 
 if ('IntersectionObserver' in window) {

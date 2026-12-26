@@ -92,28 +92,6 @@
 
 ---
 
-## 宣传图（飞牛应用中心「应用介绍」，8 张 1920×1080）
-
-| 01 · 装进自己的 NAS | 02 · 无损直放，弱网也流畅 |
-| --- | --- |
-| ![promo-01](docs/store/promo-01.jpg) | ![promo-02](docs/store/promo-02.jpg) |
-
-| 03 · 每首歌都有歌词和封面 | 04 · 一块曲库，六端同听 |
-| --- | --- |
-| ![promo-03](docs/store/promo-03.jpg) | ![promo-04](docs/store/promo-04.jpg) |
-
-| 05 · 扫码即登，不用记密码 | 06 · 一键流转小爱音箱 |
-| --- | --- |
-| ![promo-05](docs/store/promo-05.jpg) | ![promo-06](docs/store/promo-06.jpg) |
-
-| 07 · Windows 桌面端，体验一样完整 | 08 · 数据都在自己 NAS |
-| --- | --- |
-| ![promo-07](docs/store/promo-07.jpg) | ![promo-08](docs/store/promo-08.jpg) |
-
-*飞牛应用中心「青柠音乐」详情页「应用介绍」用图：深色主题 + 大标题卖点 + 真实界面截图；完整文案与说明见 [`docs/store/README.md`](docs/store/README.md)，打包下载 `QingNingMusic-promo-1920x1080.zip`。*
-
----
-
 ## 功能特性
 
 ### Windows 桌面端（`clients/windows/`，Rust 核心 + Tauri 2 / WebView2）
@@ -163,7 +141,6 @@
 | Android TV 兼容版 | **2.0.1** | `QingNingMusic-TV-2.0.1-legacy-release.apk` | Android 5/6 老电视；15.5 MiB |
 | Android 车机端 | **2.0.1** | `QingNingMusic-Car-2.0.1-release.apk` | 车载 Android；15.3 MiB |
 | 版本清单 | — | `versions.json` | 客户端应用内更新检查数据源（各通道 `versionCode / versionName / asset / size`，windows 另有 `sha256`，含 `server` 条目） |
-| 宣传图 | — | `QingNingMusic-promo-1920x1080.zip` | 飞牛应用中心「应用介绍」用 8 张 1920×1080 宣传图（同 [`docs/store/`](docs/store/README.md)） |
 
 ### Windows 安装步骤
 
@@ -238,7 +215,7 @@
 ├─ web/                    Web 端（index.html / style.css / app.js / qrcode.js（登录二维码，MIT） + fonts/ 自托管字体）
 ├─ scripts/                开发与回归脚本（dev-run / build-fnos / smoke_test / accounts_test / network_test 等）
 ├─ fnos/                   飞牛 fnOS 应用包工程（qingningmusic/ + README.md 部署与更新记录）
-├─ docs/                   API.md / NETWORK.md / USER_GUIDE.md / DEVELOPMENT.md / CHANGELOG.md / RELEASE_CHECKLIST.md / ROADMAP.md / screenshots/ / store/（应用中心文案与 8 张宣传图）
+├─ docs/                   API.md / NETWORK.md / USER_GUIDE.md / DEVELOPMENT.md / CHANGELOG.md / RELEASE_CHECKLIST.md / ROADMAP.md / screenshots/
 ├─ promo/                  产品介绍页（GitHub Pages：https://ziyang89.github.io/QingningMusicEcosystem/）
 └─ LICENSE                 CC BY-SA 4.0（官方全文）
 ```
@@ -271,7 +248,6 @@ GitHub Actions（`.github/workflows/ci.yml`）：服务端测试与回归、`qn-
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)：开发与发布文档（构建、测试、发布流程）
 - [`docs/CHANGELOG.md`](docs/CHANGELOG.md)：API 与版本变更记录
 - [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md)：1.0.0 发布矩阵与回滚预案
-- [`docs/store/README.md`](docs/store/README.md)：飞牛应用中心上架素材（应用介绍文案 + 8 张 1920×1080 宣传图）
 - [`promo/`](promo/)：产品介绍页源码（GitHub Pages：<https://ziyang89.github.io/QingningMusicEcosystem/>）
 - [`docs/ROADMAP.md`](docs/ROADMAP.md)：多端路线图与实施计划
 - [`clients/windows/README.md`](clients/windows/README.md)：Windows 客户端构建与功能说明

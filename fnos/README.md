@@ -33,7 +33,7 @@
 
   装好后在应用中心「青柠音乐 → 应用设置 → 可访问文件」授权音乐文件夹，打开应用点「扫描曲库」即可。
 
-- **宣传图**：8 张 1920×1080（`docs/store/promo-01.jpg` … `promo-08.jpg`，清单与说明见 [`docs/store/README.md`](../docs/store/README.md)）；按应用中心「应用介绍」卡片风格制作（深色底 + 大标题卖点 + 真实界面截图），源文件 `design/make_promo.py`。
+- **宣传图**：8 张 1920×1080，仅用于飞牛应用中心「应用介绍」上传（按应用中心卡片风格制作：深色底 + 大标题卖点 + 真实界面截图），不随仓库分发；源文件 `design/make_promo.py` / `design/promo/`。
 
 ## 目录
 
@@ -98,7 +98,7 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 - **正式版 1.0.0**（服务端 0.3.13 → 1.0.0）：与 0.3.13 完全兼容，升级保留曲库、账号、收藏、歌单与播放数据。
 - **Web 端新增「设置 → 客户端下载」卡片**（位于「关于」之前）：6 个客户端磁贴（Windows 桌面端 / Android 手机 / 平板 / TV / TV 兼容版（带「Android 5/6 老电视」标签）/ 车机）+ 底部「飞牛 NAS 服务端 fpk」胶囊 + 「全部版本与更新说明」链接；整块磁贴为超链接，链接始终指向最新 Release，发新版无需改页面。
 - **新增公开接口 `GET /api/v1/client/downloads`**（卡片数据源）与 `GET /api/v1/client/version` 扩展：`clients.json` 缺失 / 无该平台时自动从 GitHub Release `versions.json` 推导条目（`QN_VERSIONS_FALLBACK=off` 可关闭），响应新增 `asset / size / sha256 / source`。
-- **应用中心展示更新**：显示名改为「青柠音乐」，`desc` 改为 5 条卖点介绍，新增 8 张 1920×1080 宣传图（`docs/store/`）。
+- **应用中心展示更新**：显示名改为「青柠音乐」，`desc` 改为 5 条卖点介绍，新增 8 张 1920×1080 宣传图（仅用于应用中心上传，不随仓库分发）。
 - 其他：`versions.json` 生成脚本增加各通道 `size` 与 `server` 条目；文档新增用户手册、开发文档、变更记录、发布检查单。
 
 ### 0.3.13 更新记录（2026-12-23 深夜）

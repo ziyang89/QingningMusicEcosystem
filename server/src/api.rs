@@ -239,11 +239,25 @@ async fn client_downloads(State(st): State<AppState>) -> AppResult<Response> {
     Ok(no_store(
         ok(json!({
             "releaseUrl": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest",
+            "siteUrl": SITE_URL,
+            "backupUrl": backup_download_url(),
             "items": items,
             "server": server,
         }))
         .into_response(),
     ))
+}
+
+/// 项目介绍页（GitHub Pages 宣传站，1.0.1 起 Web 端「设置 → 关于」展示）
+pub(crate) const SITE_URL: &str = "https://ziyang89.github.io/QingningMusicEcosystem/";
+
+/// 备用下载地址（百度网盘分享，1.0.1 起 Web 端「客户端下载」卡片展示）。
+/// 可用环境变量 `QN_BACKUP_URL` 覆盖；设为空串则前端不显示该链接。
+fn backup_download_url() -> String {
+    match std::env::var("QN_BACKUP_URL") {
+        Ok(v) => v.trim().to_string(),
+        Err(_) => "https://pan.baidu.com/s/5EntiWanq04YJPX-UEcZxBA?".to_string(),
+    }
 }
 
 /// 极小响应体的探针接口（无需登录）：客户端用它测往返时延、并核对返回的 serverId 是否是同一台服务端

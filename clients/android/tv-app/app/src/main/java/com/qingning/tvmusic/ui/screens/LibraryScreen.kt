@@ -32,7 +32,6 @@ import com.qingning.tvmusic.ui.TvPillButton
 import com.qingning.tvmusic.ui.TvTrackRow
 import com.qingning.tvmusic.ui.TvViewModel
 import com.qingning.tvmusic.ui.theme.FnColor
-import com.qingning.tvmusic.ui.theme.FnShape
 import com.qingning.tvmusic.ui.tvInteractive
 import kotlinx.coroutines.delay
 

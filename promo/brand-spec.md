@@ -3,7 +3,7 @@
 ## Identity assets
 
 - Logo: `assets/qingning-logo.png` (user supplied)
-- Product screenshots: `assets/home.jpg`, `assets/player.jpg`, `assets/settings.jpg`, `assets/pad-home.jpg`, `assets/tv-home.jpg`, `assets/phone-home.jpg`, `assets/phone-player.jpg`, `assets/car-driving.jpg`, `assets/lyrics.jpg`
+- Product screenshots: `assets/home.jpg`, `assets/player.jpg`, `assets/settings.jpg`, `assets/pad-home.jpg`, `assets/tv-home.jpg`, `assets/phone-home.jpg`, `assets/phone-player.jpg`, `assets/car-driving.jpg`, `assets/lyrics.jpg`, `assets/web-downloads.jpg`
 
 ## Editorial system
 

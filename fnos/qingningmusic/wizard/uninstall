@@ -1,0 +1,37 @@
+[
+  {
+    "stepTitle": "卸载青柠音乐",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "卸载会移除应用本体。应用数据默认保留，重新安装后账号、收藏、歌单、曲库索引与播放记录都能接着用。你在应用设置里授权的音乐目录（原始歌曲文件）无论选哪项都不会被删除。"
+      },
+      {
+        "type": "radio",
+        "field": "wizard_clean_data",
+        "label": "应用数据",
+        "initValue": "keep",
+        "options": [
+          {
+            "label": "保留数据（推荐）",
+            "value": "keep"
+          },
+          {
+            "label": "删除全部数据",
+            "value": "clean"
+          }
+        ],
+        "rules": [
+          {
+            "required": true,
+            "message": "请选择卸载时如何处理应用数据"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "保留：账号与密码、收藏 / 歌单 / 播放历史、曲库索引、封面与歌词缓存、小爱音箱绑定、HTTPS 证书都会留下。删除：以上全部清除（数据共享目录 qingningmusic 与运行日志 / 临时文件），重装后需要重新登录并重扫曲库；音乐目录里的原始文件不受影响。"
+      }
+    ]
+  }
+]

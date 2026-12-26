@@ -89,3 +89,16 @@
 | Release | `v2026.12.25-2`（Latest）：「青柠音乐 · 全端合集（2026-12-25 · 1.0.0）」，附件 7 个安装包 + `versions.json` + `QingNingMusic-promo-1920x1080.zip` |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步新附件与 `versions.json`，清理旧包，sha256 逐一校验一致 |
 | 应用中心素材 | 显示名「青柠音乐」；`manifest.desc` 5 条卖点；8 张 1920×1080 宣传图 `docs/store/promo-01..08.jpg`（zip 1,549,219 字节） |
+
+## 6. 1.0.1 发布记录（2026-12-26）
+
+| 项 | 结果 |
+| --- | --- |
+| 飞牛服务端 1.0.1 fpk | `QingNingMusic_1.0.1_x86.fpk`，7,262,307 字节（6.9 MiB），sha256 `a136985616cd3d49fed4d829c771ec5174aeb40129551937b0b52b21bdc4f4e8`；含卸载向导（保留数据 / 删除全部数据）、Web 备用下载与项目介绍链接 |
+| Windows 桌面端 | 仍为 1.0.0（源码仅删死代码，无功能变化，MSI 沿用 `f9a2cac7…`） |
+| Android 2.0.1 | `QingNingMusic-Phone-2.0.1-release.apk`（17,588,359）/ `QingNingMusic-HD-2.0.1-release.apk`（16,074,927）/ `QingNingMusic-TV-2.0.1-release.apk`（16,482,899）/ `QingNingMusic-TV-2.0.1-legacy-release.apk`（16,221,622）/ `QingNingMusic-Car-2.0.1-release.apk`（16,025,886）；aapt 校验 versionCode 20 / 15 / 46 / 43 / 51，versionName 均 2.0.1 |
+| versions.json | server 1.0.1 / size 7,262,307；Android 各通道 2.0.1；windows 1.0.0 / 10000 |
+| 测试 | 服务端 Rust 34 + 1；`network_test` 144；Android 五端 `compileReleaseKotlin` 通过、`qn-client` 单测通过；Windows `cargo test` 3 通过 |
+| Release | `v2026.12.26`（Latest）：「青柠音乐 · 全端合集（2026-12-26 · 1.0.1）」，附件 7 个安装包 + `versions.json` |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步新附件与 `versions.json`，清理旧包，sha256 校验一致 |
+| 宣传站 | `promo/` 修订随同提交推送，GitHub Pages 自动部署 |

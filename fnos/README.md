@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `1.0.0`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `1.0.1`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -79,6 +79,13 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 用 `admin / qingning1234` 登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 1.0.1 更新记录（2026-12-26）
+
+- **卸载提醒（新增）**：`wizard/uninstall` 在卸载时弹向导，可选择「保留数据（推荐）」或「删除全部数据」；`cmd/uninstall_init` 先停服务，`cmd/uninstall_callback` 仅在选「删除全部数据」时清理应用自有目录（数据共享目录 `qingningmusic`、`TRIM_PKGVAR`、`TRIM_PKGTMP`、`TRIM_PKGETC`，删除前校验目录名），**授权音乐目录里的原始文件任何选项都不动**。
+- **Web 端**：「设置 → 客户端下载」卡片底部新增「备用下载 · 百度网盘」链接（`/api/v1/client/downloads` 的 `backupUrl`，`QN_BACKUP_URL` 可覆盖）；「设置 → 关于」新增「项目介绍」链接（`ziyang89.github.io/QingningMusicEcosystem`，`siteUrl`）。
+- 与 1.0.0 完全兼容，升级保留全部数据。
+- 产物 `dist/QingNingMusic_1.0.1_x86.fpk`（7,262,307 字节，sha256 `a1369856…c4f4e8`），随 Release `v2026.12.26` 发布。
 
 ### 1.0.0 更新记录（2026-12-25）
 

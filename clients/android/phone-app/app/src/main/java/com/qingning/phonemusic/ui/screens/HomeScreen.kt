@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,11 +51,9 @@ import com.qingning.phonemusic.data.OnlineAssets
 import com.qingning.phonemusic.data.model.Track
 import com.qingning.phonemusic.ui.PhoneViewModel
 import com.qingning.phonemusic.ui.components.AlbumArt
-import com.qingning.phonemusic.ui.components.Glass
 import com.qingning.phonemusic.ui.components.GlassIcon
 import com.qingning.phonemusic.ui.components.PhoneSectionTitle
 import com.qingning.phonemusic.ui.components.PhoneTrackRow
-import com.qingning.phonemusic.ui.components.formatTime
 import com.qingning.phonemusic.ui.theme.FnColor
 import com.qingning.phonemusic.ui.theme.FnShape
 import kotlinx.coroutines.delay

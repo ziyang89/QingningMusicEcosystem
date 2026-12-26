@@ -5,6 +5,13 @@
 
 ## 服务端（`server/` / 内置 Web 端）
 
+### 1.0.1（2026-12-26 发布）
+
+- `GET /api/v1/client/downloads` 响应新增 `backupUrl`（备用下载，默认百度网盘分享链接，环境变量 `QN_BACKUP_URL` 可覆盖，空串则不显示）与 `siteUrl`（项目介绍页 `https://ziyang89.github.io/QingningMusicEcosystem/`）。
+- Web 端「设置 → 客户端下载」卡片底部新增「备用下载 · 百度网盘」链接；「设置 → 关于」新增「项目介绍」链接。
+- 飞牛 fnOS 应用 1.0.1：新增卸载向导（可选「保留数据（推荐）」/「删除全部数据」），`cmd/uninstall_init` 停服务、`cmd/uninstall_callback` 按选择清理应用自有目录（数据共享目录 `qingningmusic`、`TRIM_PKGVAR`、`TRIM_PKGTMP`、`TRIM_PKGETC`，不动授权音乐目录）。
+- 与 1.0.0 完全兼容，无破坏性变更。
+
 ### 1.0.0（2026-12-25 发布）
 
 - `GET /api/v1/client/version`：
@@ -67,8 +74,10 @@
 
 | 版本 | 端 | 变更 |
 | --- | --- | --- |
+| 2.0.1 | Android 各端（手机 / 平板 / TV / TV 兼容版 / 车机） | 移除「音效」功能（手机 / 平板 / 车机：删除 `SoundEffects` / `FxAudioProcessor` 与播放页音效胶囊、音效面板、Equalizer 图标）；手机 / 平板播放页新增「定时关闭」（收藏图标左侧：播完当前歌曲 / 15 / 30 / 60 分钟，到点自动暂停）；清理各端未使用 import；versionCode phone 20 / pad 15 / tv 46 / tvLegacy 43 / car 51 |
 | 2.0.0 | Android 各端（手机 / 平板 / TV / TV 兼容版 / 车机） | 更新检查改为「先问已连接服务端 `/api/v1/client/version` → 失败再竞速 GitHub / gh-proxy」；其余功能与 1.1.8 / 1.0.12 / 1.8.4 / 1.7.4 / 0.9.33 一致 |
 | 1.0.0 | Windows | 更新检查改为真正的服务端优先（带服务端返回的 SHA-256，失败才回退 GitHub `versions.json`）；其余与 0.1.2 一致 |
+| 1.0.0 | Windows | （1.0.1 未重新打包，仍为 1.0.0；源码仅清理死代码 `is_lossless` / `destroy_icons`，无功能变化） |
 | 0.1.2 | Windows | 修复全屏播放页偶发整页上移（`.player` 改 `overflow:clip` + 关闭时复位滚动） |
 | 0.1.1 | Windows | 自动更新 / 单实例 / 开机自启 / 全局媒体键 + SMTC / 曲库多选 / 队列拖拽；中文安装包与中文安装界面；固定 UpgradeCode |
 | 0.1.0 | Windows | 首个 Windows 桌面端（无边框布局、黑胶播放页、小爱流转、托盘 / 任务栏缩略图、精简模式、桌面歌词） |

@@ -34,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.qingning.hdmusic.data.model.Track
 import com.qingning.hdmusic.ui.HdViewModel
 import com.qingning.hdmusic.ui.components.AlbumArt
 import com.qingning.hdmusic.ui.components.FavoriteIcon

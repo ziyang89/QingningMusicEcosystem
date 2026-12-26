@@ -82,7 +82,7 @@ fun SettingsScreen(vm: CarViewModel) {
                 title = "清除缓存",
                 subtitle = "音频 ${formatBytes(cache.second)} · 封面/歌词 ${formatBytes(assets.second)} · 不动登录与播放记录",
             ) {
-                // 只清 filesDir 下可再生的音频/封面/歌词缓存：登录态、播放记录、音效设置都不动
+                // 只清 filesDir 下可再生的音频/封面/歌词缓存：登录态、播放记录、播放模式都不动
                 FnChip(
                     if (vm.clearingCache) "清除中…" else "清除",
                     tone = ChipTone.Neutral,

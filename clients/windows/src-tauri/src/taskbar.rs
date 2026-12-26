@@ -24,7 +24,7 @@ use windows::Win32::UI::Shell::{
     THBF_ENABLED, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBN_CLICKED,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, DestroyIcon, RegisterWindowMessageW, HICON, ICONINFO, WM_COMMAND, WM_HOTKEY,
+    CreateIconIndirect, RegisterWindowMessageW, HICON, ICONINFO, WM_COMMAND, WM_HOTKEY,
     WM_DWMSENDICONICLIVEPREVIEWBITMAP, WM_DWMSENDICONICTHUMBNAIL,
 };
 
@@ -410,19 +410,5 @@ pub fn set_playing(playing: bool) {
     let raw = HWND_RAW.load(Ordering::Relaxed);
     if raw != 0 {
         unsafe { taskbar_update(HWND(raw as *mut core::ffi::c_void)) };
-    }
-}
-
-/// 进程退出时无需手动释放图标（系统回收）；如需热更新可在此重建
-#[allow(dead_code)]
-pub fn destroy_icons() {
-    if let Some(icons) = ICONS.get() {
-        unsafe {
-            for h in [icons.prev, icons.play, icons.pause, icons.next] {
-                if !h.is_invalid() {
-                    let _ = DestroyIcon(h);
-                }
-            }
-        }
     }
 }

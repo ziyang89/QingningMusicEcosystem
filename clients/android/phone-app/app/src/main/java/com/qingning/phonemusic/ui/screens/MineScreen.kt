@@ -1,8 +1,6 @@
 package com.qingning.phonemusic.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,8 +42,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.qingning.phonemusic.R
 import com.qingning.phonemusic.data.AudioCache
 import com.qingning.phonemusic.data.LibraryRepository
@@ -54,7 +50,6 @@ import com.qingning.phonemusic.data.model.LinkState
 import com.qingning.phonemusic.ui.PhoneViewModel
 import com.qingning.phonemusic.ui.components.ChipTone
 import com.qingning.phonemusic.ui.components.FnChip
-import com.qingning.phonemusic.ui.components.Glass
 import com.qingning.phonemusic.ui.components.GlassIcon
 import com.qingning.phonemusic.ui.components.GlassPanel
 import com.qingning.phonemusic.ui.components.PhoneChangePasswordDialog

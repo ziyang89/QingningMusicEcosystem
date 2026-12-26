@@ -1,5 +1,69 @@
 #!/bin/bash
+# 卸载清理：按用户在卸载向导里的选择决定是否连数据一起删
+# ------------------------------------------------------------------
+# 选择来自 wizard/uninstall 的 wizard_clean_data：
+#   clean  → 删除应用数据（账号、收藏 / 歌单 / 播放历史、曲库索引、封面与歌词缓存、小爱绑定、HTTPS 证书、日志）
+#   keep   → 全部保留，重装后接着用（默认）
+#
+# 安全边界：
+#   ① 只碰应用自有目录：data-share（qingningmusic）、TRIM_PKGVAR（com.qingning.music）、TRIM_PKGTMP、TRIM_PKGETC；
+#   ② 删除前校验目录名必须是本应用名或数据共享名，避免变量异常时误删上层目录；
+#   ③ 用 glob + 逐个 rm 清空内容而不是删掉目录本身（目录留给系统回收）；
+#   ④ 用户授权音乐目录里的原始文件一律不动。
 
-### This script is called after the user uninstalls the application.
+LOG="${TRIM_TEMP_LOGFILE:-}"
+say() {
+  echo "[uninstall] $*"
+  [ -n "$LOG" ] && echo "[uninstall] $*" >>"$LOG" 2>/dev/null
+  return 0
+}
 
+APP="${TRIM_APPNAME:-com.qingning.music}"
+SHARE="qingningmusic"
+CHOICE="$(printf '%s' "${wizard_clean_data:-keep}" | tr 'A-Z' 'a-z')"
+
+say "数据选项：${CHOICE}"
+if [ "$CHOICE" != "clean" ]; then
+  say "已保留应用数据：账号、收藏 / 歌单 / 播放历史、曲库索引、封面与歌词缓存都还在"
+  exit 0
+fi
+
+safe_name() {
+  local b
+  b="$(basename "$1")"
+  [ "$b" = "$APP" ] || [ "$b" = "$SHARE" ]
+}
+
+clean_dir() {
+  local d="$1"
+  if [ -z "$d" ]; then return 0; fi
+  if [ ! -d "$d" ]; then return 0; fi
+  if ! safe_name "$d"; then
+    say "跳过：$d 不是本应用目录（目录名应为 $APP 或 $SHARE）"
+    return 0
+  fi
+  say "清理 $d"
+  local p
+  for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    rm -rf "$p" 2>/dev/null || say "删除失败：$p"
+  done
+  return 0
+}
+
+# data-share：可能配置了多个（冒号分隔），逐个校验目录名后清理
+if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
+  old_ifs="$IFS"
+  IFS=':'
+  for d in ${TRIM_DATA_SHARE_PATHS}; do
+    clean_dir "$d"
+  done
+  IFS="$old_ifs"
+fi
+
+clean_dir "${TRIM_PKGVAR}"
+clean_dir "${TRIM_PKGTMP}"
+clean_dir "${TRIM_PKGETC}"
+
+say "应用数据已删除；授权音乐目录中的原始文件未做任何改动"
 exit 0

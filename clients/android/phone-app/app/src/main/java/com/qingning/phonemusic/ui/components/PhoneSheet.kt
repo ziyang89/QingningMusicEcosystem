@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,7 +29,7 @@ import com.qingning.phonemusic.ui.theme.FnMotion
 import com.qingning.phonemusic.ui.theme.FnShape
 
 /**
- * 手机端底部弹层外壳（队列 / 流转 / 歌曲信息 / 音效 共用）：
+ * 手机端底部弹层外壳（队列 / 流转 / 歌曲信息 / 定时关闭 共用）：
  * 遮罩淡入 + 圆角玻璃卡片从底部滑入，四角圆角做成悬浮卡片（根布局已让出系统栏）。
  */
 @Composable

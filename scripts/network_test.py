@@ -200,6 +200,8 @@ def fallback_tests(bin_path, base_port):
         sv = dd.get("server") or {}
         check("downloads server 条目取 versions.json 的 server（fpk 1.0.0 + 大小）", sv.get("version") == "1.0.0" and sv.get("size") == 7192518 and sv.get("url", "").endswith("/releases/latest/download/QingNingMusic_1.0.0_x86.fpk"), str(sv))
         check("downloads releaseUrl 指向 releases/latest", (dd.get("releaseUrl") or "").endswith("/releases/latest"), str(dd.get("releaseUrl")))
+        check("downloads siteUrl 指向项目介绍页", dd.get("siteUrl") == "https://ziyang89.github.io/QingningMusicEcosystem/", str(dd.get("siteUrl")))
+        check("downloads backupUrl 为百度网盘备用下载", dd.get("backupUrl") == "https://pan.baidu.com/s/5EntiWanq04YJPX-UEcZxBA?", str(dd.get("backupUrl")))
 
         # clients.json 始终优先
         cpath = os.path.join(data_dir, "clients.json")

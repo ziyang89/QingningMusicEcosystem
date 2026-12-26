@@ -4448,12 +4448,17 @@
         + '<svg aria-hidden="true"><use href="#i-server"/></svg><span>' + esc(sv.name || '飞牛 NAS 服务端') + '</span>'
         + '<span class="ver">' + esc(sv.hint || 'fpk') + (sv.version ? ' · v' + esc(sv.version) : '') + (sSize ? ' · ' + esc(sSize) : '') + '</span></a>'
       : '';
+    const backupUrl = typeof d.backupUrl === 'string' ? d.backupUrl.trim() : '';
+    const backupLink = backupUrl
+      ? '<a class="dl-link" href="' + esc(backupUrl) + '" target="_blank" rel="noopener noreferrer" title="备用下载（百度网盘）">'
+        + '<svg aria-hidden="true"><use href="#i-cloud"/></svg><span>备用下载 · 百度网盘</span><svg aria-hidden="true"><use href="#i-ext"/></svg></a>'
+      : '';
     const ghLink = '<a class="dl-link dl-link--gh" href="' + esc(relUrl) + '" target="_blank" rel="noopener noreferrer" title="打开 GitHub Releases 查看全部版本与更新说明">'
       + '<svg aria-hidden="true"><use href="#i-tag"/></svg><span>全部版本与更新说明</span><svg aria-hidden="true"><use href="#i-ext"/></svg></a>';
     return '<section class="set-card" aria-labelledby="setHDownload">'
       + '<div class="set-h"><h2 id="setHDownload">客户端下载</h2><span class="s">在手机、平板、电视、车机与 Windows 上使用青柠音乐</span></div>'
       + (tiles ? '<div class="dl-grid">' + tiles + '</div>' : '<p class="dl-empty">暂时无法获取客户端下载信息，请检查网络后刷新页面。</p>')
-      + '<div class="dl-foot"><div class="dl-links">' + serverLink + ghLink + '</div>'
+      + '<div class="dl-foot"><div class="dl-links">' + serverLink + backupLink + ghLink + '</div>'
       + '<span class="dl-note"><svg aria-hidden="true"><use href="#i-check"/></svg>链接始终指向最新版本</span></div>'
       + '</section>';
   }
@@ -4495,6 +4500,7 @@
       + kv('服务端', health ? ('青柠音乐服务端 ' + health.version) : '未连接')
       + kv('接口', '/api/v1')
       + kv('转码', health && health.transcode ? '已启用（服务端 ffmpeg）' : '未启用')
+      + '<div class="set-row"><span class="set-k">项目介绍</span><span class="set-v"><a class="set-link" href="' + esc((dlD && dlD.siteUrl) || 'https://ziyang89.github.io/QingningMusicEcosystem/') + '" target="_blank" rel="noopener noreferrer" title="打开青柠音乐项目介绍页">ziyang89.github.io/QingningMusicEcosystem<svg aria-hidden="true"><use href="#i-ext"/></svg></a></span></div>'
       + kv('字体', 'Poppins · JetBrains Mono（SIL OFL 1.1）')
       + '</div></section>'
 

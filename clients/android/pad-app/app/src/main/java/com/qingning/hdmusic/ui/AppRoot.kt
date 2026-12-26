@@ -27,9 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -56,7 +54,6 @@ import com.qingning.hdmusic.ui.screens.SearchScreen
 import com.qingning.hdmusic.ui.screens.SettingsScreen
 import com.qingning.hdmusic.ui.theme.Dim
 import com.qingning.hdmusic.ui.theme.FnMotion
-import kotlinx.coroutines.delay
 
 /**
  * 平板壳层，照 QQ 音乐摆：

@@ -34,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.qingning.carmusic.data.model.Track
 import com.qingning.carmusic.ui.CarViewModel
 import com.qingning.carmusic.ui.components.AlbumArt
 import com.qingning.carmusic.ui.components.FavoriteIcon

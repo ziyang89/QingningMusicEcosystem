@@ -125,6 +125,31 @@ class PhoneViewModel : ViewModel() {
     var playMode by mutableStateOf(PlayMode.ListLoop)
         private set
 
+
+    /** 定时关闭：截止时间戳（0 = 未开启）；[sleepAfterTrack] = 播完当前歌曲后暂停 */
+    var sleepUntilMs by mutableStateOf(0L)
+        private set
+
+    /** 定时关闭：选中的分钟数（面板高亮用；0 = 非定时模式） */
+    var sleepPresetMin by mutableStateOf(0)
+        private set
+
+    /** 定时关闭：播完当前歌曲后暂停（记下开启时那首的 id，切歌即触发） */
+    var sleepAfterTrack by mutableStateOf(false)
+        private set
+
+    /** 定时关闭：剩余分钟数（轮询里更新，面板实时显示） */
+    var sleepRemainMin by mutableStateOf(0)
+        private set
+
+    /** 定时关闭是否生效中（任一模式） */
+    val sleepTimerOn: Boolean get() = sleepUntilMs > 0L || sleepAfterTrack
+
+    private var sleepTrackId: String? = null
+
+    /** 定时关闭「播完当前歌曲」：上一次轮询到的进度，用来识别单曲循环重播 */
+    private var sleepLastPos = 0L
+
     /** 落盘用（Toast 提示与读写模式偏好），connect / restoreSession 时拿到 */
     private var appContext: Context? = null
 
@@ -559,6 +584,79 @@ class PhoneViewModel : ViewModel() {
         if (PlaybackBridge.ready) PlaybackBridge.toggle()
     }
 
+    // ---- 定时关闭（播放页收藏图标左侧的定时图标 → 底部面板） ----
+
+    /** 定时关闭：N 分钟后暂停播放（minutes ≤ 0 取消） */
+    fun setSleepTimer(minutes: Int) {
+        sleepAfterTrack = false
+        sleepTrackId = null
+        if (minutes <= 0) {
+            resetSleepState()
+            return
+        }
+        sleepUntilMs = System.currentTimeMillis() + minutes * 60_000L
+        sleepPresetMin = minutes
+        sleepRemainMin = minutes
+        appContext?.let { Toast.makeText(it, "将在 $minutes 分钟后暂停播放", Toast.LENGTH_SHORT).show() }
+    }
+
+    /** 定时关闭：播完当前歌曲后暂停播放 */
+    fun setSleepAfterCurrent() {
+        sleepUntilMs = 0L
+        sleepPresetMin = 0
+        sleepRemainMin = 0
+        sleepAfterTrack = true
+        sleepTrackId = queue.getOrNull(index)?.id
+        sleepLastPos = positionMs
+        appContext?.let { Toast.makeText(it, "将在当前歌曲播完后暂停播放", Toast.LENGTH_SHORT).show() }
+    }
+
+    /** 定时关闭：取消 */
+    fun cancelSleepTimer() {
+        val wasOn = sleepTimerOn
+        resetSleepState()
+        if (wasOn) appContext?.let { Toast.makeText(it, "已取消定时关闭", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun resetSleepState() {
+        sleepUntilMs = 0L
+        sleepPresetMin = 0
+        sleepRemainMin = 0
+        sleepAfterTrack = false
+        sleepTrackId = null
+        sleepLastPos = 0L
+    }
+
+    /** 轮询里调用：到点 / 当前歌曲播完 → 暂停并复位 */
+    private fun checkSleepTimer() {
+        if (sleepUntilMs > 0L) {
+            val left = sleepUntilMs - System.currentTimeMillis()
+            if (left <= 0L) {
+                resetSleepState()
+                pauseForSleep()
+            } else {
+                sleepRemainMin = ((left + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+            }
+            return
+        }
+        if (sleepAfterTrack) {
+            val cur = queue.getOrNull(index)?.id
+            // 切到下一首（索引变了）或单曲循环重播（进度从末尾跳回开头）都算「当前这首播完」
+            val restarted = sleepLastPos > 10_000L && positionMs + 2_000L < sleepLastPos
+            if (cur != sleepTrackId || restarted) {
+                resetSleepState()
+                pauseForSleep()
+            } else {
+                sleepLastPos = positionMs
+            }
+        }
+    }
+
+    private fun pauseForSleep() {
+        appContext?.let { Toast.makeText(it, "定时关闭已生效，已暂停播放", Toast.LENGTH_SHORT).show() }
+        if (playing) toggle()
+    }
+
     /**
      * 计算下一首/上一首在队列里的下标：
      * 随机播放走 ExoPlayer 的 shuffle 顺序（与自动续播同一份乱序）；
@@ -806,6 +904,7 @@ class PhoneViewModel : ViewModel() {
                         PlaybackBridge.mediaIndex,
                     )
                 }
+                checkSleepTimer()
                 if (appInForeground) {
                     // 暂停时没必要 300ms 拉一次（省跨进程调用与 CPU）；播放中保持 300ms 让进度条跟手
                     delay(if (playing) 300L else 700L)
@@ -1661,7 +1760,7 @@ class PhoneViewModel : ViewModel() {
 
     /**
      * 连接 / 续连的共同前置：读播放模式（顺带拿到 appContext）与播放记录。
-     * 曲库会话、音频缓存、在线资源、音效已经在 FnPhoneApp.onCreate 里 init 过，这里不再重复。
+     * 曲库会话、音频缓存、在线资源已经在 FnPhoneApp.onCreate 里 init 过，这里不再重复。
      */
     private fun prepare(context: Context) {
         loadPlayMode(context)
@@ -1849,7 +1948,7 @@ class PhoneViewModel : ViewModel() {
 
     /**
      * 设置页「清除缓存」：音频缓存 + 歌词/封面缓存全清。
-     * 只动 filesDir 下这三类可再生的缓存 —— 登录态、播放记录、音效与播放模式都不碰。
+     * 只动 filesDir 下这三类可再生的缓存 —— 登录态、播放记录与播放模式都不碰。
      * 正在放的这首即使是从本地缓存读的也不受影响（播放器已持有句柄），
      * 下次装队列会自然回退到在线流，随后按需重新下载。
      */
@@ -1883,6 +1982,7 @@ class PhoneViewModel : ViewModel() {
     }
 
     fun disconnect() {
+        resetSleepState()
         if (castOn) {
             // 断开连接顺手取消推送、释放音箱占用
             viewModelScope.launch { runCatching { LibraryRepository.castStop() } }

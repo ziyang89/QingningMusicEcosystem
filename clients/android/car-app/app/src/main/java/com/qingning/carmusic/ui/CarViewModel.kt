@@ -829,7 +829,7 @@ class CarViewModel : ViewModel() {
 
     /**
      * 连接 / 续连的共同前置：读播放模式（顺带拿到 appContext）与播放记录。
-     * 曲库会话、音频缓存、在线资源、音效已经在 FnCarApp.onCreate 里 init 过，这里不再重复。
+     * 曲库会话、音频缓存、在线资源已经在 FnCarApp.onCreate 里 init 过，这里不再重复。
      */
     private fun prepare(context: Context) {
         loadPlayMode(context)
@@ -1031,7 +1031,7 @@ class CarViewModel : ViewModel() {
 
     /**
      * 设置页「清除缓存」：音频缓存 + 歌词/封面缓存全清。
-     * 只动 filesDir 下这三类可再生的缓存 —— 登录态、播放记录、音效与播放模式都不碰。
+     * 只动 filesDir 下这三类可再生的缓存 —— 登录态、播放记录与播放模式都不碰。
      * 正在放的这首即使是从本地缓存读的也不受影响（播放器已持有句柄），
      * 下次装队列会自然回退到在线流，随后按需重新下载。
      */

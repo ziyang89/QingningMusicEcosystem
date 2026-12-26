@@ -223,14 +223,6 @@ fn direct_ext(track: &Track) -> String {
     }
 }
 
-fn is_lossless(codec: &str, format: &str) -> bool {
-    let c = if codec.trim().is_empty() { format.trim() } else { codec.trim() };
-    matches!(
-        c.to_lowercase().as_str(),
-        "flac" | "wav" | "alac" | "ape" | "dsd" | "dsf" | "dff" | "wavpack" | "aiff" | "pcm" | "m4a"
-    ) || c.to_lowercase().contains("dsd")
-}
-
 fn qr_svg(payload: &str) -> String {
     let Ok(code) = qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::M) else {
         return String::new();
@@ -1280,11 +1272,6 @@ pub fn _palette_hash(s: &str) -> i32 {
         h = h.wrapping_mul(31).wrapping_add(b as u32);
     }
     (h % 8) as i32
-}
-
-#[allow(dead_code)]
-fn _keep_lossless(codec: &str, format: &str) -> bool {
-    is_lossless(codec, format)
 }
 
 // ---------------------------------------------------------------- 更新检查辅助

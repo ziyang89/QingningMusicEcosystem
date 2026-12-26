@@ -1,6 +1,6 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-25 · 适用版本：服务端 1.0.0 / Windows 1.0.0 / Android 2.0.0 起（1.0.0 已发布）
+> 更新：2026-12-26 · 适用版本：服务端 1.0.1 / Windows 1.0.0 / Android 2.0.1 起（1.0.1 已发布）
 > 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态：
 > 先让现成的 TV / 平板 / 车机三端连上新服务端并功能对齐，再用 **Rust 核心 + Kotlin 界面**重做三端，
 > 最后补齐手机端与 Windows 端。
@@ -308,6 +308,13 @@
 - 体验优化与 bug 修复：按用户反馈滚动进 backlog；各端大库性能、歌词 / 封面补全、小爱流转稳定性。
 - 可选项：Windows 英文版 MSI；Kotlin `ui-core` 渐进抽取；跨语言一致性测试向量；NAS `clients.json` 自动同步。
 - 架构评估：若新增非 Android 平台或跨端逻辑漂移明显，再评估抽 Rust `qn-core`。
+- **2026-12-26 迭代（1.0.1）**：
+  - 飞牛应用 1.0.1：`wizard/uninstall` 卸载向导（保留数据（推荐）/ 删除全部数据）+ `cmd/uninstall_init`（停服务）+ `cmd/uninstall_callback`（按选择清理应用自有目录，校验目录名，不动授权音乐目录）；服务端 1.0.1；`/api/v1/client/downloads` 增 `backupUrl`（百度网盘备用下载，`QN_BACKUP_URL` 可覆盖）与 `siteUrl`；Web「客户端下载」卡片底部新增「备用下载 · 百度网盘」，「关于」新增「项目介绍」链接。
+  - Android（手机 / 平板 / 车机）移除「音效」功能：删除 `SoundEffects.kt` / `FxAudioProcessor.kt`、PlaybackService 的 `setAudioProcessors` 与 renderer 工厂、播放页音效胶囊与音效面板、`Equalizer` 图标及相关注释/未用 import。
+  - 手机 / 平板播放页新增「定时关闭」：图标仅放播放页收藏图标左侧（手机在胶囊行、平板在顶栏）；面板选项「播完当前歌曲 / 15 / 30 / 60 分钟 / 关闭定时」，轮询里检查到点或切歌（含单曲循环重播）→ 自动暂停并复位，断开连接时复位；开启中图标为品牌红、面板显示剩余分钟。
+  - 代码冗余清理：Android 五端 + qn-client/qn-qr-ui 移除 124 个未使用 import；Web 移除 2 个未使用 sprite 图标（`i-tape`/`i-copy`）与 6 个未使用 CSS 类；Windows 删除死代码 `is_lossless`/`_keep_lossless` 与 `destroy_icons`。
+  - 宣传站 `promo/`（GitHub Pages）修订：品牌名统一「青柠音乐」（title/meta/页头/页脚）；修正「收藏和播放进度在每个场景继续」→「收藏和播放记录」；示例歌手「黄渤志」→「黄明志」；FEATURES 改为 2×2 四卡（无损直放/桌面歌词/小爱流转/客户端下载，新增 `assets/web-downloads.jpg`，文案含定时关闭与网盘备用下载）；hero 终端串与流转节点补平板 / TV 兼容版 / 飞牛 fnOS 应用；步骤 01 补飞牛应用中心一键安装；页脚改「青柠音乐 · ziyang89/QingningMusicEcosystem」；补 `og:` / `twitter:` 分享元标签。
+  - **发布（2026-12-26）**：Release `v2026.12.26`（Latest）：服务端 1.0.1（fpk 7,262,307B sha256 `a1369856…`）、Android 2.0.1（Phone 17,588,359 / HD 16,074,927 / TV 16,482,899 / TV-legacy 16,221,622 / Car 16,025,886；versionCode 20/15/46/43/51）、Windows 1.0.0 沿用、`versions.json`（server 1.0.1、各端 2.0.1）；NAS 已同步并清理旧包；宣传站随 push 自动部署。
 
 ---
 
@@ -355,3 +362,5 @@
 11. ✅ **M6 进度（2026-12-25）**：6.1 更新统一完成（服务端 `client/version` GitHub `versions.json` 兜底 + `asset/sha256/source` 字段；Windows 真正服务端优先并使用服务端 sha256；Android 五端 AppUpdater 服务端优先 → GitHub/gh-proxy 竞速回落；`network_test` 131 项 / Rust 33+1 / Windows 3 项全过）；6.2 跨端一致性审计完成（接口一致、功能差异入用户手册对照表、错误文案统一、多服务端切换 UI 列 M7 backlog）；6.3 文档完成（`USER_GUIDE.md` / `DEVELOPMENT.md` / `CHANGELOG.md` / `RELEASE_CHECKLIST.md`）；6.4 1.0.0 发布矩阵与回滚预案已就绪，等用户指令发布。
 12. ✅ **Web 设置页「客户端下载」卡片（2026-12-25 晚）**：按用户选定方案 A 实现（`web/index.html` 新图标 sprite + `web/style.css` `.dl-*` + `web/app.js` `downloadsCardHtml` / `loadSettings` 并行取 `/api/v1/client/downloads`）；服务端新增 `GET /api/v1/client/downloads`（`api.rs::client_downloads`、`client_entry` 抽取复用、`update.rs` 支持 `size` 与 `server` 条目）；`tools/make_versions_json.py` 增加 `size`/`server`；`network_test.py` 142 项通过；设计稿 `design/web-settings-downloads.html`。未提交未发布（等用户指令）。
 13. ✅ **1.0.0 发布（2026-12-25 晚）**：服务端 1.0.0 / Windows 1.0.0 / Android 五端 2.0.0 构建并发布 Release `v2026.12.25-2`（7 个安装包 + `versions.json` + 宣传图合集），NAS 已同步；飞牛应用显示名改为「青柠音乐」并重写卖点介绍；新增 8 张 1920×1080 宣传图（`docs/store/`）；`docs/store/README.md` 记录应用中心上架文案与宣传图清单。
+14. ✅ **1.0.1 迭代（2026-12-26）**：飞牛应用 1.0.1 重新打包（卸载提醒向导 + 数据保留/删除选择；Web 客户端下载「备用下载 · 百度网盘」、关于「项目介绍」链接；`backupUrl`/`siteUrl` 接口字段）；手机/平板播放页新增定时关闭；手机/平板/车机移除音效功能与图标；全仓代码冗余清理（124 未使用 import、2 个未用图标、6 个未用 CSS 类、2 处 Windows 死代码）。
+15. ✅ **1.0.1 发布 + 宣传站修订（2026-12-26）**：Android 五端 2.0.1 打包（定时关闭 / 去音效 / import 清理），与 fpk 1.0.1、versions.json 一起发布 Release `v2026.12.26` 并同步 NAS；宣传站 `promo/` 按审查意见全部修订（品牌名、事实、错字、新卖点、og 标签、新截图）。

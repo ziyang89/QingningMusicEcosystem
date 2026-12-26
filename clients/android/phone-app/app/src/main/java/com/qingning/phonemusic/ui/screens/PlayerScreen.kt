@@ -21,13 +21,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,9 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingning.phonemusic.data.LibraryRepository
-import com.qingning.phonemusic.playback.FxPreset
 import com.qingning.phonemusic.playback.PlayMode
-import com.qingning.phonemusic.playback.SoundEffects
 import com.qingning.phonemusic.ui.PhoneViewModel
 import com.qingning.phonemusic.ui.components.AmbientBackground
 import com.qingning.phonemusic.ui.components.CastChip
@@ -75,14 +73,14 @@ import kotlin.math.roundToInt
 
 /**
  * 手机端全屏播放页（竖屏）：黑胶封面（银白唱臂随进度摆动）→ 歌名/歌手（上移）→ 4.5 行歌词预览
- * → 选项胶囊（格式 / 音效 / 收藏 / 流转）→ 进度条 → 播放控制；两个底部弹层：音效、歌曲信息。
+ * → 选项胶囊（格式 / 定时关闭 / 收藏 / 流转）→ 进度条 → 播放控制；两个底部弹层：定时关闭、歌曲信息。
  * 点封面或歌词进入沉浸歌词页；点流转胶囊打开小爱流转底部弹层。
  */
 @Composable
 fun PlayerScreen(vm: PhoneViewModel, seed: Color = Color(0xFF3A2430)) {
     val track = vm.current
     var showInfo by remember { mutableStateOf(false) }
-    var showFx by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
 
     AmbientBackground(seed, Modifier.fillMaxSize()) {
         Box(
@@ -140,8 +138,8 @@ fun PlayerScreen(vm: PhoneViewModel, seed: Color = Color(0xFF3A2430)) {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    // 收藏已移到下方音效胶囊旁；右上角只留歌曲信息
-                    GlassIcon(onClick = { showFx = false; showInfo = true }, size = 40.dp) {
+                    // 右上角只留歌曲信息（收藏与定时关闭在下方胶囊行）
+                    GlassIcon(onClick = { showInfo = true }, size = 40.dp) {
                         Icon(
                             Icons.Rounded.MoreHoriz,
                             "歌曲信息",
@@ -225,7 +223,7 @@ fun PlayerScreen(vm: PhoneViewModel, seed: Color = Color(0xFF3A2430)) {
 
                 Spacer(Modifier.height(4.dp))
 
-                // 选项胶囊行：格式 / 音效 / 收藏 / 流转到小爱（只图标）——整行居中
+                // 选项胶囊行：格式 / 定时关闭 / 收藏 / 流转到小爱（只图标）——整行居中
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -239,21 +237,26 @@ fun PlayerScreen(vm: PhoneViewModel, seed: Color = Color(0xFF3A2430)) {
                             modifier = Modifier.padding(horizontal = 11.dp),
                         )
                     }
+                    // 定时关闭：仅播放页、收藏图标左边；开启中图标为品牌红
                     GlassPill(Modifier.height(30.dp), strong = false) {
-                        val fxOn = SoundEffects.preset != FxPreset.Off
-                        Text(
-                            if (fxOn) "音效 · ${SoundEffects.preset.label}" else "音效",
-                            fontSize = 11.sp,
-                            color = if (fxOn) FnColor.Mint else FnColor.Fg2,
-                            modifier = Modifier
+                        Box(
+                            Modifier
                                 .clickable(interactionSource = null, indication = null) {
                                     showInfo = false
-                                    showFx = !showFx
+                                    showSleep = !showSleep
                                 }
-                                .padding(horizontal = 11.dp),
-                        )
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Timer,
+                                if (vm.sleepTimerOn) "定时关闭（已开启）" else "定时关闭",
+                                tint = if (vm.sleepTimerOn) FnColor.Brand else FnColor.Fg2,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
-                    // 收藏：从右上角移到音效旁（心形胶囊，已收藏为品牌红）
+                    // 收藏：心形胶囊，已收藏为品牌红
                     GlassPill(Modifier.height(30.dp), strong = false) {
                         val fav = vm.isFavorite(track.id)
                         Box(
@@ -279,27 +282,59 @@ fun PlayerScreen(vm: PhoneViewModel, seed: Color = Color(0xFF3A2430)) {
                 Spacer(Modifier.height(8.dp))
             }
 
-            // 音效面板
-            PhoneSheet(visible = showFx, onDismiss = { showFx = false }) {
+            // 定时关闭面板
+            PhoneSheet(visible = showSleep, onDismiss = { showSleep = false }) {
                 SheetHandle()
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Equalizer, null, tint = FnColor.Fg2, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Timer, null, tint = FnColor.Fg2, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("播放音效", fontSize = 16.sp, fontWeight = FontWeight.W700, color = FnColor.Fg)
+                    Text("定时关闭", fontSize = 16.sp, fontWeight = FontWeight.W700, color = FnColor.Fg)
                     Spacer(Modifier.weight(1f))
-                    Text("内置 DSP 音效 · 立即生效", fontSize = 11.sp, color = FnColor.Fg3)
+                    Text(
+                        when {
+                            vm.sleepAfterTrack -> "播完当前歌曲后暂停"
+                            vm.sleepUntilMs > 0L -> "已开启 · 剩余 ${vm.sleepRemainMin} 分钟"
+                            else -> "未开启"
+                        },
+                        fontSize = 11.sp,
+                        color = if (vm.sleepTimerOn) FnColor.Mint else FnColor.Fg3,
+                    )
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FxPreset.values().forEach { p ->
+                    FnChip(
+                        "播完当前歌曲",
+                        height = 36.dp,
+                        fontSize = 13.sp,
+                        tone = if (vm.sleepAfterTrack) ChipTone.Brand else ChipTone.Neutral,
+                        onClick = { vm.setSleepAfterCurrent() },
+                    )
+                    listOf(15, 30).forEach { m ->
                         FnChip(
-                            p.label,
+                            "$m 分钟",
                             height = 36.dp,
                             fontSize = 13.sp,
-                            tone = if (SoundEffects.preset == p) ChipTone.Brand else ChipTone.Neutral,
-                            onClick = { SoundEffects.select(p) },
+                            tone = if (vm.sleepUntilMs > 0L && vm.sleepPresetMin == m) ChipTone.Brand else ChipTone.Neutral,
+                            onClick = { vm.setSleepTimer(m) },
                         )
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FnChip(
+                        "60 分钟",
+                        height = 36.dp,
+                        fontSize = 13.sp,
+                        tone = if (vm.sleepUntilMs > 0L && vm.sleepPresetMin == 60) ChipTone.Brand else ChipTone.Neutral,
+                        onClick = { vm.setSleepTimer(60) },
+                    )
+                    FnChip(
+                        "关闭定时",
+                        height = 36.dp,
+                        fontSize = 13.sp,
+                        tone = ChipTone.Neutral,
+                        onClick = { vm.cancelSleepTimer() },
+                    )
                 }
                 Spacer(Modifier.height(4.dp))
             }

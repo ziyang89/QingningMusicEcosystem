@@ -13,7 +13,6 @@ import com.qingning.phonemusic.data.AudioCache
 import com.qingning.phonemusic.data.LibraryRepository
 import com.qingning.phonemusic.data.Net
 import com.qingning.phonemusic.data.OnlineAssets
-import com.qingning.phonemusic.playback.SoundEffects
 import com.qingning.phonemusic.update.AppUpdater
 
 class FnPhoneApp : Application() {
@@ -36,7 +35,6 @@ class FnPhoneApp : Application() {
                 },
             )
         }
-        SoundEffects.init(this)
         // 封面走同一个自签容忍的 client，否则服务端的 https 封面会全部加载失败。
         // 内存：封面没有透明通道，RGB_565 比默认 ARGB_8888 少占一半位图内存；
         // 位图缓存从默认「堆的 25%」压到 8%，平板上不会因为一堆封面把进程撑大/被系统杀掉。

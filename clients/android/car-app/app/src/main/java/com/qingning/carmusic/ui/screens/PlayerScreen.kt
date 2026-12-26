@@ -8,9 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
@@ -47,16 +44,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.qingning.carmusic.playback.FxPreset
 import com.qingning.carmusic.playback.PlayMode
-import com.qingning.carmusic.playback.SoundEffects
 import com.qingning.carmusic.ui.CarViewModel
 import com.qingning.carmusic.ui.components.AlbumArt
 import com.qingning.carmusic.ui.components.AmbientBackground
-import com.qingning.carmusic.ui.components.ChipTone
 import com.qingning.carmusic.ui.components.ClockReserve
 import com.qingning.carmusic.ui.components.FavoriteIcon
-import com.qingning.carmusic.ui.components.FnChip
 import com.qingning.carmusic.ui.components.Glass
 import com.qingning.carmusic.ui.components.GlassGhost
 import com.qingning.carmusic.ui.components.GlassIcon
@@ -81,15 +74,13 @@ import kotlin.math.roundToInt
  * 进度条、传输键全部水平居中；右半屏只放大封面做展示。
  * 不要左对齐 —— QQ 这一页的视觉重心就是那条竖着的轴线，一左对齐就散了。
  *
- * 两个浮层：
+ * 一个浮层：
  *  - 右上「…」→ 右侧 1/3 歌曲信息面板（封面 / 歌名 / 歌手 / 格式 / 码率 / 采样率 / 位深 / 声道 / 文件大小 / 时长）
- *  - 「音效」胶囊 → 底部音效面板（关闭 / 流行 / 摇滚 / 人声 / 低音增强，真实系统均衡器）
  */
 @Composable
 fun PlayerScreen(vm: CarViewModel, seed: Color = Color(0xFF3A2430)) {
     val track = vm.current
     var showInfo by remember { mutableStateOf(false) }
-    var showFx by remember { mutableStateOf(false) }
 
     // 覆盖层必须自带不透明底：只压一层半透明黑会让下面的音乐库透上来，顶栏和标题打架
     AmbientBackground(seed, Modifier.fillMaxSize()) {
@@ -166,7 +157,7 @@ fun PlayerScreen(vm: CarViewModel, seed: Color = Color(0xFF3A2430)) {
                             FavoriteIcon(fav, if (fav) FnColor.Brand else FnColor.Fg, if (compact) 21.dp else 25.dp)
                         }
                         Spacer(Modifier.width(10.dp))
-                        GlassIcon(onClick = { showFx = false; showInfo = true }, size = barIcon) {
+                        GlassIcon(onClick = { showInfo = true }, size = barIcon) {
                             Icon(Icons.Rounded.MoreHoriz, "歌曲信息", tint = FnColor.Fg, modifier = Modifier.size(if (compact) 21.dp else 25.dp))
                         }
 
@@ -247,7 +238,7 @@ fun PlayerScreen(vm: CarViewModel, seed: Color = Color(0xFF3A2430)) {
 
                                 Spacer(Modifier.weight(0.22f))
 
-                                // 选项胶囊行：格式 / 音效（可点，开面板） / 下一首入口
+                                // 选项胶囊行：格式 / 下一首入口
                                 Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)) {
                                     GlassPill(Modifier.height(pillHeight), strong = false) {
                                         Text(
@@ -256,24 +247,6 @@ fun PlayerScreen(vm: CarViewModel, seed: Color = Color(0xFF3A2430)) {
                                             color = FnColor.Fg2,
                                             modifier = Modifier.padding(horizontal = pillPad),
                                         )
-                                    }
-                                    GlassPill(Modifier.height(pillHeight), strong = false) {
-                                        val fxOn = SoundEffects.preset != FxPreset.Off
-                                        Row(
-                                            Modifier
-                                                .clickable(interactionSource = null, indication = null) {
-                                                    showInfo = false
-                                                    showFx = !showFx
-                                                }
-                                                .padding(horizontal = pillPad),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                if (fxOn) "音效 · ${SoundEffects.preset.label}" else "音效",
-                                                fontSize = pillFont,
-                                                color = if (fxOn) FnColor.Mint else FnColor.Fg2,
-                                            )
-                                        }
                                     }
                                     GlassPill(Modifier.height(pillHeight), strong = false) {
                                         Row(
@@ -329,52 +302,6 @@ fun PlayerScreen(vm: CarViewModel, seed: Color = Color(0xFF3A2430)) {
                         }
                     }
                 }
-
-            // ---------- 音效面板：遮罩 + 底部浮层 ----------
-            AnimatedVisibility(visible = showFx, enter = fadeIn(tween(220)), exit = fadeOut(tween(180))) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.34f))
-                        .clickable(interactionSource = null, indication = null) { showFx = false }
-                )
-            }
-            AnimatedVisibility(
-                visible = showFx,
-                enter = fadeIn(tween(180)) + slideInVertically(spring(dampingRatio = 0.80f, stiffness = 380f)) { it / 3 },
-                exit = fadeOut(tween(140)) + slideOutVertically(tween(200, easing = FnMotion.EaseEmphasizedIn)) { it / 3 },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 138.dp),
-            ) {
-                Column(
-                    Modifier
-                        .width(700.dp)
-                        .clip(FnShape.Xl)
-                        .background(Color(0xFF141018).copy(alpha = 0.98f))
-                        .background(Glass.Fill)
-                        .border(1.dp, Glass.Stroke, FnShape.Xl)
-                        .padding(horizontal = 24.dp, vertical = 18.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Equalizer, null, tint = FnColor.Fg2, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(9.dp))
-                        Text("播放音效", fontSize = 17.sp, fontWeight = FontWeight.W700, color = FnColor.Fg)
-                        Spacer(Modifier.weight(1f))
-                        Text("内置 DSP 音效 · 立即生效", fontSize = 12.sp, color = FnColor.Fg3)
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FxPreset.values().forEach { p ->
-                            FnChip(
-                                p.label,
-                                height = 44.dp,
-                                fontSize = 15.sp,
-                                tone = if (SoundEffects.preset == p) ChipTone.Brand else ChipTone.Neutral,
-                                onClick = { SoundEffects.select(p) },
-                            )
-                        }
-                    }
-                }
-            }
 
             // ---------- 歌曲信息面板：右侧 1/3 屏幕（从右向左滑入） ----------
             AnimatedVisibility(

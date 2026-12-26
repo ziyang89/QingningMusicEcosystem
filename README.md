@@ -157,7 +157,7 @@
 4. 安装完成后，可在「设置 → 应用更新」检查新版本并一键下载安装；在「设置 → 启动与桌面」开启开机自动启动。
 5. 点击右上角关闭或按 Alt+F4 会隐藏到右下角托盘继续播放；真正退出请右键托盘图标 →「退出青柠音乐」。
 
-> 安装包为中文界面；非中文系统如需英文界面安装包可自行从源码构建（见「快速开始」）。
+> 安装包为中文界面；非中文系统如需英文界面安装包可自行从源码构建（见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)）。
 
 ### 飞牛 NAS 服务端安装步骤
 
@@ -174,64 +174,6 @@
 2. 打开应用：可手动输入服务端地址（如 `http://192.168.5.6:58300`）或使用「扫描局域网服务器」自动发现；输入账号密码登录。
 3. 已登录的手机端可在「我的」右上角「扫一扫」扫描网页 / TV / 平板 / 车机 / Windows 端登录页的二维码，确认后完成授权登录。
 4. 应用内「我的 → 关于 → 应用更新」可检查并下载安装新版本（读取 Release 的 `versions.json`）。
-
----
-
-## 快速开始（开发运行）
-
-环境：Windows / Linux + Rust（stable）+ Node.js（仅 Windows 打包需要）+ `ffmpeg` / `ffprobe` + Python 3（测试）。
-
-```bash
-# 1) 服务端（Rust）
-cd server
-cargo build --release
-./target/release/qingning-music.exe \
-  --bind "[::]:58300" --data-dir ../devdata --music-dirs ../testdata/music \
-  --admin-user admin --admin-password test1234 --scan-on-start
-
-# 或使用脚本（Windows + Git Bash）
-source scripts/env.sh
-bash scripts/make-fixtures.sh
-bash scripts/dev-run.sh
-```
-
-```bash
-# 2) Windows 桌面端（Rust + Tauri 2）
-cd clients/windows
-cargo build --manifest-path src-tauri/Cargo.toml        # 调试运行
-./target/debug/QingNingMusic.exe
-
-# 打包 MSI（需要 Node.js 与 @tauri-apps/cli）
-npx @tauri-apps/cli build --bundles msi
-# 产物：target/release/QingNingMusic.exe
-#       target/release/bundle/msi/青柠音乐_<version>_x64_zh-CN.msi
-```
-
-```bash
-# 3) Android（Kotlin + Compose）
-export JAVA_HOME=$PWD/.toolchain/jdk-17.0.21.1+2 ANDROID_HOME=/c/Users/ziyan/AppData/Local/Android/Sdk
-.toolchain/gradle-8.11.1/bin/gradle.bat -p orange-music/clients/android/phone-app assembleRelease --offline --console=plain
-```
-
----
-
-## 开发进度
-
-| 阶段 | 目标 | 主要交付 | 验收标准 | 预估 | 当前状态 |
-| --- | --- | --- | --- | --- | --- |
-| **M0 发布基线** | 新仓库上线、可复现构建 | GitHub 仓库、LICENSE/NOTICE、CI、Release | 克隆后按 README 可编译/测试通过；Release 附件可下载安装 | 0.5 天 | ✅ 已完成 |
-| **M1 服务端补齐** | 补齐客户端需要的接口 | 拼音/首字母搜索、客户端版本检查、歌单、推荐、自助改密、媒体令牌、限流加固 | 新接口有测试与文档；旧测试全过 | 3–5 天 | ✅ 已完成（1.0.2） |
-| **M2 现成三端改造** | 现有 TV/平板/车机连上服务端，功能对齐 | 共享 Kotlin 模块 `qn-client`、共享扫码 UI `qn-qr-ui`、单后端、统一扫码登录 | 三端验收清单全过 | 8–12 天 | ✅ 已完成（TV / 平板 / 车机 / 兼容版均 2.0.1） |
-| **M3 Android 共享层收口** | 原「Rust 核心 + Kotlin 界面重做」已取消（2026-12-25 决定） | 五端保留 Kotlin + Compose：`qn-client` 继续作为逻辑共享层、`qn-qr-ui` 共享扫码 UI；按需抽 Kotlin `ui-core` 组件与跨语言一致性测试（不设排期） | 五端现网可用即达标 | 按需 | ⏹ 已取消重做（改为按需轻量共享） |
-| **M4 手机端** | 新增 Android 手机客户端 | `phone-app`（竖屏 Compose，复用 `qn-client` + `qn-qr-ui`） | 连接/播放/歌词/收藏/流转/扫码/后台播放验收通过 | 5–8 天 | ✅ 已完成（2.0.1） |
-| **M5 Windows 端** | 新增 Windows 桌面客户端 | MSI 正式安装包（Rust 核心 + Tauri 2 / WebView2） | 连接、播放、歌词、歌单、扫码登录、托盘/媒体键、流转、自动更新 | 8–12 天 | ✅ 已完成（1.0.0 已发布） |
-| **M6 收尾 1.0** | 跨端一致性与发布 | 统一更新检查（服务端 `client/version` GitHub 兜底 + 各端服务端优先）、Web 设置页「客户端下载」卡片、跨端一致性审计、用户手册与开发文档、1.0.0 发布矩阵与回滚预案 | 各端版本矩阵发布完成，回滚预案可用 | 3–5 天 | ✅ 已完成（1.0.0 已发布） |
-| **M7 持续迭代** | 1.0 之后按需迭代 | 1.0.1：飞牛卸载提醒 + 备用下载/项目介绍链接、手机/平板定时关闭、移除音效、代码冗余清理、宣传站修订；1.0.2：首次安装引导（设置管理员账号密码 + 可选绑定小爱音箱/可跳过，不再内置默认密码）；后续 bug 修复与体验优化、可选 Windows 英文版 MSI、Kotlin `ui-core` 渐进抽取等 | 按需 | 无固定排期 | ⏳ 进行中（1.0.1 已发布） |
-
-> 合计约 **28–43 人日**（M3 取消后；单人节奏约 1.5–2 个月；M1 与 M2 可并行）。**M0–M6 全部完成，1.0.0 已发布**；后续为 M7 持续迭代。
-> 更细的任务拆解、验收标准与风险见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
-
-**后续安排**：**1.0.2 已发布**（服务端 1.0.2 / Windows 1.0.0 / Android 五端 2.0.1），M0–M6 全部完成；当前处于 **M7 持续迭代**（按反馈修 bug 与体验优化、可选的 Windows 英文版 MSI、Kotlin `ui-core` 渐进抽取、多服务端切换界面等）。原 M3「Rust `qn-core` 核心重做」已取消：五端保留 Kotlin + Compose，仅当新增非 Android 平台或跨端逻辑漂移明显时再评估。
 
 ---
 

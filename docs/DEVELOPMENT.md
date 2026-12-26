@@ -134,7 +134,7 @@ bash scripts/build-fnos.sh     # 产物 dist/com.qingning.music_<版本>_x86.fpk
 2. 构建各端产物并归档到 `dist/`（附件名：`QingNingMusic-Windows-<ver>-x64.msi`、`QingNingMusic-Phone-<ver>-release.apk`、`QingNingMusic-HD-<ver>-release.apk`、`QingNingMusic-TV-<ver>-release.apk`、`QingNingMusic-TV-<ver>-legacy-release.apk`、`QingNingMusic-Car-<ver>-release.apk`、`QingNingMusic_<ver>_x86.fpk`）。
 3. `python tools/make_versions_json.py` 生成 `orange-music/dist/versions.json`（含 windows 通道 `versionCode` = major*10000+minor*100+patch 与 `sha256`）。
 4. 提交并推送 `main`；CI 全绿（服务端单测 + Python 回归 + qn-client 单测 + Windows 客户端测试；fnos 打包仅 tag / manual 触发）。
-5. 建 GitHub Release（tag `vYYYY.MM.DD`，同日多版用 `-2`、`-3`；`--latest`），上传全部附件（含 `versions.json`）；说明按模板写：本次更新、截图、下载表、安装步骤、功能概览、SHA-256、开发进度。
+5. 建 GitHub Release（tag `vYYYY.MM.DD`，同日多版用 `-2`、`-3`；`--latest`），上传全部附件（含 `versions.json`）；说明**只写本次版本更新内容**（简洁列出更新项即可，不再附截图 / 下载表 / 安装步骤 / 进度表）。
 6. 同步 NAS 共享 `//192.168.5.6/软件/青柠音乐/`：新安装包 + `versions.json`，删除旧版安装包，校验 sha256 一致。
 7. 校验公网：`https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/versions.json` 与各附件 HTTP 200、sha256 一致。
 8. 更新 `docs/ROADMAP.md`、`.workbuddy/memory/YYYY-MM-DD.md`、`MEMORY.md`。

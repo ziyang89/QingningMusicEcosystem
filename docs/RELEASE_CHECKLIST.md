@@ -40,7 +40,7 @@
 ## 3. 发布步骤
 
 1. `gh release create vYYYY.MM.DD --target main --title "青柠音乐生态版 · 全端合集（YYYY-MM-DD · 1.0.0）" --notes-file <body> --latest`，上传 7 个安装包 + `versions.json`。
-2. Release 说明包含：本次更新（服务端 1.0.0 / Windows 1.0.0 / Android 2.0.0）、截图（Windows + Android 各端）、下载表、安装步骤、功能概览、SHA-256、开发进度表。
+2. Release 说明只写本次版本更新内容（简洁列出更新项；截图 / 下载 / 安装步骤以 README 与 Release 附件为准，不再大篇幅重复）。
 3. 同步 NAS `//192.168.5.6/软件/青柠音乐/`：全部新附件 + `versions.json`，删除旧版安装包，逐个校验 sha256 一致。
 4. 公网校验：`releases/latest/download/versions.json` 200 且各通道为 1.0.0 / 2.0.0；各附件 200 且下载后 sha256 一致。
 5. 提示用户在 NAS 应用中心升级 fpk 到 1.0.0（数据保留）；升级后 `GET /api/v1/client/version?platform=windows` 应返回 `source: github`（或 `clients.json`）与正确版本。

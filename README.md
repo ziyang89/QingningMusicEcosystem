@@ -3,7 +3,7 @@
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/License-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
 [![Server](https://img.shields.io/badge/server-v1.0.2-2ea043)](../../releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-1.0.0-0078D6)](../../releases/latest)
-[![Android](https://img.shields.io/badge/Android-2.0.1-3DDC84)](../../releases/latest)
+[![Android](https://img.shields.io/badge/Android-2.0.2-3DDC84)](../../releases/latest)
 [![fnOS](https://img.shields.io/badge/fnOS-fpk-00A6ED)](../../releases/latest)
 
 > **青柠音乐生态版**是「青柠音乐」的独立演进分支：把自建音乐库做成**一个服务端 + 多端客户端**的完整生态。
@@ -12,7 +12,7 @@
 >
 > 与原来的「青柠音乐」（连接飞牛 NAS 的本地播放器客户端，仓库 [`ziyang89/QingningMusic`](https://github.com/ziyang89/QingningMusic)）区分：本仓库是**独立服务端 + 生态版客户端**，不共用版本号与发布包。
 
-**最新下载：** [Releases 最新版本（全端合集）](../../releases/latest) · [Windows 安装包](../../releases/latest/download/QingNingMusic-Windows-1.0.0-x64.msi) · [飞牛服务端 fpk](../../releases/latest/download/QingNingMusic_1.0.2_x86.fpk) · [手机端 APK](../../releases/latest/download/QingNingMusic-Phone-2.0.1-release.apk)
+**最新下载：** [Releases 最新版本（全端合集）](../../releases/latest) · [Windows 安装包](../../releases/latest/download/QingNingMusic-Windows-1.0.0-x64.msi) · [飞牛服务端 fpk](../../releases/latest/download/QingNingMusic_1.0.2_x86.fpk) · [手机端 APK](../../releases/latest/download/QingNingMusic-Phone-2.0.2-release.apk)
 
 ---
 
@@ -44,13 +44,13 @@
 | --- | --- | --- | --- |
 | ![手机首页](docs/screenshots/phone-home.jpg) | ![手机播放页](docs/screenshots/phone-player.jpg) | ![手机歌词](docs/screenshots/phone-lyrics.jpg) | ![手机我的](docs/screenshots/phone-mine.jpg) |
 
-*手机端（2.0.1）：三 tab 布局 + 每日推荐轮播卡与最近添加；黑胶唱片机播放页（歌词 / 音质 / 定时关闭）；全屏滚动歌词页；我的页（账号、曲库、播放与缓存、应用更新、扫一扫）*
+*手机端（2.0.2）：三 tab 布局 + 每日推荐轮播卡与最近添加；黑胶唱片机播放页（歌词 / 音质 / 定时关闭）；全屏滚动歌词页；我的页（账号、曲库、播放与缓存、应用更新、扫一扫）*
 
 | 平板端 · 首页（双栏） | 平板端 · 播放页 | 平板端 · 设置 |
 | --- | --- | --- |
 | ![平板首页](docs/screenshots/pad-home.jpg) | ![平板播放页](docs/screenshots/pad-player.jpg) | ![平板设置](docs/screenshots/pad-settings.jpg) |
 
-*平板端（2.0.1）：横屏双栏，左侧常驻正在播放与歌词，右侧推荐 / 音乐库；全屏播放页（歌词 + 专辑封面 + 控制）；设置页（账号、播放与缓存、连接、更新）*
+*平板端（2.0.2）：横屏双栏，左侧常驻正在播放与歌词，右侧推荐 / 音乐库；全屏播放页（歌词 + 专辑封面 + 控制）；设置页（账号、播放与缓存、连接、更新）*
 
 | 电视端 · 首页 | 电视端 · 播放页（歌词） |
 | --- | --- |
@@ -63,6 +63,22 @@
 | ![车机首页](docs/screenshots/car-home.jpg) | ![车机播放页](docs/screenshots/car-player.jpg) | ![驾驶模式](docs/screenshots/car-driving.jpg) |
 
 *车机端（2.0.1）：横屏双栏首页（左栏正在播放 + 歌词，右侧推荐 / 最近添加）；全屏播放页；驾驶模式（黑胶盘 + 大字歌词 + 音量滑杆 + 上一首 / 播放暂停 / 下一首）*
+
+---
+
+## 界面截图（定时关闭 · 手机 / 平板 2.0.2）
+
+| 手机端 · 弹窗（未开启） | 手机端 · 倒计时中 | 手机端 · 播完当前歌曲后退出 |
+| --- | --- | --- |
+| ![定时关闭弹窗](docs/screenshots/sleep-phone-default.jpg) | ![倒计时](docs/screenshots/sleep-phone-countdown.jpg) | ![播完当前歌曲](docs/screenshots/sleep-phone-aftertrack.jpg) |
+
+*手机端：播放页胶囊行收藏图标左侧的定时图标打开居中玻璃弹窗——快捷时长 15 / 30 / 45 / 60 / 90 / 120 分钟点一下即生效，自定义 1–720 分钟（−/+ 每次 5 分钟，也可直接输入），或「播完当前歌曲后退出」；开启后图标变红并显示剩余时间（mm:ss / 本曲后）。到点停止播放并退出应用（正在流转小爱音箱时先停音箱再退出）。*
+
+| 平板端 · 定时关闭（横屏居中 452dp） |
+| --- |
+| ![平板定时关闭](docs/screenshots/sleep-pad-countdown.jpg) |
+
+*平板端：播放页顶栏收藏图标左侧的定时图标打开同一套弹窗与规则，开启后顶栏显示红色倒计时胶囊。*
 
 ---
 
@@ -112,8 +128,8 @@
 
 ### Android 各端（`clients/android/`，Kotlin + Compose，共享 `qn-client` / `qn-qr-ui`）
 
-- **手机端 `phone-app` 2.0.1**：竖屏三 tab + 右上搜索；首页横滑推荐卡；黑胶 + 唱臂播放页（收藏左侧「定时关闭」图标：播完当前歌曲 / 15 / 30 / 60 分钟，到点自动暂停）；歌单 / 收藏 / 流转弹层 / 修改密码 / 扫一扫授权大屏登录（「我的」右上角扫码图标，确认弹层带倒计时）；「我的 → 关于 → 应用更新」检查并下载安装新版本。
-- **平板端 `pad-app` 2.0.1**：横屏双栏布局（左侧常驻正在播放与歌词区），歌单、小爱流转、扫码登录、修改密码、应用内更新；播放页顶栏收藏图标左侧「定时关闭」（播完当前歌曲 / 15 / 30 / 60 分钟）。
+- **手机端 `phone-app` 2.0.2**：竖屏三 tab + 右上搜索；首页横滑推荐卡；黑胶 + 唱臂播放页（收藏左侧「定时关闭」图标：居中玻璃弹窗——快捷时长 15 / 30 / 45 / 60 / 90 / 120 分钟、播完当前歌曲后退出、自定义 1–720 分钟；到点停止播放并退出应用，正在流转小爱音箱时先停音箱再退出；开启中图标变红并显示剩余时间 mm:ss / 本曲后）；歌单 / 收藏 / 流转弹层 / 修改密码 / 扫一扫授权大屏登录（「我的」右上角扫码图标，确认弹层带倒计时）；「我的 → 关于 → 应用更新」检查并下载安装新版本。
+- **平板端 `pad-app` 2.0.2**：横屏双栏布局（左侧常驻正在播放与歌词区），歌单、小爱流转、扫码登录、修改密码、应用内更新；播放页顶栏收藏图标左侧「定时关闭」（与手机端同一套居中弹窗与规则，卡片宽 452dp；开启中变红色倒计时胶囊）。
 - **TV 端 `tv-app` 2.0.1**：遥控器焦点导航、大屏播放页、小爱流转、服务端统一扫码登录（出码 → 手机确认 → 自动登录）、应用内更新。
 - **车机端 `car-app` 2.0.1**：方向盘媒体键、驾驶模式、通知栏元数据、progressive 转码、小爱流转、扫码登录、应用内更新。
 - **TV 兼容版 `tv-app-legacy` 2.0.1**：独立包名 `com.qingning.tvmusic.legacy`，面向 Android 5/6 老电视。
@@ -141,8 +157,8 @@
 | --- | --- | --- | --- |
 | Windows 桌面端 | **1.0.0** | `QingNingMusic-Windows-1.0.0-x64.msi` | Windows 10/11 x64，需 WebView2 运行时（Win11 自带）；4.92 MiB |
 | 飞牛 NAS 服务端 | **1.0.2** | `QingNingMusic_1.0.2_x86.fpk` | fnOS 应用包（应用中心显示名「青柠音乐」，卸载可选保留 / 删除数据），安装后浏览器访问 `http://NAS地址:58300`；6.9 MiB |
-| Android 手机端 | **2.0.1** | `QingNingMusic-Phone-2.0.1-release.apk` | Android 8+；16.8 MiB |
-| Android 平板端 | **2.0.1** | `QingNingMusic-HD-2.0.1-release.apk` | 横屏平板 / 模拟器；15.3 MiB |
+| Android 手机端 | **2.0.2** | `QingNingMusic-Phone-2.0.2-release.apk` | Android 8+；16.8 MiB |
+| Android 平板端 | **2.0.2** | `QingNingMusic-HD-2.0.2-release.apk` | 横屏平板 / 模拟器；15.3 MiB |
 | Android TV 端 | **2.0.1** | `QingNingMusic-TV-2.0.1-release.apk` | Android TV / 电视盒子；15.7 MiB |
 | Android TV 兼容版 | **2.0.1** | `QingNingMusic-TV-2.0.1-legacy-release.apk` | Android 5/6 老电视；15.5 MiB |
 | Android 车机端 | **2.0.1** | `QingNingMusic-Car-2.0.1-release.apk` | 车载 Android；15.3 MiB |

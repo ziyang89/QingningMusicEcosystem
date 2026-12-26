@@ -52,10 +52,8 @@ import com.qingning.hdmusic.playback.PlayMode
 import com.qingning.hdmusic.ui.HdViewModel
 import com.qingning.hdmusic.ui.components.AlbumArt
 import com.qingning.hdmusic.ui.components.AmbientBackground
-import com.qingning.hdmusic.ui.components.ChipTone
 import com.qingning.hdmusic.ui.components.ClockReserve
 import com.qingning.hdmusic.ui.components.FavoriteIcon
-import com.qingning.hdmusic.ui.components.FnChip
 import com.qingning.hdmusic.ui.components.Glass
 import com.qingning.hdmusic.ui.components.GlassGhost
 import com.qingning.hdmusic.ui.components.GlassIcon
@@ -63,6 +61,7 @@ import com.qingning.hdmusic.ui.components.CastChip
 import com.qingning.hdmusic.ui.components.GlassPill
 import com.qingning.hdmusic.ui.components.PlayModeIcon
 import com.qingning.hdmusic.ui.components.ScrollingLyric
+import com.qingning.hdmusic.ui.components.SleepTimerDialog
 import com.qingning.hdmusic.ui.components.formatBytes
 import com.qingning.hdmusic.ui.components.formatTime
 import com.qingning.hdmusic.ui.components.modeSwap
@@ -83,7 +82,7 @@ import kotlin.math.roundToInt
  *
  * 两个浮层：
  *  - 右上「…」→ 右侧 1/3 歌曲信息面板（封面 / 歌名 / 歌手 / 格式 / 码率 / 采样率 / 位深 / 声道 / 文件大小 / 时长）
- *  - 顶栏「定时」图标（收藏左边）→ 底部定时关闭面板（播完当前歌曲 / 15 / 30 / 60 分钟）
+ *  - 顶栏「定时」图标（收藏左边）→ 定时关闭居中弹窗（独立 Dialog，452dp 玻璃卡片；快捷时长 / 播完当前歌曲 / 自定义 1–720 分钟）
  */
 @Composable
 fun PlayerScreen(vm: HdViewModel, seed: Color = Color(0xFF3A2430)) {
@@ -173,14 +172,42 @@ fun PlayerScreen(vm: HdViewModel, seed: Color = Color(0xFF3A2430)) {
 
                         Spacer(Modifier.weight(1f))
 
-                        // 定时关闭：紧挨收藏图标左侧；开启中图标为品牌红
-                        GlassIcon(onClick = { showInfo = false; showSleep = !showSleep }, size = barIcon) {
-                            Icon(
-                                Icons.Rounded.Timer,
-                                if (vm.sleepTimerOn) "定时关闭（已开启）" else "定时关闭",
-                                tint = if (vm.sleepTimerOn) FnColor.Brand else FnColor.Fg,
-                                modifier = Modifier.size(if (compact) 21.dp else 25.dp),
-                            )
+                        // 定时关闭：紧挨收藏图标左侧；开启中变品牌红胶囊并显示剩余时间（mm:ss / 本曲后）
+                        if (vm.sleepTimerOn) {
+                            GlassPill(Modifier.height(barIcon), strong = false) {
+                                Row(
+                                    Modifier
+                                        .clickable(interactionSource = null, indication = null) {
+                                            showInfo = false
+                                            showSleep = true
+                                        }
+                                        .padding(horizontal = if (compact) 14.dp else 18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Timer,
+                                        "定时关闭（已开启）",
+                                        tint = FnColor.Brand,
+                                        modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+                                    )
+                                    Spacer(Modifier.width(if (compact) 5.dp else 7.dp))
+                                    Text(
+                                        sleepPillLabel(vm),
+                                        fontSize = if (compact) 12.sp else 14.sp,
+                                        fontWeight = FontWeight.W600,
+                                        color = FnColor.Brand,
+                                    )
+                                }
+                            }
+                        } else {
+                            GlassIcon(onClick = { showInfo = false; showSleep = true }, size = barIcon) {
+                                Icon(
+                                    Icons.Rounded.Timer,
+                                    "定时关闭",
+                                    tint = FnColor.Fg,
+                                    modifier = Modifier.size(if (compact) 21.dp else 25.dp),
+                                )
+                            }
                         }
                         Spacer(Modifier.width(10.dp))
                         val fav = vm.isFavorite(track.id)
@@ -350,72 +377,29 @@ fun PlayerScreen(vm: HdViewModel, seed: Color = Color(0xFF3A2430)) {
                     }
                 }
 
-            // ---------- 定时关闭面板：遮罩 + 底部浮层 ----------
-            AnimatedVisibility(visible = showSleep, enter = fadeIn(tween(220)), exit = fadeOut(tween(180))) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.34f))
-                        .clickable(interactionSource = null, indication = null) { showSleep = false }
+            // ---------- 定时关闭弹窗：独立 Dialog 窗口，452dp 玻璃卡片居中（与手机端同一套版式与规则） ----------
+            if (showSleep) {
+                SleepTimerDialog(
+                    timerOn = vm.sleepTimerOn,
+                    afterTrack = vm.sleepAfterTrack,
+                    customUsing = vm.sleepCustom,
+                    presetMin = vm.sleepPresetMin,
+                    untilMs = vm.sleepUntilMs,
+                    totalMs = vm.sleepTotalMs,
+                    leftMs = vm.sleepLeftMs,
+                    customMin = vm.sleepCustomMin,
+                    trackTitle = track.title + if (track.artist.isNotBlank()) " · ${track.artist}" else "",
+                    trackProgress = vm.progress,
+                    trackDurationText = formatTime(vm.durationMs),
+                    onQuickMin = { vm.setSleepTimer(it) },
+                    onAfterTrack = { vm.setSleepAfterCurrent() },
+                    onStepCustom = { vm.stepSleepCustom(it) },
+                    onCustomMinChange = { vm.setSleepCustomMinutes(it) },
+                    onStartCustom = { vm.startSleepCustom(it) },
+                    onCancel = { vm.cancelSleepTimer() },
+                    onDismiss = { showSleep = false },
+                    width = 452.dp,
                 )
-            }
-            AnimatedVisibility(
-                visible = showSleep,
-                enter = fadeIn(tween(180)) + slideInVertically(spring(dampingRatio = 0.80f, stiffness = 380f)) { it / 3 },
-                exit = fadeOut(tween(140)) + slideOutVertically(tween(200, easing = FnMotion.EaseEmphasizedIn)) { it / 3 },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 138.dp),
-            ) {
-                Column(
-                    Modifier
-                        .width(700.dp)
-                        .clip(FnShape.Xl)
-                        .background(Color(0xFF141018).copy(alpha = 0.98f))
-                        .background(Glass.Fill)
-                        .border(1.dp, Glass.Stroke, FnShape.Xl)
-                        .padding(horizontal = 24.dp, vertical = 18.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Timer, null, tint = FnColor.Fg2, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(9.dp))
-                        Text("定时关闭", fontSize = 17.sp, fontWeight = FontWeight.W700, color = FnColor.Fg)
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            when {
-                                vm.sleepAfterTrack -> "播完当前歌曲后暂停"
-                                vm.sleepUntilMs > 0L -> "已开启 · 剩余 ${vm.sleepRemainMin} 分钟"
-                                else -> "未开启"
-                            },
-                            fontSize = 12.sp,
-                            color = if (vm.sleepTimerOn) FnColor.Mint else FnColor.Fg3,
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FnChip(
-                            "播完当前歌曲",
-                            height = 44.dp,
-                            fontSize = 15.sp,
-                            tone = if (vm.sleepAfterTrack) ChipTone.Brand else ChipTone.Neutral,
-                            onClick = { vm.setSleepAfterCurrent() },
-                        )
-                        listOf(15, 30, 60).forEach { m ->
-                            FnChip(
-                                "$m 分钟",
-                                height = 44.dp,
-                                fontSize = 15.sp,
-                                tone = if (vm.sleepUntilMs > 0L && vm.sleepPresetMin == m) ChipTone.Brand else ChipTone.Neutral,
-                                onClick = { vm.setSleepTimer(m) },
-                            )
-                        }
-                        FnChip(
-                            "关闭定时",
-                            height = 44.dp,
-                            fontSize = 15.sp,
-                            tone = ChipTone.Neutral,
-                            onClick = { vm.cancelSleepTimer() },
-                        )
-                    }
-                }
             }
 
             // ---------- 歌曲信息面板：右侧 1/3 屏幕（从右向左滑入） ----------
@@ -514,6 +498,15 @@ fun PlayerScreen(vm: HdViewModel, seed: Color = Color(0xFF3A2430)) {
             }
         }
     }
+}
+
+/** 顶栏定时胶囊上的状态文字：倒计时 mm:ss / 本曲后 */
+private fun sleepPillLabel(vm: HdViewModel): String {
+    if (vm.sleepAfterTrack) return "本曲后"
+    val total = ((vm.sleepLeftMs + 999L) / 1000L).coerceAtLeast(0L)
+    val m = total / 60
+    val s = total % 60
+    return (if (m < 10) "0$m" else "$m") + ":" + (if (s < 10) "0$s" else "$s")
 }
 
 private fun formatSampleRate(hz: Int): String =

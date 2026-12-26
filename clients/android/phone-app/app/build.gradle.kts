@@ -22,8 +22,8 @@ android {
         applicationId = "com.qingning.phonemusic"
         minSdk = 24
         targetSdk = 35
-        versionCode = 20
-        versionName = "2.0.1"
+        versionCode = 21
+        versionName = "2.0.2"
         // 手机竖屏，不做多语言；文案全部中文硬编码在 Compose 里
         resourceConfigurations += listOf("zh", "en")
     }

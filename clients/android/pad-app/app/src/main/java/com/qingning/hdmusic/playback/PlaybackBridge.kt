@@ -192,6 +192,27 @@ object PlaybackBridge {
         lastQueueIds = null
     }
 
+    /**
+     * 退出应用前调用（定时关闭到点）：停播、释放控制器并停掉播放服务（媒体通知一起消失）。
+     * 释放后 [ready] 复位为 false —— 同一进程里再次打开 App 时 [connect] 会重新连上服务。
+     */
+    fun shutdown() {
+        val ctl = controller
+        controller = null
+        ctl?.let {
+            runCatching { it.stop() }
+            runCatching { it.release() }
+        }
+        ready = false
+        queueSignature = null
+        lastQueueRef = null
+        lastForceHls = null
+        lastCacheRev = -1
+        lastSig = null
+        lastQueueIds = null
+        appContext?.let { ctx -> runCatching { ctx.stopService(android.content.Intent(ctx, PlaybackService::class.java)) } }
+    }
+
     /** 跳到队列第 [index] 首；[positionMs] 给降级重建/恢复会话回到断点用；[autoPlay]=false 时只定位不播 */
     fun playIndex(index: Int, positionMs: Long = 0L, autoPlay: Boolean = true) {
         controller?.let {

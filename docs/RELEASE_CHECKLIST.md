@@ -115,3 +115,16 @@
 | Release | `v2026.12.26-2`（Latest）：「青柠音乐 · 全端合集（2026-12-26 · 1.0.2）」，附件 5 APK 2.0.1 + fpk 1.0.2 + MSI 1.0.0 + `versions.json` |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 fpk 1.0.2 与 `versions.json`，删除旧 fpk 1.0.1，sha256 校验一致 |
 | 截图 | `docs/screenshots/setup-step1.jpg`、`setup-step2.jpg`、`setup-step2-mobile.jpg`，README 新增「首次安装引导」章节 |
+
+## 8. Android 2.0.2 发布记录（2026-12-26 · 定时关闭重做）
+
+| 项 | 结果 |
+| --- | --- |
+| Android 手机端 2.0.2 | `QingNingMusic-Phone-2.0.2-release.apk`，17,604,746 字节（16.8 MiB），sha256 `d80ac6a8c7046609371f7ab7ff01ac0237240a2899f5aef6958cba37c52e433a`；versionCode 21 |
+| Android 平板端 2.0.2 | `QingNingMusic-HD-2.0.2-release.apk`，16,091,321 字节（15.3 MiB），sha256 `4fee8f53a72840d0661235686df2b9f2a3439e7541f5acc283bafd45c867e0a5`；versionCode 16 |
+| 其他端 | 服务端 1.0.2 / Windows 1.0.0 / TV 2.0.1 / TV 兼容版 2.0.1 / 车机 2.0.1 均不变 |
+| versions.json | phone 21 / 2.0.2 / 17,604,746；hd 16 / 2.0.2 / 16,091,321；其余通道不变 |
+| 真机验证 | 手机 fe1de91a：冷启动首点开弹窗、快捷 30 分钟、步进 55 / 124 / 129、直接输入 1 / 12、取消定时、播完当前歌曲（切歌触发退出）、1 分钟倒计时到点退出、流转小爱（mock 小米云）到点先停音箱再退出；退出后任务移除 / 无播放服务 / 无媒体通知，重开断点暂停续播（`playing=false`）。平板 fa705e3e：弹窗 452dp 居中、快捷 30 分钟、步进 30（使用中）、播完当前歌曲状态、1 分钟到点退出并重开暂停续播（真实 NAS 3630 首） |
+| 截图 | `docs/screenshots/sleep-phone-{default,countdown,aftertrack}.jpg`、`sleep-pad-countdown.jpg`，README 新增「界面截图（定时关闭 · 手机 / 平板 2.0.2）」章节 |
+| Release | `v2026.12.26-3`（Latest）：「青柠音乐 · 全端合集（2026-12-26 · 2.0.2）」，附件 5 APK（Phone / HD 2.0.2 + TV / TV 兼容版 / 车机 2.0.1）+ MSI 1.0.0 + fpk 1.0.2 + `versions.json` |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 Phone / HD 2.0.2 与 `versions.json`，删除旧 Phone / HD 2.0.1，sha256 校验一致 |

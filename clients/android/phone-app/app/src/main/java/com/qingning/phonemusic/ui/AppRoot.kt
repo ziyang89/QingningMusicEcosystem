@@ -62,6 +62,13 @@ fun AppRoot(vm: PhoneViewModel = viewModel()) {
         vm.restoreSession(ctx)
     }
 
+    // 定时关闭到点：VM 已停掉音箱 / 本机播放并释放播放服务 → 结束任务退出应用
+    LaunchedEffect(vm.exitAppTick) {
+        if (vm.exitAppTick > 0) {
+            (ctx as? android.app.Activity)?.finishAndRemoveTask()
+        }
+    }
+
     // 切歌就跟一次歌词（有缓存时同步命中，不会闪）
     LaunchedEffect(vm.current.id) { vm.loadLyric() }
 

@@ -30,6 +30,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 enum class Dest(val label: String) {
@@ -123,24 +124,44 @@ class HdViewModel : ViewModel() {
         private set
 
 
-    /** 定时关闭：截止时间戳（0 = 未开启）；[sleepAfterTrack] = 播完当前歌曲后暂停 */
+    /** 定时关闭：截止时间戳（0 = 未开启）；[sleepAfterTrack] = 播完当前歌曲后退出应用 */
     var sleepUntilMs by mutableStateOf(0L)
         private set
 
-    /** 定时关闭：选中的分钟数（面板高亮用；0 = 非定时模式） */
+    /** 定时关闭：本次定时总时长（毫秒，弹窗进度条用） */
+    var sleepTotalMs by mutableStateOf(0L)
+        private set
+
+    /** 定时关闭：剩余毫秒（轮询里更新，弹窗倒计时实时显示） */
+    var sleepLeftMs by mutableStateOf(0L)
+        private set
+
+    /** 定时关闭：选中的分钟数（快捷时长高亮用；0 = 非定时模式） */
     var sleepPresetMin by mutableStateOf(0)
         private set
 
-    /** 定时关闭：播完当前歌曲后暂停（记下开启时那首的 id，切歌即触发） */
+    /** 定时关闭：是否为自定义时长（「开始」按钮显示「使用中」，快捷时长不高亮） */
+    var sleepCustom by mutableStateOf(false)
+        private set
+
+    /** 定时关闭：自定义步进值（分钟，1–720；−/+ 每次 5 分钟，也可直接输入） */
+    var sleepCustomMin by mutableStateOf(45)
+        private set
+
+    /** 定时关闭：播完当前歌曲后退出应用（记下开启时那首的 id，切歌即触发） */
     var sleepAfterTrack by mutableStateOf(false)
         private set
 
-    /** 定时关闭：剩余分钟数（轮询里更新，面板实时显示） */
+    /** 定时关闭：剩余分钟数（取整显示用） */
     var sleepRemainMin by mutableStateOf(0)
         private set
 
     /** 定时关闭是否生效中（任一模式） */
     val sleepTimerOn: Boolean get() = sleepUntilMs > 0L || sleepAfterTrack
+
+    /** 定时关闭到点退出应用的请求计数：AppRoot 观察到它变化后结束 Activity */
+    var exitAppTick by mutableStateOf(0)
+        private set
 
     private var sleepTrackId: String? = null
 
@@ -160,6 +181,10 @@ class HdViewModel : ViewModel() {
         const val KEY_SESSION_POS = "pos"
         const val KEY_SESSION_PLAYING = "playing"
         const val KEY_SESSION_REC = "rec"
+
+        /** 定时关闭：自定义时长范围（分钟） */
+        const val SLEEP_MIN_MINUTES = 1
+        const val SLEEP_MAX_MINUTES = 720
     }
 
     private fun loadPlayMode(ctx: Context) {
@@ -538,31 +563,45 @@ class HdViewModel : ViewModel() {
         if (PlaybackBridge.ready) PlaybackBridge.toggle()
     }
 
-    // ---- 定时关闭（播放页收藏图标左侧的定时图标 → 底部面板） ----
+    // ---- 定时关闭（播放页顶栏收藏图标左侧的定时图标 → 居中玻璃弹窗；到点自动退出应用） ----
 
-    /** 定时关闭：N 分钟后暂停播放（minutes ≤ 0 取消） */
+    /** 定时关闭：N 分钟后退出应用（minutes ≤ 0 取消；超出 1–720 自动钳制） */
     fun setSleepTimer(minutes: Int) {
         sleepAfterTrack = false
         sleepTrackId = null
+        sleepCustom = false
         if (minutes <= 0) {
             resetSleepState()
             return
         }
-        sleepUntilMs = System.currentTimeMillis() + minutes * 60_000L
-        sleepPresetMin = minutes
-        sleepRemainMin = minutes
-        appContext?.let { Toast.makeText(it, "将在 $minutes 分钟后暂停播放", Toast.LENGTH_SHORT).show() }
+        val m = minutes.coerceIn(SLEEP_MIN_MINUTES, SLEEP_MAX_MINUTES)
+        val total = m * 60_000L
+        sleepUntilMs = System.currentTimeMillis() + total
+        sleepTotalMs = total
+        sleepLeftMs = total
+        sleepPresetMin = m
+        sleepRemainMin = m
+        appContext?.let { Toast.makeText(it, "将在 $m 分钟后退出青柠音乐", Toast.LENGTH_SHORT).show() }
     }
 
-    /** 定时关闭：播完当前歌曲后暂停播放 */
+    /** 定时关闭：用自定义分钟数开始计时（「开始」按钮；不传则用步进值 [sleepCustomMin]） */
+    fun startSleepCustom(minutes: Int = sleepCustomMin) {
+        setSleepTimer(minutes)
+        sleepCustom = true
+    }
+
+    /** 定时关闭：播完当前歌曲后退出应用 */
     fun setSleepAfterCurrent() {
         sleepUntilMs = 0L
+        sleepTotalMs = 0L
+        sleepLeftMs = 0L
         sleepPresetMin = 0
         sleepRemainMin = 0
+        sleepCustom = false
         sleepAfterTrack = true
         sleepTrackId = queue.getOrNull(index)?.id
         sleepLastPos = positionMs
-        appContext?.let { Toast.makeText(it, "将在当前歌曲播完后暂停播放", Toast.LENGTH_SHORT).show() }
+        appContext?.let { Toast.makeText(it, "将在当前歌曲播完后退出青柠音乐", Toast.LENGTH_SHORT).show() }
     }
 
     /** 定时关闭：取消 */
@@ -572,43 +611,79 @@ class HdViewModel : ViewModel() {
         if (wasOn) appContext?.let { Toast.makeText(it, "已取消定时关闭", Toast.LENGTH_SHORT).show() }
     }
 
+    /** 定时关闭：自定义时长 −/+ 步进（每次 5 分钟，钳制在 1–720） */
+    fun stepSleepCustom(deltaMin: Int) {
+        sleepCustomMin = (sleepCustomMin + deltaMin).coerceIn(SLEEP_MIN_MINUTES, SLEEP_MAX_MINUTES)
+    }
+
+    /** 定时关闭：直接输入自定义分钟数（钳制在 1–720） */
+    fun setSleepCustomMinutes(minutes: Int) {
+        sleepCustomMin = minutes.coerceIn(SLEEP_MIN_MINUTES, SLEEP_MAX_MINUTES)
+    }
+
     private fun resetSleepState() {
         sleepUntilMs = 0L
+        sleepTotalMs = 0L
+        sleepLeftMs = 0L
         sleepPresetMin = 0
         sleepRemainMin = 0
+        sleepCustom = false
         sleepAfterTrack = false
         sleepTrackId = null
         sleepLastPos = 0L
     }
 
-    /** 轮询里调用：到点 / 当前歌曲播完 → 暂停并复位 */
+    /** 轮询里调用：到点 / 当前歌曲播完 → 退出应用 */
     private fun checkSleepTimer() {
         if (sleepUntilMs > 0L) {
             val left = sleepUntilMs - System.currentTimeMillis()
             if (left <= 0L) {
-                resetSleepState()
-                pauseForSleep()
+                exitForSleep()
             } else {
+                sleepLeftMs = left
                 sleepRemainMin = ((left + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
             }
             return
         }
         if (sleepAfterTrack) {
             val cur = queue.getOrNull(index)?.id
-            // 切到下一首（索引变了）或单曲循环重播（进度从末尾跳回开头）都算「当前这首播完」
-            val restarted = sleepLastPos > 10_000L && positionMs + 2_000L < sleepLastPos
+            // 切到下一首（索引变了）或单曲循环重播（进度从接近末尾跳回开头）都算「当前这首播完」；
+            // 要求跳变前的位置接近曲尾，避免用户中途往回拖进度条被误判成播完
+            val dur = durationMs
+            val restarted = sleepLastPos > 10_000L && positionMs + 2_000L < sleepLastPos &&
+                (dur <= 0L || sleepLastPos >= dur - 5_000L)
             if (cur != sleepTrackId || restarted) {
-                resetSleepState()
-                pauseForSleep()
+                exitForSleep()
             } else {
                 sleepLastPos = positionMs
             }
         }
     }
 
-    private fun pauseForSleep() {
-        appContext?.let { Toast.makeText(it, "定时关闭已生效，已暂停播放", Toast.LENGTH_SHORT).show() }
-        if (playing) toggle()
+    /**
+     * 定时关闭到点：停止播放并退出应用。
+     *  - 正在流转小爱音箱：先调 castStop 停掉音箱并释放占用（最多等 3 秒），再退出；
+     *  - 本机：落盘「暂停」状态（下次打开从断点继续，不自动开播）→ 停播并释放播放服务 / 通知；
+     *  - 最后 [exitAppTick]++，由 AppRoot 结束任务退出。
+     */
+    private fun exitForSleep() {
+        resetSleepState()
+        val wasCasting = castOn
+        val pos = if (wasCasting) castPosMs() else positionMs
+        if (wasCasting) exitCastMode()
+        positionMs = pos.coerceAtLeast(0L)
+        playing = false
+        markCommand()
+        suppressSyncUntil = System.currentTimeMillis() + 10_000L
+        persistSession()
+        Log.i("FnHd", "sleep timer fired -> exit app (cast=$wasCasting pos=$positionMs)")
+        viewModelScope.launch {
+            if (wasCasting) {
+                withTimeoutOrNull(3_000L) { runCatching { LibraryRepository.castStop() } }
+            }
+            PlaybackBridge.shutdown()
+            exitAppTick++
+        }
     }
 
     /**

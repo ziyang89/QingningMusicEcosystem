@@ -261,3 +261,13 @@ GitHub Actions（`.github/workflows/ci.yml`）：服务端测试与回归、`qn-
 - 使用、修改、分发本项目代码须保留原作者署名「青柠音乐生态版 / ziyang89」，并注明「基于青柠音乐生态版（作者 ziyang89）修改」，衍生作品须以相同协议发布。
 - `server/src/xiaomi.rs` 的小爱音箱协议实现参考 [`ziyang89/xiaoai-jukebox`](https://github.com/ziyang89/xiaoai-jukebox)（CC BY-SA 4.0），保留其署名并以同协议共享。
 - 本项目为个人开源项目，与 QQ 音乐、网易云音乐、小米、飞牛等任何公司或产品无关联；相关商标归各自权利人所有。
+
+---
+
+## 支持开发者
+
+如果青柠音乐对你有帮助，欢迎微信扫码赞赏支持开发者：
+
+<img src="docs/support-developer.png" width="280" alt="支持开发者">
+
+*赞赏完全自愿，不影响任何功能；款项用于维护服务器与后续开发。*

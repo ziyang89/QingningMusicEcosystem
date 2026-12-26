@@ -35,6 +35,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/ping", get(ping))
         .route("/api/v1/network", get(network_info))
         .route("/api/v1/network/settings", get(network_settings).put(network_settings_update))
+        .route("/api/v1/setup/status", get(setup_status))
+        .route("/api/v1/setup/account", post(setup_account))
+        .route("/api/v1/setup/complete", post(setup_complete))
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/me", get(me))
@@ -556,6 +559,110 @@ async fn login(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<L
         resp.headers_mut().insert(header::SET_COOKIE, v);
     }
     Ok(resp)
+}
+
+// ---------------------------------------------------------------- 首次安装引导（1.0.2 起，见 setup.rs）
+
+fn setup_user_count(st: &AppState) -> AppResult<i64> {
+    Ok(st.db.call(|c| c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)))?)
+}
+
+/// 首次引导状态（公开，`no-store`）：
+/// - `needsAccount`：系统里还没有任何账号 → Web 端先显示「设置管理员账号密码」；
+/// - `needsCast`：通过引导建好账号、但第 2 步「绑定小爱音箱」还没完成或跳过；
+/// - `defaultUsername`：建议的管理员用户名（来自 `--admin-user` / `QN_ADMIN_USER`，默认 admin）。
+async fn setup_status(State(st): State<AppState>) -> AppResult<Response> {
+    let count = setup_user_count(&st)?;
+    let pending = count > 0 && crate::setup::pending_cast(&st.data_dir);
+    Ok(no_store(
+        ok(json!({
+            "needsAccount": count == 0,
+            "needsCast": pending,
+            "defaultUsername": st.cfg.admin_user,
+        }))
+        .into_response(),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetupAccountReq {
+    username: String,
+    password: String,
+    #[serde(default)]
+    device_id: String,
+}
+
+/// 首次引导第 1 步：创建最高权限管理员账号并直接登录（返回 token 与 user，同时写 Cookie）。
+/// 仅当系统里还没有任何账号时可调用；再次调用返回 400「已完成初始化，请直接登录」。
+async fn setup_account(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<SetupAccountReq>) -> AppResult<Response> {
+    if setup_user_count(&st)? > 0 {
+        return Err(AppError::bad_request("已完成初始化，请直接登录"));
+    }
+    let username = validate_username(&req.username).map_err(AppError::bad_request)?;
+    validate_password(&req.password).map_err(AppError::bad_request)?;
+    let pw = req.password.clone();
+    let hash = tokio::task::spawn_blocking(move || hash_password(&pw))
+        .await
+        .map_err(|e| AppError::internal(format!("密码加密失败: {e}")))?
+        .map_err(|e| AppError::internal(e.message))?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let now = now_secs();
+    // 并发保护：在同一事务里再确认一次 users 为空，避免两个请求同时初始化出两个管理员
+    let inserted = st.db.call(|c| {
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
+        if n > 0 {
+            return Ok(false);
+        }
+        c.execute(
+            "INSERT INTO users(id, username, password_hash, is_admin, is_owner, display_name, avatar, created_at) VALUES (?1, ?2, ?3, 1, 1, '', '', ?4)",
+            params![id, username, hash, now],
+        )?;
+        Ok::<bool, rusqlite::Error>(true)
+    })?;
+    if !inserted {
+        return Err(AppError::bad_request("已完成初始化，请直接登录"));
+    }
+    crate::setup::save(&st.data_dir, &crate::setup::SetupState { pending_cast: true, completed_at: 0 })
+        .map_err(AppError::internal)?;
+    let token = new_token();
+    let device: String = req.device_id.trim().chars().filter(|c| !c.is_control()).take(64).collect();
+    st.db.call(|c| {
+        c.execute(
+            "INSERT INTO sessions(token, user_id, device_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![token, id, device, now],
+        )
+    })?;
+    crate::network::observe_request(&st, &headers);
+    tracing::info!("首次引导：已创建管理员账号「{}」", username);
+    let cookie = format!("qn_token={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000");
+    let mut resp = ok(json!({
+        "token": token,
+        "user": { "id": id, "username": username, "displayName": username, "avatar": "", "isAdmin": true, "isOwner": true }
+    }))
+    .into_response();
+    if let Ok(v) = HeaderValue::from_str(&cookie) {
+        resp.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    Ok(resp)
+}
+
+#[derive(Deserialize)]
+struct SetupCompleteReq {
+    #[serde(default)]
+    skipped: bool,
+}
+
+/// 首次引导第 2 步结束：已绑定小爱音箱（`skipped=false`）或选择跳过（`skipped=true`）。
+/// 需要管理员登录；清除 `setup.json` 的待完成标记，之后 Web 端直接进入主界面。
+async fn setup_complete(State(st): State<AppState>, user: AuthUser, Json(req): Json<SetupCompleteReq>) -> AppResult<Json<JsonValue>> {
+    if !user.is_admin {
+        return Err(AppError::forbidden("只有管理员可以完成首次引导"));
+    }
+    crate::setup::save(&st.data_dir, &crate::setup::SetupState { pending_cast: false, completed_at: now_secs() })
+        .map_err(AppError::internal)?;
+    tracing::info!("首次引导完成（{}）", if req.skipped { "跳过小爱音箱绑定" } else { "已绑定小爱音箱" });
+    Ok(ok(json!({ "ok": true, "skipped": req.skipped })))
 }
 
 async fn logout(State(st): State<AppState>, headers: HeaderMap) -> AppResult<Response> {

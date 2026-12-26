@@ -1488,6 +1488,7 @@
     syncLoginTitle();
     stopQrLogin();
     switchLoginTab('pwd');
+    $('setupView').classList.add('hidden');
     $('loginView').classList.remove('hidden');
     $('appView').classList.add('hidden');
     closeUserMenu();
@@ -1522,6 +1523,7 @@
     if (sm) sm.hidden = !admin;
   }
   function showApp() {
+    $('setupView').classList.add('hidden');
     $('loginView').classList.add('hidden');
     $('appView').classList.remove('hidden');
     applyUserChip();
@@ -1547,8 +1549,162 @@
     state.token = data.token;
     state.user = data.user;
     localStorage.setItem(TOKEN_KEY, data.token);
+    // 首次引导：账号已建好但第 2 步（小爱音箱）还没完成/跳过时，登录后接着引导（仅管理员）
+    if (data.user && data.user.isAdmin) {
+      try {
+        const sst = await api('/api/v1/setup/status');
+        if (sst && sst.needsCast) { showSetup(2, sst); return; }
+      } catch (e) { /* 旧服务端没有该接口时忽略 */ }
+    }
     showApp();
     await enterApp();
+  }
+
+  // ------------------------------------------------------------ 首次使用引导（1.0.2 起）
+  // 首次安装打开 Web 端：第 1 步设置管理员账号密码（服务端不再内置默认密码），
+  // 第 2 步绑定小爱音箱（复用设置页的小爱登录 / 扫码 / 设备选择逻辑），可跳过。
+  const setupState = { step: 1, cast: null, busy: false };
+
+  function setupCastReady() {
+    const c = setupState.cast || {};
+    return !!(c.loggedIn && c.deviceId);
+  }
+  function setupUpdateFinish() {
+    const btn = $('setupFinishBtn');
+    if (btn) btn.disabled = !setupCastReady();
+  }
+  function setupSetStepDot(step) {
+    const d1 = $('setupDot1'), d2 = $('setupDot2');
+    if (d1) { d1.classList.toggle('is-on', step === 1); d1.classList.toggle('is-done', step > 1); }
+    if (d2) d2.classList.toggle('is-on', step === 2);
+  }
+  /** 引导第 2 步的小爱音箱卡片：未登录 → 米家扫码 + 账号密码登录（与设置页同款元素 id）；已登录 → 选择目标音箱 */
+  function setupCastHtml(castD) {
+    const c = castD || {};
+    if (c.loggedIn) {
+      const cur = c.deviceName
+        ? ('当前：' + c.deviceName + (c.deviceModel ? '（' + c.deviceModel + '）' : ''))
+        : '从米家账号下的小爱音箱里选一台';
+      return '<div class="setup-cast__ok"><span class="setup-cast__ico" aria-hidden="true">' + ICON('speaker') + '</span>'
+        + '<div><b>小米账号已登录</b><span>' + esc(c.account || '') + '</span></div></div>'
+        + '<div class="field setup-field"><label for="setCastDevice">选择目标音箱</label>'
+        + '<select id="setCastDevice" class="setup-select" aria-label="目标音箱" disabled><option value="">正在读取设备…</option></select>'
+        + '<span class="setup-hint" id="setCastDevHint">' + esc(cur) + '</span></div>';
+    }
+    return '<div class="cast-qr" id="castQrBox">'
+      + '<div class="cast-qr-imgwrap"><img id="castQrImg" class="cast-qr-img" alt="小米账号登录二维码" hidden>'
+      + '<div class="cast-qr-mask" id="castQrMask" hidden><span id="castQrMaskText">二维码已过期</span><button type="button" class="set-btn" id="castQrRefresh"><span>刷新二维码</span></button></div></div>'
+      + '<div class="cast-qr-side"><div class="cast-qr-status" id="castQrStatus" role="status" aria-live="polite">正在生成二维码…</div>'
+      + '<p class="cast-qr-tips" id="castQrTips">正在向小米申请登录二维码…</p>'
+      + '<div class="cast-qr-acts"><button type="button" class="set-btn" id="castQrReload"><span>换一张二维码</span></button></div></div></div>'
+      + '<div class="setup-or"><span>或</span></div>'
+      + '<button type="button" class="btn-ghost setup-pw-toggle" id="castPwToggle" aria-expanded="false" aria-controls="castPwWrap"><span>改用小米账号密码登录</span></button>'
+      + '<div class="cast-pw setup-pw" id="castPwWrap" hidden>'
+      + '<div class="cast-form" id="castLoginBox">'
+      + '<input id="setCastUser" class="set-input" type="text" placeholder="小米账号（手机号 / 邮箱）" autocomplete="off" spellcheck="false" aria-label="小米账号">'
+      + '<input id="setCastPass" class="set-input" type="password" placeholder="密码" autocomplete="off" aria-label="小米账号密码">'
+      + '<button type="button" class="set-btn" id="setCastLogin">' + ICON('user') + '<span>登录</span></button></div>'
+      + '<div class="cast-form" id="castCaptchaBox" hidden><img id="castCaptchaImg" class="cast-captcha-img" alt="图形验证码"><input id="castCaptchaCode" class="set-input" type="text" placeholder="输入图中字符" autocomplete="off" maxlength="8" aria-label="图形验证码">'
+      + '<button type="button" class="set-btn" id="castCaptchaSubmit"><span>提交验证码</span></button><button type="button" class="set-btn" id="castCaptchaRefresh"><span>换一张</span></button></div>'
+      + '<div class="cast-verify" id="castVerifyBox" hidden>'
+      + '<div class="cast-verify-tip"><b>需要短信 / 邮箱二次验证</b><span>① 点下面按钮在新标签页打开小米验证页面　② 在小米页面点「获取验证码」　③ 把收到的验证码填到下面（不要在小米页面提交）</span></div>'
+      + '<div class="cast-form"><a id="castVerifyLink" class="set-btn cast-verify-link" target="_blank" rel="noopener noreferrer" hidden><span>打开小米验证页面 ↗</span></a>'
+      + '<input id="castVerifyCode" class="set-input" type="text" placeholder="短信 / 邮箱验证码" autocomplete="off" maxlength="10" aria-label="二次验证码"><button type="button" class="set-btn" id="castVerifySubmit"><span>完成验证</span></button></div></div>'
+      + '</div>';
+  }
+  async function setupRenderCast() {
+    let c = null;
+    try { c = await api('/api/v1/cast/status'); } catch (e) { /* 状态读取失败按未登录渲染 */ }
+    const box = $('setupCastBox');
+    if (!box) return;
+    box.innerHTML = setupCastHtml(c || {});
+    setupState.cast = c || {};
+    const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+    const afterOk = async () => { await setupRenderCast(); };
+    bindCastLoginSettings(on, afterOk);
+    initCastQrSettings(on, afterOk);
+    initCastDeviceList(c || {}, (dev) => {
+      if (!setupState.cast) setupState.cast = {};
+      setupState.cast.deviceId = dev.deviceId;
+      setupState.cast.deviceName = dev.name;
+      setupState.cast.deviceModel = dev.hardware || '';
+      setupUpdateFinish();
+    });
+    setupUpdateFinish();
+  }
+  function showSetup(step, sst) {
+    const s = step === 2 ? 2 : 1;
+    setupState.step = s;
+    stopQrLogin();
+    $('loginView').classList.add('hidden');
+    $('appView').classList.add('hidden');
+    $('setupView').classList.remove('hidden');
+    closeUserMenu();
+    document.title = '首次使用引导 - 青柠音乐';
+    $('setupStep1').classList.toggle('hidden', s !== 1);
+    $('setupStep2').classList.toggle('hidden', s !== 2);
+    setupSetStepDot(s);
+    if (s === 1) {
+      const u = $('setupUser');
+      if (u && !u.value) u.value = (sst && sst.defaultUsername) || 'admin';
+      const err = $('setupAccErr');
+      if (err) err.textContent = '';
+      setTimeout(() => { const f = $('setupPass'); if (f) f.focus(); }, 40);
+    } else {
+      const box = $('setupCastBox');
+      if (box) box.innerHTML = '<p class="loading" role="status">正在读取小米账号状态…</p>';
+      setupUpdateFinish();
+      setupRenderCast();
+    }
+  }
+  async function setupSubmitAccount(ev) {
+    if (ev) ev.preventDefault();
+    const username = (($('setupUser') || {}).value || '').trim();
+    const password = ($('setupPass') || {}).value || '';
+    const password2 = ($('setupPass2') || {}).value || '';
+    const err = $('setupAccErr');
+    const fail = (msg) => { if (err) err.textContent = msg; };
+    fail('');
+    if (!username) return fail('请输入用户名');
+    if (username.length < 2 || username.length > 24) return fail('用户名长度需为 2–24 个字符');
+    if (password.length < 6) return fail('密码长度需为 6–64 位');
+    if (password !== password2) return fail('两次输入的密码不一致');
+    const btn = $('setupAccBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const data = await api('/api/v1/setup/account', { method: 'POST', body: { username, password, deviceId: 'web-' + navigator.userAgent.slice(0, 40) } });
+      state.token = data.token;
+      state.user = data.user;
+      localStorage.setItem(TOKEN_KEY, data.token);
+      showSetup(2);
+    } catch (e) {
+      fail(e.message || '创建账号失败，请重试');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+  async function setupFinishCast(skipped) {
+    if (setupState.busy) return;
+    if (!skipped) {
+      const c = setupState.cast || {};
+      if (!c.loggedIn) { toast('请先完成小米账号登录，或点「跳过，稍后设置」'); return; }
+      if (!c.deviceId) { toast('请先选择一台小爱音箱，或点「跳过，稍后设置」'); return; }
+    }
+    setupState.busy = true;
+    const skipBtn = $('setupSkipBtn'), finBtn = $('setupFinishBtn');
+    if (skipBtn) skipBtn.disabled = true;
+    if (finBtn) finBtn.disabled = true;
+    try {
+      await api('/api/v1/setup/complete', { method: 'POST', body: { skipped: !!skipped } });
+      if (skipped) fetch('/api/v1/cast/qr', { method: 'DELETE' }).catch(() => {});
+      await enterApp();
+    } catch (e) {
+      toast('保存失败：' + e.message);
+      if (skipBtn) skipBtn.disabled = false;
+      setupUpdateFinish();
+    } finally {
+      setupState.busy = false;
+    }
   }
 
   // ------------------------------------------------------------ 扫码登录（服务端 0.3.12）
@@ -3187,6 +3343,9 @@
   // ------------------------------------------------------------ 事件绑定
   function bindNavEvents() {
     $('loginForm').addEventListener('submit', doLogin);
+    if ($('setupAccForm')) $('setupAccForm').addEventListener('submit', setupSubmitAccount);
+    if ($('setupSkipBtn')) $('setupSkipBtn').addEventListener('click', () => setupFinishCast(true));
+    if ($('setupFinishBtn')) $('setupFinishBtn').addEventListener('click', () => setupFinishCast(false));
     $('tabPwd').addEventListener('click', () => switchLoginTab('pwd'));
     $('tabQr').addEventListener('click', () => switchLoginTab('qr'));
     $('loginQrRefresh').addEventListener('click', () => startQrLogin());
@@ -3645,10 +3804,10 @@
       btn.innerHTML = '<span>' + (show ? '收起密码登录' : '改用密码登录') + '</span>';
     }
   }
-  async function castLoginFlow(d) {
+  async function castLoginFlow(d, afterOk) {
     if (d && d.state === 'ok') {
       toast('已绑定小米账号');
-      await loadSettings();
+      if (afterOk) await afterOk(); else await loadSettings();
       return;
     }
     const capBox = $('castCaptchaBox');
@@ -3677,7 +3836,7 @@
       toast(d.message || '请先打开小米验证页面获取验证码');
     }
   }
-  function bindCastLoginSettings(on) {
+  function bindCastLoginSettings(on, afterOk) {
     // 登录
     const submitLogin = async () => {
       const u = (($('setCastUser') || {}).value || '').trim();
@@ -3685,7 +3844,7 @@
       if (!u || !pw) { toast('请输入小米账号和密码'); return; }
       const btn = $('setCastLogin');
       if (btn) { btn.disabled = true; btn.textContent = '登录中…'; }
-      try { await castLoginFlow(await api('/api/v1/cast/account', { method: 'POST', body: { username: u, password: pw } })); }
+      try { await castLoginFlow(await api('/api/v1/cast/account', { method: 'POST', body: { username: u, password: pw } }), afterOk); }
       catch (e) { toast(e.message); }
       const b = $('setCastLogin');
       if (b && b.isConnected) { b.disabled = false; b.innerHTML = ICON('user') + '<span>登录</span>'; }
@@ -3697,7 +3856,7 @@
     const submitCaptcha = async () => {
       const code = (($('castCaptchaCode') || {}).value || '').trim();
       if (!code) { toast('请输入图中的验证码'); return; }
-      try { await castLoginFlow(await api('/api/v1/cast/captcha', { method: 'POST', body: { code } })); }
+      try { await castLoginFlow(await api('/api/v1/cast/captcha', { method: 'POST', body: { code } }), afterOk); }
       catch (e) { toast(e.message); }
     };
     on('castCaptchaSubmit', 'click', submitCaptcha);
@@ -3715,14 +3874,14 @@
     const submitVerify = async () => {
       const code = (($('castVerifyCode') || {}).value || '').trim();
       if (!code) { toast('请输入短信/邮箱验证码'); return; }
-      try { await castLoginFlow(await api('/api/v1/cast/verify', { method: 'POST', body: { code } })); }
+      try { await castLoginFlow(await api('/api/v1/cast/verify', { method: 'POST', body: { code } }), afterOk); }
       catch (e) { toast(e.message); }
     };
     on('castVerifySubmit', 'click', submitVerify);
     on('castVerifyCode', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitVerify(); } });
   }
 
-  function initCastQrSettings(on) {
+  function initCastQrSettings(on, afterOk) {
     // ---- 米家扫码登录（默认方式；密码表单收在「改用密码登录」里）----
     castShowPw(false);
     const qr = { gen: 0, id: '', timer: null, tick: null, expiresAt: 0, fails: 0 };
@@ -3744,7 +3903,7 @@
           qrStop();
           qrMask(true, '登录成功');
           toast('已通过米家扫码登录小米账号');
-          await loadSettings();
+          if (afterOk) await afterOk(); else await loadSettings();
           return;
         }
         if (r && r.state === 'expired') {
@@ -3810,6 +3969,48 @@
     on('castPwToggle', 'click', () => { const w = $('castPwWrap'); castShowPw(w ? w.hidden : true); });
   }
 
+  /** 拉取米家账号下的小爱音箱列表并填充 #setCastDevice（设置页与首次引导共用）；onDevicePicked 在选择成功后回调 */
+  function initCastDeviceList(c, onDevicePicked) {
+    const sel = $('setCastDevice');
+    if (!sel || !c.loggedIn) return;
+    api('/api/v1/cast/devices').then((d) => {
+      const s2 = $('setCastDevice');
+      if (!s2 || !s2.isConnected) return;
+      const list = (d && d.devices) || [];
+      if (!list.length) {
+        s2.innerHTML = '<option value="">没有找到小爱音箱</option>';
+        const hint = $('setCastDevHint');
+        if (hint) hint.textContent = '米家账号下没有找到小爱音箱';
+        return;
+      }
+      s2.innerHTML = list.map((dv) => '<option value="' + esc(dv.deviceId) + '">' + esc(dv.name)
+        + (dv.hardware ? '（' + esc(dv.hardware) + '）' : '')
+        + (dv.presence && dv.presence !== 'online' ? ' · 离线' : '') + '</option>').join('');
+      if (c.deviceId && list.some((dv) => dv.deviceId === c.deviceId)) s2.value = c.deviceId;
+      s2.disabled = false;
+      const hint = $('setCastDevHint');
+      if (hint) hint.textContent = '从米家账号下的小爱音箱里选一台（' + list.length + ' 台）';
+      s2.addEventListener('change', async () => {
+        const v = s2.value;
+        if (!v) return;
+        s2.disabled = true;
+        try {
+          const r = await api('/api/v1/cast/device', { method: 'POST', body: { deviceId: v } });
+          toast('已选择音箱：' + r.device.name);
+          if (state.cast) { state.cast.deviceId = r.device.deviceId; state.cast.deviceName = r.device.name; state.cast.deviceModel = r.device.hardware; }
+          if (hint) hint.textContent = '当前：' + r.device.name + (r.device.hardware ? '（' + r.device.hardware + '）' : '');
+          if (onDevicePicked) onDevicePicked(r.device);
+        } catch (e) { toast(e.message); }
+        s2.disabled = false;
+      });
+    }).catch((e) => {
+      const s2 = $('setCastDevice');
+      if (s2 && s2.isConnected) { s2.innerHTML = '<option value="">读取设备失败</option>'; }
+      const hint = $('setCastDevHint');
+      if (hint) hint.textContent = '读取设备失败：' + e.message + '（重新打开设置页可重试）';
+    });
+  }
+
   function initCastDeviceSettings(c, on) {
     // 强制结束别人的推送占用（管理员）
     on('setCastForceStop', 'click', async () => {
@@ -3851,45 +4052,7 @@
         await loadSettings();
       } catch (e) { toast(e.message); }
     });
-    // 设备列表（登录后异步拉取，云端接口约 1 秒）
-    const sel = $('setCastDevice');
-    if (sel && c.loggedIn) {
-      api('/api/v1/cast/devices').then((d) => {
-        const s2 = $('setCastDevice');
-        if (!s2 || !s2.isConnected) return;
-        const list = (d && d.devices) || [];
-        if (!list.length) {
-          s2.innerHTML = '<option value="">没有找到小爱音箱</option>';
-          const hint = $('setCastDevHint');
-          if (hint) hint.textContent = '米家账号下没有找到小爱音箱';
-          return;
-        }
-        s2.innerHTML = list.map((dv) => '<option value="' + esc(dv.deviceId) + '">' + esc(dv.name)
-          + (dv.hardware ? '（' + esc(dv.hardware) + '）' : '')
-          + (dv.presence && dv.presence !== 'online' ? ' · 离线' : '') + '</option>').join('');
-        if (c.deviceId && list.some((dv) => dv.deviceId === c.deviceId)) s2.value = c.deviceId;
-        s2.disabled = false;
-        const hint = $('setCastDevHint');
-        if (hint) hint.textContent = '从米家账号下的小爱音箱里选一台（' + list.length + ' 台）';
-        s2.addEventListener('change', async () => {
-          const v = s2.value;
-          if (!v) return;
-          s2.disabled = true;
-          try {
-            const r = await api('/api/v1/cast/device', { method: 'POST', body: { deviceId: v } });
-            toast('已选择音箱：' + r.device.name);
-            if (state.cast) { state.cast.deviceId = r.device.deviceId; state.cast.deviceName = r.device.name; state.cast.deviceModel = r.device.hardware; }
-            if (hint) hint.textContent = '当前：' + r.device.name + (r.device.hardware ? '（' + r.device.hardware + '）' : '');
-          } catch (e) { toast(e.message); }
-          s2.disabled = false;
-        });
-      }).catch((e) => {
-        const s2 = $('setCastDevice');
-        if (s2 && s2.isConnected) { s2.innerHTML = '<option value="">读取设备失败</option>'; }
-        const hint = $('setCastDevHint');
-        if (hint) hint.textContent = '读取设备失败：' + e.message + '（重新打开设置页可重试）';
-      });
-    }
+    initCastDeviceList(c);
     // 音箱访问地址
     on('setCastBaseSave', 'click', async () => {
       const inp = $('setCastBase');
@@ -4520,10 +4683,16 @@
     audio.volume = state.prefs.volume / 100;
     syncVolumeUi();
     syncMute();
+    // 首次使用引导（1.0.2 起）：还没有任何账号 → 先设置管理员账号密码（旧服务端无此接口时按普通流程）
+    let sst = null;
+    try { sst = await api('/api/v1/setup/status'); } catch (e) { sst = null; }
+    if (sst && sst.needsAccount) { showSetup(1, sst); return; }
     if (state.token) {
       try {
         const me = await api('/api/v1/me');
         state.user = me.user;
+        // 账号已建好但引导第 2 步（小爱音箱）还没完成或跳过 → 接着引导（仅管理员）
+        if (sst && sst.needsCast && me.user && me.user.isAdmin) { showSetup(2, sst); return; }
         showApp();
         await enterApp();
         return;

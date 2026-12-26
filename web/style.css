@@ -275,6 +275,41 @@ ul{ margin:0; padding:0; list-style:none; }
 .login-qr__hint{ margin:var(--s-2) 0 0; max-width:300px; font-size:12px; line-height:1.7; color:var(--fg-dim); }
 .login-qr__refresh{ margin-top:var(--s-4); }
 
+/* 首次使用引导（1.0.2 起：设置管理员账号 → 可选绑定小爱音箱） */
+.setup-steps{ margin:var(--s-7) 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:var(--s-3); }
+.setup-step{ display:flex; align-items:center; gap:var(--s-3); padding:12px 14px; border-radius:var(--r-md); border:1px solid var(--line-soft); background:var(--card-2); color:var(--fg-dim); transition:border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.setup-step b{ width:28px; height:28px; flex:none; display:grid; place-items:center; border-radius:50%; font-size:13px; font-weight:700; background:var(--bg-elev); border:1px solid var(--line-strong); color:var(--fg-dim); }
+.setup-step span{ display:flex; flex-direction:column; gap:1px; min-width:0; }
+.setup-step strong{ font-size:13.5px; font-weight:600; color:var(--fg-2); }
+.setup-step em{ font-style:normal; font-size:11.5px; color:var(--fg-mute); }
+.setup-step.is-on{ border-color:var(--accent-ring); background:var(--accent-soft); }
+.setup-step.is-on b{ background:var(--accent); border-color:transparent; color:#fff; }
+.setup-step.is-on strong{ color:var(--fg); }
+.setup-step.is-done b{ background:var(--mint); border-color:transparent; color:#0b1a14; }
+.setup-kicker{ display:inline-flex; align-items:center; gap:6px; margin-bottom:10px; padding:3px 10px; border-radius:999px; font-size:11px; font-weight:600; letter-spacing:.04em; color:var(--accent-2); background:var(--accent-soft); border:1px solid var(--accent-ring); }
+.setup__card h2{ margin:0; }
+.setup-cast{ margin:0 0 var(--s-4); }
+.setup-cast .cast-qr{ flex-direction:column; align-items:center; gap:var(--s-3); }
+.setup-cast .cast-qr-side{ align-items:center; text-align:center; flex:0 1 auto; min-width:0; }
+.setup-cast .cast-qr-acts{ justify-content:center; }
+.setup-or{ display:flex; align-items:center; gap:10px; margin:14px 0 10px; font-size:11.5px; color:var(--fg-mute); }
+.setup-or::before,.setup-or::after{ content:""; flex:1; height:1px; background:var(--line-soft); }
+.setup-pw-toggle{ width:100%; justify-content:center; }
+.setup-pw{ margin-top:10px; padding:12px; border-radius:var(--r-md); border:1px solid var(--line-soft); background:var(--bg-elev); }
+.setup-pw .cast-form{ flex-wrap:nowrap; }
+.setup-pw .cast-form .set-input{ flex:1 1 0; min-width:0; }
+.setup-cast__ok{ display:flex; align-items:center; gap:12px; padding:12px 14px; margin-bottom:14px; border-radius:var(--r-md); border:1px solid var(--line-soft); background:var(--card-2); }
+.setup-cast__ico{ width:38px; height:38px; flex:none; display:grid; place-items:center; border-radius:11px; background:var(--accent-soft); border:1px solid var(--accent-ring); color:var(--accent); }
+.setup-cast__ico .icon{ width:18px; height:18px; }
+.setup-cast__ok b{ display:block; font-size:13.5px; font-weight:600; color:var(--fg); }
+.setup-cast__ok span{ display:block; font-size:12px; color:var(--fg-dim); margin-top:2px; }
+.setup-field{ margin-bottom:0; }
+.setup-select{ width:100%; height:46px; padding:0 12px; border-radius:var(--r-sm); background:var(--bg-elev); border:1px solid var(--line-strong); color:var(--fg); font-size:14px; }
+.setup-select:focus{ outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-glow); }
+.setup-hint{ font-size:12px; color:var(--fg-dim); }
+.setup-actions{ display:flex; align-items:center; gap:10px; margin-top:var(--s-4); }
+.setup-actions .btn-ghost,.setup-actions .btn-primary{ flex:1 1 0; justify-content:center; }
+
 /* ============================================================
    App shell — 三栏
    ============================================================ */

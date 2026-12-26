@@ -5,6 +5,16 @@
 
 ## 服务端（`server/` / 内置 Web 端）
 
+### 1.0.2（2026-12-26）
+
+- **首次安装引导**：首次启动（`users` 为空）且未显式提供 `--admin-password` / `QN_ADMIN_PASSWORD` 时不再自动创建管理员、不再有默认密码；Web 端首次打开进入两步引导：
+  1. 设置管理员用户名与密码（`POST /api/v1/setup/account`，创建后直接登录）；
+  2. 绑定小爱音箱（可选，复用 `/api/v1/cast/*`；可点「跳过，稍后设置」，`POST /api/v1/setup/complete`）。
+- 新增公开接口 `GET /api/v1/setup/status`（`{ needsAccount, needsCast, defaultUsername }`）与 `POST /api/v1/setup/complete`；引导状态持久化在 `data_dir/setup.json`（`pendingCast` / `completedAt`）。
+- 显式提供 `--admin-password`（脚本 / 测试 / CLI）时仍直接建号并视为已完成引导；已有账号的老安装不受影响。
+- 飞牛 fnOS 启动脚本不再导出默认密码 `qingning1234`；安装向导新增「安装完成后怎么开始用」提示（打开网页按引导设置账号 → 可选绑定小爱音箱）。
+- 其余接口与 1.0.1 一致，无破坏性变更。
+
 ### 1.0.1（2026-12-26 发布）
 
 - `GET /api/v1/client/downloads` 响应新增 `backupUrl`（备用下载，默认百度网盘分享链接，环境变量 `QN_BACKUP_URL` 可覆盖，空串则不显示）与 `siteUrl`（项目介绍页 `https://ziyang89.github.io/QingningMusicEcosystem/`）。

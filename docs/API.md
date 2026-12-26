@@ -1,7 +1,7 @@
 # 青柠音乐 API v1 契约
 
 > 面向：青柠音乐 4 端客户端适配（P4）、第三方脚本。
-> 基地址：`http(s)://<host>:58300`；除 `/api/v1/health` 与 `/api/v1/auth/login` 外均需登录。
+> 基地址：`http(s)://<host>:58300`；除 `/api/v1/health`、`/api/v1/auth/login`、`/api/v1/client/*` 与首次引导接口（`/api/v1/setup/status`、未初始化时的 `/api/v1/setup/account`）外均需登录。
 > 同一个 58300 端口同时支持 HTTP 与 HTTPS（服务端按 TLS ClientHello 自动识别）；启用 HTTPS 后可用 `https://<域名>:58300` 访问。
 
 ## 0. 约定
@@ -42,6 +42,9 @@
 | GET | `/api/v1/tls/status` | 登录 | HTTPS 状态 → `{ enabled, certPath, keyPath, certExists, keyExists }` |
 | PUT | `/api/v1/tls` | 管理员 | body `{ cert: "<PEM 证书链>", key: "<PEM 私钥>" }`：校验证书与私钥匹配后写入 data 目录 `cert.pem` / `key.pem` 并立即启用 HTTPS（热生效，无需重启）→ `{ enabled: true }`；内容无效 400 |
 | DELETE | `/api/v1/tls` | 管理员 | 关闭 HTTPS 并删除保存的证书与私钥 → `{ enabled: false }`（仅提供 HTTP） |
+| GET | `/api/v1/setup/status` | **公开（1.0.2）**。首次使用引导状态：`{ needsAccount, needsCast, defaultUsername }`。`needsAccount=true` 表示库里还没有任何账号（首次打开 Web 端先显示「设置管理员账号密码」）；`needsCast=true` 表示账号已通过引导创建、但第 2 步「绑定小爱音箱」还没完成或跳过；`defaultUsername` 为建议用户名（`--admin-user` / `QN_ADMIN_USER`，默认 `admin`）。`Cache-Control: no-store` |
+| POST | `/api/v1/setup/account` | **公开，仅当系统还没有任何账号时可调用（1.0.2）**。body `{ username, password, deviceId? }` → 创建最高权限管理员（`is_admin=1, is_owner=1`）并直接登录：`data: { token, user }` + `Set-Cookie: qn_token`（与登录一致）。用户名 2–24 位、密码 6–64 位；已有账号时返回 400「已完成初始化，请直接登录」；成功后 `setup.json` 记录 `pendingCast=true` |
+| POST | `/api/v1/setup/complete` | **需管理员登录（1.0.2）**。body `{ skipped?: bool }` → 结束引导第 2 步（已绑定小爱音箱或选择跳过），清除 `pendingCast` 并写入完成时间；可重复调用（幂等）。响应 `{ ok: true, skipped }` |
 | POST | `/api/v1/auth/login` | body `{ username, password, deviceId? }` → `data: { token, user: { id, username, displayName, avatar, isAdmin, isOwner } }` + `Set-Cookie: qn_token`。失败限流：同一用户名 5 分钟内 8 次；同一来源 IP 5 分钟内 20 次（超限 429 `42900`） |
 | POST | `/api/v1/auth/logout` | 删除当前 token 会话并清 Cookie |
 | GET | `/api/v1/me` | `{ user: {...}, favoriteCount }` |

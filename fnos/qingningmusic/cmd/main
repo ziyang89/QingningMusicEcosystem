@@ -122,7 +122,9 @@ start_app() {
         export QN_BIND="[::]:${PORT}"
         export QN_DATA_DIR="${DATA_DIR}"
         export QN_ADMIN_USER="${QN_ADMIN_USER:-admin}"
-        export QN_ADMIN_PASSWORD="${QN_ADMIN_PASSWORD:-qingning1234}"
+        # 1.0.2 起不再内置默认密码：首次安装后打开 Web 端按引导设置管理员账号密码（小爱音箱可跳过）。
+        # 如需预设账号密码（跳过引导第 1 步），可在环境里显式提供 QN_ADMIN_PASSWORD。
+        if [ -n "${QN_ADMIN_PASSWORD:-}" ]; then export QN_ADMIN_PASSWORD; fi
         export QN_SCAN_ON_START="${QN_SCAN_ON_START:-true}"
         export QN_FFMPEG="${FF_BIN}"
         export QN_FFPROBE="${QN_FFPROBE:-ffprobe}"

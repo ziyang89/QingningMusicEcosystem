@@ -114,6 +114,63 @@
   </div>
 </div>
 
+<!-- ============================ 首次使用引导（1.0.2 起：首次安装打开 Web 端先设置管理员账号 → 可选绑定小爱音箱） ============================ -->
+<div id="setupView" class="login setup hidden">
+  <div class="login__panel">
+    <section class="login__hero">
+      <div class="login__brand">
+        <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-logo"/></svg></span>
+        <span class="logo-txt"><b>青柠音乐</b><span>QingNing Music</span></span>
+      </div>
+      <h1 class="login__title">第一次见面，<br>先把账号配好。</h1>
+      <p class="login__lede">首次使用只需两步：先设置管理员账号密码（登录网页与各端客户端都靠它），再按需绑定小爱音箱；第二步可以跳过，之后在「设置」里随时配置。</p>
+      <ol class="setup-steps" aria-label="首次使用引导步骤">
+        <li class="setup-step is-on" id="setupDot1"><b>1</b><span><strong>设置管理员账号</strong><em>用户名 + 密码，用于登录与授权各端</em></span></li>
+        <li class="setup-step" id="setupDot2"><b>2</b><span><strong>绑定小爱音箱</strong><em>可选，可跳过稍后在设置里配置</em></span></li>
+      </ol>
+    </section>
+
+    <section class="login__card setup__card" aria-label="首次使用引导">
+      <div id="setupStep1">
+        <div class="setup-kicker">第 1 步 / 共 2 步</div>
+        <h2>创建管理员账号</h2>
+        <p class="login__sub">这个账号用来登录网页与 Windows、手机、平板、电视、车机客户端，也可以授权手机扫码登录。请设置一个只有你知道的密码。</p>
+        <form id="setupAccForm" novalidate>
+          <div class="field">
+            <label for="setupUser">用户名</label>
+            <input id="setupUser" name="username" type="text" autocomplete="username" placeholder="例如 admin" maxlength="24" required>
+          </div>
+          <div class="field">
+            <label for="setupPass">密码</label>
+            <input id="setupPass" name="password" type="password" autocomplete="new-password" placeholder="至少 6 位" maxlength="64" required>
+          </div>
+          <div class="field">
+            <label for="setupPass2">确认密码</label>
+            <input id="setupPass2" name="password2" type="password" autocomplete="new-password" placeholder="再输入一次密码" maxlength="64" required>
+          </div>
+          <p id="setupAccErr" class="login__err" role="alert"></p>
+          <button type="submit" id="setupAccBtn" class="btn-primary btn-block">
+            <span>创建账号并继续</span>
+          </button>
+        </form>
+        <p class="login__foot">账号与密码只保存在这台 NAS 上；登录后可在「设置」里修改密码或新增其他账号。</p>
+      </div>
+
+      <div id="setupStep2" class="hidden">
+        <div class="setup-kicker">第 2 步 / 共 2 步</div>
+        <h2>绑定小爱音箱（可选）</h2>
+        <p class="login__sub">把歌曲一键流转到家里的小爱音箱播放。现在不想设置可以直接跳过，之后在「设置 → 小爱音箱」里随时配置。</p>
+        <div id="setupCastBox" class="setup-cast"><p class="loading" role="status">正在读取小米账号状态…</p></div>
+        <div class="setup-actions">
+          <button type="button" class="btn-ghost" id="setupSkipBtn"><span>跳过，稍后设置</span></button>
+          <button type="button" class="btn-primary" id="setupFinishBtn" disabled><span>完成，进入青柠音乐</span></button>
+        </div>
+        <p class="login__foot">小爱音箱需要与这台 NAS 在同一局域网；支持米家 App 扫码或小米账号密码登录。</p>
+      </div>
+    </section>
+  </div>
+</div>
+
 <!-- ============================ 主界面 ============================ -->
 <div id="appView" class="app hidden">
 

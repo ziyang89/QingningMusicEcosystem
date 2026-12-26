@@ -10,6 +10,7 @@ mod network;
 mod netbind;
 mod pinyin;
 mod qrlogin;
+mod setup;
 mod social;
 mod state;
 mod tidy;
@@ -136,12 +137,6 @@ async fn favicon_ico() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-fn random_password() -> String {
-    use uuid::Uuid;
-    let s = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    s[..12].to_string()
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -189,16 +184,27 @@ async fn main() -> anyhow::Result<()> {
 
     let user_count: i64 = db.call(|c| c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)))?;
     if user_count == 0 {
-        let pw = cfg.admin_password.clone().unwrap_or_else(random_password);
-        let hash = auth::hash_password(&pw)?;
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        db.call(|c| {
-            c.execute(
-                "INSERT INTO users(id, username, password_hash, is_admin, is_owner, created_at) VALUES (?1, ?2, ?3, 1, 1, ?4)",
-                rusqlite::params![id, cfg.admin_user, hash, models::now_secs()],
-            )
-        })?;
-        tracing::info!("首次启动：已创建管理员账号「{}」，密码：{}（请妥善保管）", cfg.admin_user, pw);
+        match cfg.admin_password.clone().filter(|p| !p.trim().is_empty()) {
+            // 显式给了管理员密码（脚本 / 环境变量 / CLI）：保持旧行为直接建号，并视为已完成首次引导
+            Some(pw) => {
+                let hash = auth::hash_password(&pw)?;
+                let id = uuid::Uuid::new_v4().simple().to_string();
+                db.call(|c| {
+                    c.execute(
+                        "INSERT INTO users(id, username, password_hash, is_admin, is_owner, created_at) VALUES (?1, ?2, ?3, 1, 1, ?4)",
+                        rusqlite::params![id, cfg.admin_user, hash, models::now_secs()],
+                    )
+                })?;
+                let _ = crate::setup::save(&data_dir, &crate::setup::SetupState { pending_cast: false, completed_at: models::now_secs() });
+                tracing::info!("首次启动：已按启动参数创建管理员账号「{}」（跳过 Web 首次引导）", cfg.admin_user);
+            }
+            // 1.0.2 起：没有预设密码时不自动建号，等用户在浏览器里完成首次引导（设置账号密码 → 可选绑定小爱音箱）
+            None => {
+                tracing::info!(
+                    "首次启动：尚未创建管理员账号。请在浏览器打开服务端完成首次引导：① 设置管理员账号密码 ② 绑定小爱音箱（可跳过）"
+                );
+            }
+        }
     }
 
     // 本机监听端口（局域网端点用；TLS 与 HTTP 同端口自动识别，LAN 一律给 http）

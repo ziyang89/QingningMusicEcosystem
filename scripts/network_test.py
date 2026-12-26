@@ -50,13 +50,14 @@ def udp_discover(port, magic=b"QN_DISCOVER_V1", timeout=1.2):
 
 
 class Server:
-    def __init__(self, bin_path, data_dir, port, disc_port, extra=None, env=None):
+    def __init__(self, bin_path, data_dir, port, disc_port, extra=None, env=None, admin_password="test1234"):
         self.bin = bin_path
         self.data_dir = data_dir
         self.port = port
         self.disc_port = disc_port
         self.extra = extra or []
         self.env = env or {}
+        self.admin_password = admin_password
         self.proc = None
 
     def start(self):
@@ -65,9 +66,8 @@ class Server:
             "--bind", f"127.0.0.1:{self.port}",
             "--data-dir", self.data_dir,
             "--admin-user", "admin",
-            "--admin-password", "test1234",
             "--discover-port", str(self.disc_port),
-        ] + self.extra
+        ] + (["--admin-password", self.admin_password] if self.admin_password is not None else []) + self.extra
         env = None
         if self.env:
             env = dict(os.environ)
@@ -261,6 +261,106 @@ def fallback_tests(bin_path, base_port):
         mock.shutdown()
         mock.server_close()
         shutil.rmtree(data_dir, ignore_errors=True)
+
+
+def setup_tests(bin_path, base_port):
+    """首次安装引导（1.0.2 起）：无账号时打开 Web 端先设置管理员账号密码，再可选绑定小爱音箱（可跳过）。"""
+    print("== 首次安装引导 /api/v1/setup/* ==")
+    data_dir = tempfile.mkdtemp(prefix="qn_setup_")
+    port = base_port + 30
+    disc_port = base_port + 31
+    base = f"http://127.0.0.1:{port}"
+    # 不传 --admin-password：模拟飞牛首次安装，不自动建号
+    srv = Server(bin_path, data_dir, port, disc_port, admin_password=None)
+    srv2 = None
+    d2 = None
+    try:
+        check("引导测试服务端启动（无 --admin-password）", srv.start())
+        st, hd, r = http(base, "GET", "/api/v1/setup/status")
+        d = (r or {}).get("data") or {}
+        check(
+            "首次启动：needsAccount=true / needsCast=false / defaultUsername=admin",
+            st == 200 and d.get("needsAccount") is True and d.get("needsCast") is False and d.get("defaultUsername") == "admin",
+            str(d),
+        )
+        check("setup/status 免登录 + no-store", st == 200 and "no-store" in hd.get("cache-control", ""), hd.get("cache-control", ""))
+        st, _, r = http(base, "POST", "/api/v1/auth/login", body={"username": "admin", "password": "test1234"})
+        check("未初始化时用默认密码登录失败（401）", st == 401, f"{st} {r}")
+        st, _, r = http(base, "GET", "/api/v1/me")
+        check("未初始化时 /me 未登录 401", st == 401, f"{st}")
+
+        # 参数校验
+        st, _, r = http(base, "POST", "/api/v1/setup/account", body={"username": "a", "password": "test1234"})
+        check("setup/account 用户名过短 → 400", st == 400 and "用户名" in ((r or {}).get("msg") or ""), f"{st} {r}")
+        st, _, r = http(base, "POST", "/api/v1/setup/account", body={"username": "admin", "password": "123"})
+        check("setup/account 密码过短 → 400", st == 400 and "密码" in ((r or {}).get("msg") or ""), f"{st} {r}")
+        st, _, r = http(base, "GET", "/api/v1/setup/status")
+        check("校验失败不会建号（仍 needsAccount）", ((r or {}).get("data") or {}).get("needsAccount") is True, str(r))
+
+        # 第 1 步：创建管理员账号（返回 token，自动登录）
+        st, _, r = http(base, "POST", "/api/v1/setup/account", body={"username": "owner", "password": "Owner#2026", "deviceId": "web-test"})
+        d = (r or {}).get("data") or {}
+        tok = d.get("token") or ""
+        u = d.get("user") or {}
+        check(
+            "setup/account 创建管理员并返回 token（isAdmin + isOwner）",
+            st == 200 and len(tok) > 20 and u.get("username") == "owner" and u.get("isAdmin") is True and u.get("isOwner") is True,
+            str(d)[:200],
+        )
+        st, _, r = http(base, "GET", "/api/v1/me", token=tok)
+        check("setup/account 返回的 token 可直接用（/me 200）", st == 200 and ((r or {}).get("data") or {}).get("user", {}).get("username") == "owner", str(r)[:160])
+        st, _, r = http(base, "GET", "/api/v1/setup/status")
+        d = (r or {}).get("data") or {}
+        check("建号后：needsAccount=false / needsCast=true", d.get("needsAccount") is False and d.get("needsCast") is True, str(d))
+
+        # 再次调用 setup/account 被拒
+        st, _, r = http(base, "POST", "/api/v1/setup/account", body={"username": "hacker", "password": "Hacker#2026"})
+        check("已有账号后 setup/account → 400 已完成初始化", st == 400 and "初始化" in ((r or {}).get("msg") or ""), f"{st} {r}")
+
+        # 第 2 步：需要管理员登录；未登录 401
+        st, _, r = http(base, "POST", "/api/v1/setup/complete", body={"skipped": True})
+        check("setup/complete 未登录 → 401", st == 401, f"{st} {r}")
+        st, _, r = http(base, "POST", "/api/v1/setup/complete", token=tok, body={"skipped": True})
+        d = (r or {}).get("data") or {}
+        check("setup/complete（跳过小爱音箱）→ 200 skipped=true", st == 200 and d.get("ok") is True and d.get("skipped") is True, str(d))
+        st, _, r = http(base, "GET", "/api/v1/setup/status")
+        d = (r or {}).get("data") or {}
+        check("跳过后：needsAccount=false / needsCast=false", d.get("needsAccount") is False and d.get("needsCast") is False, str(d))
+        st, _, r = http(base, "POST", "/api/v1/setup/complete", token=tok, body={"skipped": False})
+        check("setup/complete 可重复调用（幂等 200）", st == 200, f"{st} {r}")
+        sjson = open(os.path.join(data_dir, "setup.json"), encoding="utf-8").read() if os.path.isfile(os.path.join(data_dir, "setup.json")) else ""
+        check("setup.json 已落盘（pendingCast=false）", '"pendingCast": false' in sjson, sjson[:120])
+
+        # 用新账号密码登录
+        st, _, r = http(base, "POST", "/api/v1/auth/login", body={"username": "owner", "password": "Owner#2026"})
+        check("用新设置的管理员账号密码登录成功", st == 200 and bool(((r or {}).get("data") or {}).get("token")), f"{st} {r}")
+        st, _, r = http(base, "POST", "/api/v1/auth/login", body={"username": "admin", "password": "test1234"})
+        check("默认 admin / 1234 登录失败（不再有默认密码）", st == 401, f"{st}")
+
+        # 重启后引导状态保持（不会再弹引导）
+        srv.stop()
+        srv = Server(bin_path, data_dir, port, disc_port, admin_password=None)
+        check("引导完成后重启服务端", srv.start())
+        st, _, r = http(base, "GET", "/api/v1/setup/status")
+        d = (r or {}).get("data") or {}
+        check("重启后 needsAccount=false / needsCast=false（不再弹引导）", d.get("needsAccount") is False and d.get("needsCast") is False, str(d))
+
+        # 显式给了管理员密码的老行为：直接建号且无需引导
+        d2 = tempfile.mkdtemp(prefix="qn_setup2_")
+        srv2 = Server(bin_path, d2, port + 2, disc_port + 2, admin_password="test1234")
+        check("预设管理员密码的服务端启动", srv2.start())
+        st, _, r = http(f"http://127.0.0.1:{port + 2}", "GET", "/api/v1/setup/status")
+        d = (r or {}).get("data") or {}
+        check("预设密码（脚本/测试）：needsAccount=false / needsCast=false", d.get("needsAccount") is False and d.get("needsCast") is False, str(d))
+        st, _, r = http(f"http://127.0.0.1:{port + 2}", "POST", "/api/v1/auth/login", body={"username": "admin", "password": "test1234"})
+        check("预设密码：admin / test1234 可直接登录", st == 200 and bool(((r or {}).get("data") or {}).get("token")), f"{st}")
+    finally:
+        srv.stop()
+        if srv2:
+            srv2.stop()
+        shutil.rmtree(data_dir, ignore_errors=True)
+        if d2:
+            shutil.rmtree(d2, ignore_errors=True)
 
 
 def main():
@@ -616,6 +716,7 @@ def main():
         shutil.rmtree(data_dir, ignore_errors=True)
 
     fallback_tests(a.bin, port)
+    setup_tests(a.bin, port)
 
     print(f"\\n结果：{_C.ok} 通过，{_C.bad} 失败")
     if _C.fails:

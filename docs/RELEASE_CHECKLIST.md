@@ -102,3 +102,16 @@
 | Release | `v2026.12.26`（Latest）：「青柠音乐 · 全端合集（2026-12-26 · 1.0.1）」，附件 7 个安装包 + `versions.json` |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步新附件与 `versions.json`，清理旧包，sha256 校验一致 |
 | 宣传站 | `promo/` 修订随同提交推送，GitHub Pages 自动部署 |
+
+## 7. 1.0.2 发布记录（2026-12-26）
+
+| 项 | 结果 |
+| --- | --- |
+| 飞牛服务端 1.0.2 fpk | `QingNingMusic_1.0.2_x86.fpk`，7,256,543 字节（6.9 MiB），sha256 `8db972b4bb986d5077854f847214beaa546055f6cb2fdda4fba0e521b706503b`；含首次安装引导（`/api/v1/setup/{status,account,complete}`、Web 两步引导、不再内置默认密码）与安装向导使用提示 |
+| Windows 桌面端 | 仍为 1.0.0（无改动，MSI 沿用 `f9a2cac7…`） |
+| Android 五端 | 仍为 2.0.1（无改动） |
+| versions.json | server 1.0.2 / size 7,256,543；其余通道不变（Android 2.0.1 / windows 1.0.0） |
+| 测试 | 服务端 Rust 35 + 1；`network_test` 168（新增 24 项 setup）；`accounts_test` 53、`qrlogin_test` 70、`social_test` 66、`external_access_test` 24；无头 Edge 实测两步引导（1440×900 与 390×844，刷新续停步骤 2、跳过进入主界面、新账号登录成功） |
+| Release | `v2026.12.26-2`（Latest）：「青柠音乐 · 全端合集（2026-12-26 · 1.0.2）」，附件 5 APK 2.0.1 + fpk 1.0.2 + MSI 1.0.0 + `versions.json` |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 fpk 1.0.2 与 `versions.json`，删除旧 fpk 1.0.1，sha256 校验一致 |
+| 截图 | `docs/screenshots/setup-step1.jpg`、`setup-step2.jpg`、`setup-step2-mobile.jpg`，README 新增「首次安装引导」章节 |

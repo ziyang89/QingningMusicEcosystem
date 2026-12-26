@@ -1,6 +1,6 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-26 · 适用版本：服务端 1.0.2 / Windows 1.0.0 / Android 2.0.1 起
+> 更新：2026-12-26 · 适用版本：服务端 1.0.2 / Windows 1.0.0 / Android 2.0.1 起（1.0.2 已发布）
 > 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态：
 > 先让现成的 TV / 平板 / 车机三端连上新服务端并功能对齐，再用 **Rust 核心 + Kotlin 界面**重做三端，
 > 最后补齐手机端与 Windows 端。
@@ -313,7 +313,7 @@
   - Android（手机 / 平板 / 车机）移除「音效」功能：删除 `SoundEffects.kt` / `FxAudioProcessor.kt`、PlaybackService 的 `setAudioProcessors` 与 renderer 工厂、播放页音效胶囊与音效面板、`Equalizer` 图标及相关注释/未用 import。
   - 手机 / 平板播放页新增「定时关闭」：图标仅放播放页收藏图标左侧（手机在胶囊行、平板在顶栏）；面板选项「播完当前歌曲 / 15 / 30 / 60 分钟 / 关闭定时」，轮询里检查到点或切歌（含单曲循环重播）→ 自动暂停并复位，断开连接时复位；开启中图标为品牌红、面板显示剩余分钟。
   - 代码冗余清理：Android 五端 + qn-client/qn-qr-ui 移除 124 个未使用 import；Web 移除 2 个未使用 sprite 图标（`i-tape`/`i-copy`）与 6 个未使用 CSS 类；Windows 删除死代码 `is_lossless`/`_keep_lossless` 与 `destroy_icons`。
-  - **1.0.2 首次安装引导（2026-12-26）**：服务端 `setup.rs` + `/api/v1/setup/{status,account,complete}`：无账号且未显式给 `--admin-password` 时不再自动建号 / 不再内置默认密码，Web 端首次打开进入两步引导 —— ① 设置管理员用户名与密码（`POST /setup/account` 创建最高权限管理员并直接登录）② 绑定小爱音箱（复用 `cast/*` 与设置页同款米家扫码 / 密码登录 / 设备选择，可点「跳过，稍后设置」→ `POST /setup/complete`）；引导状态存 `data_dir/setup.json`（`pendingCast` / `completedAt`），完成前刷新续停在步骤 2；显式 `--admin-password` 与已有账号的老安装不受影响。Web 新增 `#setupView`（步骤条 + 账号表单 + 小爱绑定卡片，桌面 / 390px 窄屏均无横向溢出）；`fnos cmd/main` 去掉默认密码 `qingning1234`、`wizard/install` 新增使用提示；`network_test` 168 项（新增 24 项 setup 用例）。**待发布**（1.0.2 fpk 已构建）。
+  - **1.0.2 首次安装引导（2026-12-26）**：服务端 `setup.rs` + `/api/v1/setup/{status,account,complete}`：无账号且未显式给 `--admin-password` 时不再自动建号 / 不再内置默认密码，Web 端首次打开进入两步引导 —— ① 设置管理员用户名与密码（`POST /setup/account` 创建最高权限管理员并直接登录）② 绑定小爱音箱（复用 `cast/*` 与设置页同款米家扫码 / 密码登录 / 设备选择，可点「跳过，稍后设置」→ `POST /setup/complete`）；引导状态存 `data_dir/setup.json`（`pendingCast` / `completedAt`），完成前刷新续停在步骤 2；显式 `--admin-password` 与已有账号的老安装不受影响。Web 新增 `#setupView`（步骤条 + 账号表单 + 小爱绑定卡片，桌面 / 390px 窄屏均无横向溢出）；`fnos cmd/main` 去掉默认密码 `qingning1234`、`wizard/install` 新增使用提示；`network_test` 168 项（新增 24 项 setup 用例）。**已发布（2026-12-26）**：Release `v2026.12.26-2`（Latest，提交 `ebc0f27` + 截图提交 `3c8a6ae`），fpk `QingNingMusic_1.0.2_x86.fpk`（7,256,543B sha256 `8db972b4…706503b`），NAS 已同步（替换旧 fpk 1.0.1，sha256 一致）；引导截图 `docs/screenshots/setup-step{1,2}.jpg`。
   - 宣传站 `promo/`（GitHub Pages）修订：品牌名统一「青柠音乐」（title/meta/页头/页脚）；修正「收藏和播放进度在每个场景继续」→「收藏和播放记录」；示例歌手「黄渤志」→「黄明志」；FEATURES 改为 2×2 四卡（无损直放/桌面歌词/小爱流转/客户端下载，新增 `assets/web-downloads.jpg`，文案含定时关闭与网盘备用下载）；hero 终端串与流转节点补平板 / TV 兼容版 / 飞牛 fnOS 应用；步骤 01 补飞牛应用中心一键安装；页脚改「青柠音乐 · ziyang89/QingningMusicEcosystem」；补 `og:` / `twitter:` 分享元标签。
   - **发布（2026-12-26）**：Release `v2026.12.26`（Latest）：服务端 1.0.1（fpk 7,262,307B sha256 `a1369856…`）、Android 2.0.1（Phone 17,588,359 / HD 16,074,927 / TV 16,482,899 / TV-legacy 16,221,622 / Car 16,025,886；versionCode 20/15/46/43/51）、Windows 1.0.0 沿用、`versions.json`（server 1.0.1、各端 2.0.1）；NAS 已同步并清理旧包；宣传站随 push 自动部署。
 

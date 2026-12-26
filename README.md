@@ -1,9 +1,9 @@
 # 青柠音乐生态版 · QingNing Music Ecosystem
 
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/License-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
-[![Server](https://img.shields.io/badge/server-v1.0.2-2ea043)](../../releases/latest)
+[![Server](https://img.shields.io/badge/server-v1.0.3-2ea043)](../../releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-1.0.0-0078D6)](../../releases/latest)
-[![Android](https://img.shields.io/badge/Android-2.0.2-3DDC84)](../../releases/latest)
+[![Android](https://img.shields.io/badge/Android-2.0.3-3DDC84)](../../releases/latest)
 [![fnOS](https://img.shields.io/badge/fnOS-fpk-00A6ED)](../../releases/latest)
 [![Docker](https://img.shields.io/badge/ghcr.io-qingning--music-2496ED?logo=docker&logoColor=white)](https://github.com/ziyang89/QingningMusicEcosystem/pkgs/container/qingning-music)
 
@@ -13,7 +13,7 @@
 >
 > 与原来的「青柠音乐」（连接飞牛 NAS 的本地播放器客户端，仓库 [`ziyang89/QingningMusic`](https://github.com/ziyang89/QingningMusic)，**已停止功能更新、仅修复重大 Bug**）区分：本仓库是**独立服务端 + 生态版客户端**，不共用版本号与发布包。
 
-**最新下载：** [Releases 最新版本（全端合集）](../../releases/latest) · [Windows 安装包](../../releases/latest/download/QingNingMusic-Windows-1.0.0-x64.msi) · [飞牛服务端 fpk](../../releases/latest/download/QingNingMusic_1.0.2_x86.fpk) · [手机端 APK](../../releases/latest/download/QingNingMusic-Phone-2.0.2-release.apk) · [Docker 镜像](https://github.com/ziyang89/QingningMusicEcosystem/pkgs/container/qingning-music)
+**最新下载：** [Releases 最新版本（全端合集）](../../releases/latest) · [Windows 安装包](../../releases/latest/download/QingNingMusic-Windows-1.0.0-x64.msi) · [飞牛服务端 fpk（x86）](../../releases/latest/download/QingNingMusic_1.0.3_x86.fpk) · [手机端 APK](../../releases/latest/download/QingNingMusic-Phone-2.0.2-release.apk) · [平板端 APK](../../releases/latest/download/QingNingMusic-HD-2.0.3-release.apk) · [Docker 镜像](https://github.com/ziyang89/QingningMusicEcosystem/pkgs/container/qingning-music)
 
 ---
 
@@ -51,7 +51,13 @@
 | --- | --- | --- |
 | ![平板首页](docs/screenshots/pad-home.jpg) | ![平板播放页](docs/screenshots/pad-player.jpg) | ![平板设置](docs/screenshots/pad-settings.jpg) |
 
-*平板端（2.0.2）：横屏双栏，左侧常驻正在播放与歌词，右侧推荐 / 音乐库；全屏播放页（歌词 + 专辑封面 + 控制）；设置页（账号、播放与缓存、连接、更新）*
+*平板端（2.0.3）：横屏双栏，左侧常驻正在播放与歌词，右侧推荐 / 音乐库（含「歌单」分类）；全屏播放页（歌词 + 专辑封面 + 控制）；设置页（账号、播放与缓存、连接、更新）*
+
+| 平板端 · 歌单（2.0.3） | 平板端 · 歌单详情 | 平板端 · 添加到歌单 |
+| --- | --- | --- |
+| ![平板歌单](docs/screenshots/pad-playlists.jpg) | ![歌单详情](docs/screenshots/pad-playlist-detail.jpg) | ![添加到歌单](docs/screenshots/pad-playlist-picker.jpg) |
+
+*平板端歌单管理（2.0.3）：音乐库左侧新增「歌单」分类——我的歌单网格 + 新建歌单；点卡片进入歌单详情（播放全部 / 移出曲目 / 删除歌单）；歌曲行（音乐库 / 搜索 / 首页歌曲卡）点「＋」打开「添加到歌单」弹窗，可新建歌单并添加。*
 
 | 电视端 · 首页 | 电视端 · 播放页（歌词） |
 | --- | --- |
@@ -108,7 +114,7 @@
 ### Android 各端（`clients/android/`，Kotlin + Compose，共享 `qn-client` / `qn-qr-ui`）
 
 - **手机端 `phone-app` 2.0.2**：竖屏三 tab + 右上搜索；首页横滑推荐卡；黑胶 + 唱臂播放页（收藏左侧「定时关闭」图标：居中玻璃弹窗——快捷时长 15 / 30 / 45 / 60 / 90 / 120 分钟、播完当前歌曲后退出、自定义 1–720 分钟；到点停止播放并退出应用，正在流转小爱音箱时先停音箱再退出；开启中图标变红并显示剩余时间 mm:ss / 本曲后）；歌单 / 收藏 / 流转弹层 / 修改密码 / 扫一扫授权大屏登录（「我的」右上角扫码图标，确认弹层带倒计时）；「我的 → 关于 → 应用更新」检查并下载安装新版本。
-- **平板端 `pad-app` 2.0.2**：横屏双栏布局（左侧常驻正在播放与歌词区），歌单、小爱流转、扫码登录、修改密码、应用内更新；播放页顶栏收藏图标左侧「定时关闭」（与手机端同一套居中弹窗与规则，卡片宽 452dp；开启中变红色倒计时胶囊）。
+- **平板端 `pad-app` 2.0.3**：横屏双栏布局（左侧常驻正在播放与歌词区），**歌单管理**（音乐库「歌单」分类：我的歌单网格、新建歌单、歌单详情播放全部 / 移出曲目 / 删除歌单；歌曲行点「＋」打开「添加到歌单」弹窗，可新建歌单并添加）、小爱流转、扫码登录、修改密码、应用内更新；播放页顶栏收藏图标左侧「定时关闭」（与手机端同一套居中弹窗与规则，卡片宽 452dp；开启中变红色倒计时胶囊）。
 - **TV 端 `tv-app` 2.0.1**：遥控器焦点导航、大屏播放页、小爱流转、服务端统一扫码登录（出码 → 手机确认 → 自动登录）、应用内更新。
 - **车机端 `car-app` 2.0.1**：方向盘媒体键、驾驶模式、通知栏元数据、progressive 转码、小爱流转、扫码登录、应用内更新。
 - **TV 兼容版 `tv-app-legacy` 2.0.1**：独立包名 `com.qingning.tvmusic.legacy`，面向 Android 5/6 老电视。
@@ -125,6 +131,7 @@
 - **小爱音箱流转**：小米账号密码 / 米家扫码登录、passToken 续期、推流 / 暂停 / 继续 / 停止 / 音量、多用户占用锁（管理员可强制结束）、不同型号音量下限与暂停容错。
 - **网络与 HTTPS**：58300 同端口自动识别 HTTP/HTTPS（设置页上传证书热生效）；UDP 58309 局域网发现；`/api/v1/network` 返回 LAN + 公网端点；公网地址由已登录请求自动学习；`/api/*` CORS。
 - **内置 Web 端**：三栏布局、首页、全部歌曲 / 专辑 / 艺术家 / 歌单 / 收藏 / 最近播放 / 搜索、全屏播放页（歌词 / 队列 / 信息）、流转弹层、设置页（账号 / 播放 / 曲库 / 补全 / 小爱 / HTTPS / **客户端下载**：6 个客户端磁贴 + 飞牛服务端 fpk + 备用下载（百度网盘）+ 全部版本链接，数据来自 `GET /api/v1/client/downloads`，始终指向最新 Release；**关于** 含项目介绍链接 `ziyang89.github.io/QingningMusicEcosystem`）。
+- **Web 端支持 PWA（1.0.3 起）**：提供 `manifest.webmanifest`、Service Worker 与图标，浏览器可「安装应用 / 添加到主屏幕」，以独立窗口全屏运行（纯血鸿蒙、iOS、安卓浏览器通用；已接 Media Session 锁屏 / 通知栏媒体控制）。需要 HTTPS 或 localhost（安全上下文）才能安装与离线打开外壳；纯 HTTP 局域网访问时按普通网页使用。
 - **部署方式**：飞牛 fnOS 应用包（`QingNingMusic_<版本>_x86.fpk`）或 Docker 镜像（`ghcr.io/ziyang89/qingning-music`，amd64 / arm64，内置 ffmpeg，见「Docker 部署」）。
 
 ---
@@ -136,14 +143,16 @@
 | 端 | 当前版本 | 附件 | 说明 |
 | --- | --- | --- | --- |
 | Windows 桌面端 | **1.0.0** | `QingNingMusic-Windows-1.0.0-x64.msi` | Windows 10/11 x64，需 WebView2 运行时（Win11 自带）；4.92 MiB |
-| 飞牛 NAS 服务端 | **1.0.2** | `QingNingMusic_1.0.2_x86.fpk` | fnOS 应用包（应用中心显示名「青柠音乐」，卸载可选保留 / 删除数据），安装后浏览器访问 `http://NAS地址:58300`；6.9 MiB |
-| Docker 镜像（服务端） | **1.0.2** | `ghcr.io/ziyang89/qingning-music:latest`（`docker pull`） | 任意支持 Docker 的 NAS / Linux（linux/amd64 / linux/arm64），内置 ffmpeg；见「Docker 部署」 |
+| 飞牛 NAS 服务端 | **1.0.3** | `QingNingMusic_1.0.3_x86.fpk` | fnOS 应用包（应用中心显示名「青柠音乐」，卸载可选保留 / 删除数据），**仅 x86 架构**，安装后浏览器访问 `http://NAS地址:58300`；7.1 MiB |
+| Docker 镜像（服务端） | **1.0.3** | `ghcr.io/ziyang89/qingning-music:latest`（`docker pull`） | 任意支持 Docker 的 NAS / Linux（linux/amd64 / linux/arm64），内置 ffmpeg；**ARM 架构 NAS 请用此镜像**；见「Docker 部署」 |
 | Android 手机端 | **2.0.2** | `QingNingMusic-Phone-2.0.2-release.apk` | Android 8+；16.8 MiB |
-| Android 平板端 | **2.0.2** | `QingNingMusic-HD-2.0.2-release.apk` | 横屏平板 / 模拟器；15.3 MiB |
+| Android 平板端 | **2.0.3** | `QingNingMusic-HD-2.0.3-release.apk` | 横屏平板 / 模拟器；15.4 MiB |
 | Android TV 端 | **2.0.1** | `QingNingMusic-TV-2.0.1-release.apk` | Android TV / 电视盒子；15.7 MiB |
 | Android TV 兼容版 | **2.0.1** | `QingNingMusic-TV-2.0.1-legacy-release.apk` | Android 5/6 老电视；15.5 MiB |
 | Android 车机端 | **2.0.1** | `QingNingMusic-Car-2.0.1-release.apk` | 车载 Android；15.3 MiB |
 | 版本清单 | — | `versions.json` | 客户端应用内更新检查数据源（各通道 `versionCode / versionName / asset / size`，windows 另有 `sha256`，含 `server` 条目） |
+
+> **飞牛 fpk 仅提供 x86 版本**；ARM 架构的 NAS（如 RK3588 等 arm64 机型）请使用 Docker 镜像 `ghcr.io/ziyang89/qingning-music`（含 linux/arm64；arm64 fpk 暂不提供，也未在 ARM 真机上验证）。
 
 ### Windows 安装步骤
 
@@ -157,7 +166,7 @@
 
 ### 飞牛 NAS 服务端安装步骤
 
-1. 在飞牛 fnOS 应用中心选择「手动安装」，上传 `QingNingMusic_1.0.2_x86.fpk` 并安装（应用中心显示名「青柠音乐」）。
+1. 在飞牛 fnOS 应用中心选择「手动安装」，上传 `QingNingMusic_1.0.3_x86.fpk`（x86 机型）并安装（应用中心显示名「青柠音乐」）。ARM 机型请改用 Docker 镜像，见下方「Docker 部署」。
 2. 安装完成后打开应用入口（或直接访问 `http://<NAS地址>:58300`）。
 3. 首次打开会进入**首次使用引导**：① 设置管理员账号与密码（首次安装不再内置默认密码，这个账号用于登录网页与各端客户端）；② 绑定小爱音箱（可选，可点「跳过，稍后设置」，之后在「设置 → 小爱音箱」里随时配置）。升级的老安装已有账号，不会出现引导。
 4. 在 Web 端「设置 → 曲库」添加音乐目录并扫描；如需外网访问可上传 HTTPS 证书；小爱音箱在「设置 → 小爱音箱」绑定小米账号并选择设备。
@@ -166,7 +175,7 @@
 
 ### Docker 部署（群晖 / 飞牛 / Unraid / 任意 Linux）
 
-不想用飞牛应用包时，可以用官方 Docker 镜像 `ghcr.io/ziyang89/qingning-music:latest`（linux/amd64 + linux/arm64，内置 ffmpeg）：
+不想用飞牛应用包、或 NAS 是 ARM 架构（fpk 仅 x86）时，用官方 Docker 镜像 `ghcr.io/ziyang89/qingning-music:latest`（linux/amd64 + linux/arm64，内置 ffmpeg）：
 
 ```bash
 # 方式一：docker compose（仓库根目录有 docker-compose.yml，先改里面的音乐目录）
@@ -240,7 +249,7 @@ docker run -d --name qingning-music --restart unless-stopped \
 │  └─ src-tauri/wix/       WiX 本地化文件（zh-CN / en-US）
 ├─ clients/android/        共享客户端：qn-client（Kotlin/JVM 后端与选路）、qn-qr-ui（共享扫码 UI）
 │                          + 手机端 phone-app + TV / 平板 / 车机（tv-app / pad-app / car-app）+ 老电视兼容版 tv-app-legacy
-├─ web/                    Web 端（index.html / style.css / app.js / qrcode.js（登录二维码，MIT） + fonts/ 自托管字体）
+├─ web/                    Web 端（index.html / style.css / app.js / qrcode.js（登录二维码，MIT）/ manifest.webmanifest + sw.js + icons/（PWA） + fonts/ 自托管字体）
 ├─ scripts/                开发与回归脚本（dev-run / build-fnos / smoke_test / accounts_test / network_test 等）
 ├─ fnos/                   飞牛 fnOS 应用包工程（qingningmusic/ + README.md 部署与更新记录）
 ├─ docs/                   API.md / NETWORK.md / USER_GUIDE.md / DEVELOPMENT.md / CHANGELOG.md / RELEASE_CHECKLIST.md / ROADMAP.md / screenshots/

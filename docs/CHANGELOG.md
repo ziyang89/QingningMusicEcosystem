@@ -5,6 +5,12 @@
 
 ## 服务端（`server/` / 内置 Web 端）
 
+### 1.0.3（2026-12-26）
+
+- **Web 端 PWA**：新增 `GET /manifest.webmanifest`（`application/manifest+json`；`name/short_name` 青柠音乐、`display: standalone`、`theme_color/background_color` `#0A090B`、图标 192/512 any + 512 maskable）、`GET /sw.js`（Service Worker：应用外壳 network-first 缓存，`/api/*` 与带 `Range` 的媒体请求不走缓存，离线回退外壳）、`GET /icons/{name}`（`icon-192.png` / `icon-512.png` / `icon-maskable-512.png` / `apple-touch-icon.png`，`image/png`，`Cache-Control: public, max-age=86400`）；`index.html` 增加 manifest / theme-color / apple-mobile-web-app-* / apple-touch-icon，`app.js` 注册 Service Worker。
+- 浏览器可「安装应用 / 添加到主屏幕」以独立窗口全屏运行（纯血鸿蒙、iOS、安卓浏览器通用；需 HTTPS 或 localhost 安全上下文才能安装与离线打开外壳；Media Session 此前已支持）。静态资源全部编译期嵌入二进制，不新增外部依赖。
+- 其余接口与 1.0.2 一致，无破坏性变更。
+
 ### 1.0.2（2026-12-26）
 
 - **首次安装引导**：首次启动（`users` 为空）且未显式提供 `--admin-password` / `QN_ADMIN_PASSWORD` 时不再自动创建管理员、不再有默认密码；Web 端首次打开进入两步引导：
@@ -85,6 +91,7 @@
 
 | 版本 | 端 | 变更 |
 | --- | --- | --- |
+| 2.0.3 | 平板 | **歌单管理**：音乐库左列新增「歌单」分类——我的歌单网格（封面 / 名称 / 曲目数）+ 新建歌单（输入校验 1–60 字符）；歌单详情（返回、封面 / 名称 / 曲目数 / 总时长 / 描述、播放全部、删除歌单确认弹窗、曲目行右侧 × 移出歌单、收藏）；歌曲行（音乐库 / 搜索 / 首页歌曲卡）新增「＋」→「添加到歌单」弹窗（歌单列表 + 新建歌单并添加）；返回键先收起歌单详情回列表；versionCode pad 17 |
 | 2.0.2 | 手机 / 平板 | **定时关闭重做**：播放页定时图标（收藏图标左侧）改为打开居中玻璃弹窗——状态卡（未开启 / 倒计时大字 mm:ss + 结束时刻 + 进度条 / 播完当前歌曲模式 + 歌曲进度）、快捷时长 15 / 30 / 45 / 60 / 90 / 120 分钟点一下即生效、「播完当前歌曲后退出」整行单选、自定义 1–720 分钟（−/+ 每次 5 分钟，可直接输入，「开始 / 使用中」）、底部「取消定时」（仅开启时）+「完成」；到点改为**停止播放并退出应用**（正在流转小爱音箱时先 `castStop` 停音箱并释放占用再退出），落盘暂停状态下次打开断点暂停续播；独立 `Dialog` 窗口 + 48dp 命中区修复冷启动点不了；开启中图标变红并显示剩余时间（mm:ss / 本曲后；平板顶栏变红色倒计时胶囊）；「播完当前歌曲」重播判定要求跳变前接近曲尾，避免拖进度条误触发；versionCode phone 21 / pad 16 |
 | 2.0.1 | Android 各端（手机 / 平板 / TV / TV 兼容版 / 车机） | 移除「音效」功能（手机 / 平板 / 车机：删除 `SoundEffects` / `FxAudioProcessor` 与播放页音效胶囊、音效面板、Equalizer 图标）；手机 / 平板播放页新增「定时关闭」（收藏图标左侧：播完当前歌曲 / 15 / 30 / 60 分钟，到点自动暂停）；清理各端未使用 import；versionCode phone 20 / pad 15 / tv 46 / tvLegacy 43 / car 51 |
 | 2.0.0 | Android 各端（手机 / 平板 / TV / TV 兼容版 / 车机） | 更新检查改为「先问已连接服务端 `/api/v1/client/version` → 失败再竞速 GitHub / gh-proxy」；其余功能与 1.1.8 / 1.0.12 / 1.8.4 / 1.7.4 / 0.9.33 一致 |

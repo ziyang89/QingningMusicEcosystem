@@ -6,6 +6,8 @@ import com.qingning.eco.client.CastPushResult
 import com.qingning.eco.client.CastState
 import com.qingning.eco.client.CastStatusInfo
 import com.qingning.eco.client.LibraryCacheCodec
+import com.qingning.eco.client.Playlist
+import com.qingning.eco.client.PlaylistDetail
 import com.qingning.eco.client.QnBackend
 import com.qingning.eco.client.QnRouter
 import com.qingning.eco.client.SessionRecord
@@ -223,6 +225,15 @@ object LibraryRepository {
     suspend fun castStop(): CastStatusInfo = qn.castStop()
 
     suspend fun castVolume(volume: Int): Int = qn.castVolume(volume)
+
+    // ---- 歌单（服务端 0.3.10）----
+
+    suspend fun playlists(): List<Playlist> = qn.playlists()
+    suspend fun playlist(id: String): PlaylistDetail = qn.playlist(id)
+    suspend fun createPlaylist(name: String, description: String? = null): Playlist = qn.createPlaylist(name, description)
+    suspend fun deletePlaylist(id: String) = qn.deletePlaylist(id)
+    suspend fun addPlaylistTracks(id: String, trackIds: List<String>): Int = qn.addPlaylistTracks(id, trackIds)
+    suspend fun removePlaylistTrack(id: String, trackId: String): Boolean = qn.removePlaylistTrack(id, trackId)
 
     /** 系统网络变化（Wi-Fi ↔ 蜂窝）/ 回前台：重新发现与选路（后台进行，不阻塞） */
     fun onNetworkChanged() {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -211,7 +212,24 @@ fun SearchScreen(vm: HdViewModel) {
                                 )
                             }
                             Text(formatTime(track.durationMs), fontSize = 13.sp, color = FnColor.Fg3)
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(FnShape.Full)
+                                    .clickable(interactionSource = null, indication = null) {
+                                        vm.openPlaylistPicker(track)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Add,
+                                    contentDescription = "把 ${track.title} 添加到歌单",
+                                    tint = FnColor.Fg3,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(2.dp))
                             Box(
                                 Modifier
                                     .size(48.dp)

@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.Icon
@@ -34,8 +35,8 @@ import com.qingning.hdmusic.ui.theme.FnColor
 import com.qingning.hdmusic.ui.theme.FnShape
 
 /**
- * 音乐库：不按专辑分类，只有「全部歌曲 / 最近添加 / 收藏 / 按歌手」。
- * 左侧分类列 + 右侧歌曲列表，点哪首就从当前列表开始播。
+ * 音乐库：「全部歌曲 / 最近添加 / 收藏 / 歌单 / 按歌手」。
+ * 左侧分类列 + 右侧歌曲列表（歌单分类显示我的歌单网格 / 歌单详情），点哪首就从当前列表开始播。
  * 右上排序胶囊可点：按最近添加 → 歌名 → 歌手 → 时长轮换。
  */
 @Composable
@@ -104,6 +105,11 @@ fun LibraryScreen(vm: HdViewModel) {
                     }
                 }
                 item {
+                    CategoryRow("歌单", "${vm.playlists.size} 个", filter == "playlists") {
+                        vm.libraryFilter = "playlists"
+                    }
+                }
+                item {
                     Text(
                         "按歌手",
                         fontSize = 13.sp,
@@ -123,8 +129,12 @@ fun LibraryScreen(vm: HdViewModel) {
 
         Spacer(Modifier.width(24.dp))
 
-        // 右：歌曲列表
+        // 右：歌曲列表 / 歌单
         Column(Modifier.weight(1f)) {
+            if (filter == "playlists") {
+                val detail = vm.playlistDetail
+                if (detail != null) PlaylistDetailPane(vm, detail) else PlaylistsPane(vm)
+            } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title,
@@ -201,9 +211,11 @@ fun LibraryScreen(vm: HdViewModel) {
                             favorite = vm.isFavorite(track.id),
                             onClick = { vm.playTrack(track, shownTracks) },
                             onFavorite = { vm.toggleFavorite(track) },
+                            onAdd = { vm.openPlaylistPicker(track) },
                         )
                     }
                 }
+            }
             }
         }
     }
@@ -261,6 +273,7 @@ private fun TrackRow(
     favorite: Boolean,
     onClick: () -> Unit,
     onFavorite: () -> Unit,
+    onAdd: (() -> Unit)? = null,
 ) {
     Row(
         Modifier
@@ -301,7 +314,23 @@ private fun TrackRow(
             )
         }
         Text(formatTime(track.durationMs), fontSize = 13.sp, color = FnColor.Fg3)
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
+        if (onAdd != null) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(FnShape.Full)
+                    .clickable(interactionSource = null, indication = null, onClick = onAdd),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = "把 ${track.title} 添加到歌单",
+                    tint = FnColor.Fg3,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
         Box(
             Modifier
                 .size(48.dp)

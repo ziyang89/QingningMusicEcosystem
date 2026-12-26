@@ -44,6 +44,7 @@ import com.qingning.hdmusic.ui.components.CastSheet
 import com.qingning.hdmusic.ui.components.HdTopNav
 import com.qingning.hdmusic.ui.components.CoverSeed
 import com.qingning.hdmusic.ui.components.NowPlayingRail
+import com.qingning.hdmusic.ui.components.PlaylistPickerDialog
 import com.qingning.hdmusic.ui.screens.ConnectScreen
 import com.qingning.hdmusic.ui.screens.LyricsScreen
 import com.qingning.hdmusic.ui.screens.HomeScreen
@@ -201,13 +202,18 @@ fun AppRoot(vm: HdViewModel = viewModel()) {
         // 小爱音箱流转弹层（左栏 / 播放页的「流转到小爱」胶囊打开）
         CastSheet(vm)
 
+        // 「添加到歌单」弹窗（歌曲行点「＋」打开）
+        PlaylistPickerDialog(vm)
+
     }
 }
 
 @Composable
 private fun MainFrame(vm: HdViewModel) {
-    // 返回键先退出覆盖层 / 回到推荐页，而不是直接把整个 App 杀掉
-    BackHandler(enabled = vm.dest != Dest.Home && vm.overlay == Overlay.None) { vm.select(Dest.Home) }
+    // 返回键先收起歌单详情 / 退出覆盖层 / 回到推荐页，而不是直接把整个 App 杀掉
+    BackHandler(enabled = vm.overlay == Overlay.None && (vm.dest != Dest.Home || vm.playlistDetail != null)) {
+        if (vm.dest == Dest.Library && vm.playlistDetail != null) vm.closePlaylist() else vm.select(Dest.Home)
+    }
 
     Column(Modifier.fillMaxSize()) {
         HdTopNav(

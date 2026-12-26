@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowForwardIos
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -180,6 +181,7 @@ fun HomeScreen(vm: HdViewModel) {
                         favorite = vm.isFavorite(track.id),
                         onClick = { vm.playTrack(track, vm.tracks) },
                         onFavorite = { vm.toggleFavorite(track) },
+                        onAdd = { vm.openPlaylistPicker(track) },
                     )
                 }
             }
@@ -210,6 +212,7 @@ fun HomeScreen(vm: HdViewModel) {
                         favorite = true,
                         onClick = { vm.playTrack(track, favList) },
                         onFavorite = { vm.toggleFavorite(track) },
+                        onAdd = { vm.openPlaylistPicker(track) },
                     )
                 }
             }
@@ -487,6 +490,7 @@ private fun SongCard(
     favorite: Boolean,
     onClick: () -> Unit,
     onFavorite: () -> Unit,
+    onAdd: (() -> Unit)? = null,
 ) {
     Row(
         Modifier
@@ -528,6 +532,26 @@ private fun SongCard(
                 lineHeight = 18.sp,
                 color = FnColor.Fg3,
             )
+        }
+        if (onAdd != null) {
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(FnShape.Full)
+                    .clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClick = onAdd,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = "把 ${track.title} 添加到歌单",
+                    tint = FnColor.Fg3,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
         }
         Box(
             Modifier

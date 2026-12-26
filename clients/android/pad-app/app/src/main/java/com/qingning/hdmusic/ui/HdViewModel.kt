@@ -19,6 +19,8 @@ import com.qingning.hdmusic.data.Recommender
 import com.qingning.eco.client.CastLast
 import com.qingning.eco.client.CastState
 import com.qingning.eco.client.CastStatusInfo
+import com.qingning.eco.client.Playlist
+import com.qingning.eco.client.PlaylistDetail
 import com.qingning.hdmusic.data.model.LinkState
 import com.qingning.hdmusic.data.model.groupByArtist
 import com.qingning.hdmusic.data.model.Track
@@ -117,6 +119,24 @@ class HdViewModel : ViewModel() {
 
     /** 收藏曲目 id（来自服务端 /api/v1/favorites，增删实时同步服务端） */
     var favorites by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    // ---- 歌单（服务端 0.3.10）----
+
+    /** 我的歌单（按最近更新倒序）；音乐库「歌单」分类展示 */
+    var playlists by mutableStateOf<List<Playlist>>(emptyList())
+        private set
+
+    /** 当前打开的歌单详情；非 null 时音乐库右侧整页显示歌单详情 */
+    var playlistDetail by mutableStateOf<PlaylistDetail?>(null)
+        private set
+
+    /** 歌单操作进行中（删除 / 移出等防重复点击） */
+    var playlistBusy by mutableStateOf(false)
+        private set
+
+    /** 要添加到歌单的曲目（非 null 时显示「添加到歌单」弹窗） */
+    var playlistPickerTrack by mutableStateOf<Track?>(null)
         private set
 
     /** 播放模式：列表循环 / 单曲循环 / 随机播放；落盘到 SharedPreferences，重启后保持 */
@@ -417,11 +437,13 @@ class HdViewModel : ViewModel() {
     // ---- 导航 ----
 
     fun select(target: Dest) {
+        if (target != Dest.Library) playlistDetail = null
         dest = target
         overlay = Overlay.None
     }
 
     fun openLibrary(filter: String) {
+        if (filter != "playlists") playlistDetail = null
         libraryFilter = filter
         dest = Dest.Library
         overlay = Overlay.None
@@ -1062,6 +1084,188 @@ class HdViewModel : ViewModel() {
         }
     }
 
+    // ---- 歌单（服务端 0.3.10）----
+
+    fun toast(msg: String) {
+        appContext?.let { Toast.makeText(it, msg, Toast.LENGTH_SHORT).show() }
+    }
+
+    /** 拉我的歌单（静默失败保留旧值） */
+    fun loadPlaylists() {
+        if (!LibraryRepository.hasSession) return
+        viewModelScope.launch {
+            val list = runCatching { LibraryRepository.playlists() }.getOrNull() ?: return@launch
+            playlists = list
+        }
+    }
+
+    /** 打开歌单详情：先用列表里的摘要占位，再拉完整曲目 */
+    fun openPlaylist(id: String) {
+        if (id.isBlank()) return
+        libraryFilter = "playlists"
+        dest = Dest.Library
+        overlay = Overlay.None
+        playlists.firstOrNull { it.id == id }?.let { p ->
+            playlistDetail = PlaylistDetail(p.id, p.name, p.description, p.trackCount, p.coverTrackId, p.coverUri, p.createdAt, p.updatedAt, emptyList())
+        }
+        viewModelScope.launch {
+            playlistBusy = true
+            val d = runCatching { LibraryRepository.playlist(id) }.getOrNull()
+            playlistBusy = false
+            if (d != null) {
+                playlistDetail = d
+                playlists = playlists.map { p ->
+                    if (p.id == d.id) p.copy(
+                        name = d.name,
+                        description = d.description,
+                        trackCount = d.trackCount,
+                        coverTrackId = d.coverTrackId,
+                        coverUri = d.coverUri,
+                        updatedAt = d.updatedAt,
+                    ) else p
+                }
+            } else {
+                toast("读取歌单失败，请检查连接")
+            }
+        }
+    }
+
+    /** 关闭歌单详情，回到歌单列表 */
+    fun closePlaylist() {
+        playlistDetail = null
+    }
+
+    /** 新建歌单（名称已由输入框校验）；成功后插到列表最前 */
+    fun createPlaylist(name: String, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+        val n = name.trim()
+        if (n.isEmpty() || playlistBusy) return
+        playlistBusy = true
+        viewModelScope.launch {
+            runCatching { LibraryRepository.createPlaylist(n) }
+                .onSuccess { p ->
+                    playlistBusy = false
+                    playlists = listOf(p) + playlists.filter { it.id != p.id }
+                    onDone(true, p.name)
+                }
+                .onFailure { e ->
+                    playlistBusy = false
+                    onDone(false, e.message ?: "创建歌单失败")
+                }
+        }
+    }
+
+    /** 删除歌单（界面已确认过）；歌单内曲目一起清掉，曲库不受影响 */
+    fun deletePlaylist(id: String) {
+        if (id.isBlank() || playlistBusy) return
+        playlistBusy = true
+        viewModelScope.launch {
+            val ok = runCatching { LibraryRepository.deletePlaylist(id) }.isSuccess
+            playlistBusy = false
+            if (ok) {
+                playlists = playlists.filter { it.id != id }
+                if (playlistDetail?.id == id) playlistDetail = null
+                toast("已删除歌单")
+            } else {
+                toast("删除歌单失败，请检查连接")
+            }
+        }
+    }
+
+    /** 点歌曲行「＋」：打开「添加到歌单」弹窗（顺手刷新歌单列表） */
+    fun openPlaylistPicker(track: Track) {
+        if (track.id.isBlank()) return
+        playlistPickerTrack = track
+        loadPlaylists()
+    }
+
+    fun closePlaylistPicker() {
+        playlistPickerTrack = null
+    }
+
+    /** 把某首加到某歌单（弹窗里点歌单）；已在该歌单里时提示并在服务端静默忽略 */
+    fun addToPlaylist(playlistId: String, track: Track, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+        if (playlistId.isBlank() || track.id.isBlank()) return
+        val plName = playlists.firstOrNull { it.id == playlistId }?.name.orEmpty()
+        viewModelScope.launch {
+            runCatching { LibraryRepository.addPlaylistTracks(playlistId, listOf(track.id)) }
+                .onSuccess { added ->
+                    val msg = if (added > 0) "已添加到歌单「$plName」" else "这首歌已在歌单「$plName」里"
+                    toast(msg)
+                    if (added > 0) {
+                        playlists = playlists.map { if (it.id == playlistId) it.copy(trackCount = it.trackCount + added) else it }
+                    }
+                    if (playlistDetail?.id == playlistId) {
+                        runCatching { LibraryRepository.playlist(playlistId) }.getOrNull()?.let { playlistDetail = it }
+                    }
+                    onDone(true, msg)
+                }
+                .onFailure { e ->
+                    val msg = e.message ?: "添加失败"
+                    toast(msg)
+                    onDone(false, msg)
+                }
+        }
+    }
+
+    /** 新建歌单并把这首歌加进去（选择弹窗 →「新建歌单并添加」） */
+    fun createPlaylistWithTrack(name: String, track: Track, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+        val n = name.trim()
+        if (n.isEmpty() || track.id.isBlank()) return
+        viewModelScope.launch {
+            val created = runCatching { LibraryRepository.createPlaylist(n) }.getOrElse { e ->
+                val msg = e.message ?: "创建歌单失败"
+                onDone(false, msg)
+                return@launch
+            }
+            playlists = listOf(created) + playlists.filter { it.id != created.id }
+            runCatching { LibraryRepository.addPlaylistTracks(created.id, listOf(track.id)) }
+                .onSuccess {
+                    val msg = "已添加到歌单「${created.name}」"
+                    toast(msg)
+                    playlists = playlists.map { if (it.id == created.id) it.copy(trackCount = it.trackCount + 1) else it }
+                    onDone(true, msg)
+                }
+                .onFailure { e ->
+                    val msg = e.message ?: "添加失败"
+                    toast(msg)
+                    onDone(false, msg)
+                }
+        }
+    }
+
+    /** 从当前打开的歌单里移出一首 */
+    fun removeFromPlaylist(trackId: String) {
+        val d = playlistDetail ?: return
+        if (trackId.isBlank() || playlistBusy) return
+        playlistBusy = true
+        viewModelScope.launch {
+            val ok = runCatching { LibraryRepository.removePlaylistTrack(d.id, trackId) }.getOrDefault(false)
+            val fresh = if (ok) runCatching { LibraryRepository.playlist(d.id) }.getOrNull() else null
+            playlistBusy = false
+            if (ok && fresh != null) {
+                playlistDetail = fresh
+                playlists = playlists.map { p ->
+                    if (p.id == fresh.id) p.copy(
+                        trackCount = fresh.trackCount,
+                        coverTrackId = fresh.coverTrackId,
+                        coverUri = fresh.coverUri,
+                        updatedAt = fresh.updatedAt,
+                    ) else p
+                }
+                toast("已移出歌单")
+            } else {
+                toast("移出失败，请检查连接")
+            }
+        }
+    }
+
+    /** 播放当前歌单：整份曲目成为新队列，从第一首开始 */
+    fun playPlaylist() {
+        val d = playlistDetail ?: return
+        if (d.tracks.isEmpty()) return
+        playAll(d.tracks)
+    }
+
     // ---- 歌词 ----
 
     /**
@@ -1681,6 +1885,7 @@ class HdViewModel : ViewModel() {
         // 收藏与历史都要在算推荐之前就位，否则第一屏推荐是「无偏好」的随机结果
         favorites = runCatching { LibraryRepository.loadFavoriteIds() }.getOrDefault(emptySet())
         serverHistory = runCatching { LibraryRepository.loadHistory() }.getOrDefault(emptyList())
+        playlists = runCatching { LibraryRepository.playlists() }.getOrDefault(playlists)
         refreshRecommendedAsync()
         if (acc.isEmpty()) return
         saveSnapshot(acc)
@@ -1831,6 +2036,10 @@ class HdViewModel : ViewModel() {
         playerDurationMs = 0L
         playing = false
         favorites = emptySet()
+        playlists = emptyList()
+        playlistDetail = null
+        playlistBusy = false
+        playlistPickerTrack = null
         lyrics = emptyList()
         recommended = emptyList()
         serverHistory = emptyList()

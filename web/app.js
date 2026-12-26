@@ -4702,3 +4702,11 @@
   }
   boot();
 })();
+
+// PWA：注册 Service Worker（应用外壳离线可开；在线始终走网络，不会残留旧版本脚本）。
+// 需要安全上下文（https 或 localhost）；纯 HTTP 局域网访问时浏览器不注册，忽略即可。
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* 忽略：不支持或非安全上下文 */ });
+  });
+}

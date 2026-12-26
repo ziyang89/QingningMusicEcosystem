@@ -164,3 +164,17 @@
 | 验证 | 服端 `cargo test` 39+1、`network_test.py` 172、Windows `cargo test` 6、`qn-client` 73 项此前已通过；本次 fpk 内置二进制确认含 `qn-shell-` / `castSetPlaying` / `i-up`；MSI 解包前 exe 版本 1.0.1；真机反馈见 ROADMAP 2026-12-27 审查修复计划 |
 | Release | `v2026.12.27-2`（Latest）「青柠音乐 · 全端合集（2026-12-27 · 1.0.4）」；附件 5 APK 2.0.4 + MSI 1.0.1 + fpk 1.0.4 + `versions.json` |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步全部新附件与 `versions.json`，旧版安装包移入 NAS「旧版归档」目录，sha256 逐一校验一致 |
+
+## 12. Web 歌单修复补丁发布记录（2026-12-27 · 服务端 1.0.5）
+
+浏览器验证 P2-3 时发现 1.0.4 的 Web 端非空歌单无法打开（`trackRowHtml` 误用未定义变量 `i`）及曲目 ↑↓ 按钮不可见，修复后发布服务端补丁，客户端版本不变。
+
+| 项 | 结果 |
+| --- | --- |
+| 代码修复 | `web/app.js` 歌单行索引改为 `idx`；`web/style.css` 排序按钮默认半透明显示、悬停高亮、禁用置灰 |
+| 飞牛服务端 1.0.5 fpk | `QingNingMusic_1.0.5_x86.fpk`，7,464,809 字节（7.1 MiB），sha256 `af7976e389cb037143689c2de593e6ab919f08bb1f2e7ccd713bbe2bdb337637`；解包确认内置二进制含修复后脚本与样式 |
+| versions.json | `server` 条目更新为 1.0.5 / 7,464,809；其余 Android 2.0.4、Windows 1.0.1 条目不变，sha256 保留 |
+| 提交 | `f98d8be`（fix: Web 歌单曲目行变量错误与排序按钮不可见） |
+| Release | `v2026.12.27-3`（Latest）「青柠音乐 · 服务端 1.0.5（2026-12-27 · Web 歌单修复）」；附件沿用 5 APK 2.0.4 + MSI 1.0.1 + fpk 1.0.5 + `versions.json`；公网 latest 链接与远程清单校验通过 |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 1.0.5 fpk 与 versions.json，sha256 一致；1.0.4 fpk 移入「旧版归档」 |
+| Docker / CI | 提交 `f98d8be` 已触发 Docker（latest / 1.0.5）与 CI |

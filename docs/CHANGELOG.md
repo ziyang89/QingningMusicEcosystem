@@ -5,6 +5,12 @@
 
 ## 服务端（`server/` / 内置 Web 端）
 
+### 1.0.5（2026-12-27）
+
+- **修复 Web 端歌单详情无法打开**：曲目行模板误用了未定义变量 `i`（应为 `idx`），打开任意非空歌单都会抛错并停留在歌单列表；现已修正。
+- **歌单排序按钮可见性**：桌面端曲目行「↑ / ↓」按钮此前受通用行操作隐藏样式影响不可见；现在与「移出歌单」一致默认半透明显示、悬停高亮，首尾禁用态置灰。
+- 其余接口与 1.0.4 一致，无破坏性变更。
+
 ### 1.0.4（2026-12-27）
 
 - **更新渠道规范化**：`/api/v1/client/version` 统一规范平台 / 渠道名（`phone / pad / car / tv / windows` 与 `release / legacy`），兼容旧参数 `hd`、`tvlegacy` 与旧 `clients.json` 键（`hd`、`tvLegacy`、`tvlegacy`），响应回显规范化后的 `platform` / `channel`；`tools/make_versions_json.py` 生成的 `versions.json` 为各 Android 通道补充 APK `sha256`（原已有 `size`）。

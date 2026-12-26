@@ -1492,9 +1492,10 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .pl-pick__name{ font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pl-pick__sub{ flex:none; font-size:12px; color:var(--fg-dim); }
 .dlg .dlg-field + .dlg-field{ margin-top:10px; }
-.row-acts .row-pladd, .row-acts .row-plrm{ opacity:.55; }
-.row-acts .row-pladd:hover, .row-acts .row-plrm:hover{ color:var(--mint); opacity:1; }
+.row-acts .row-pladd, .row-acts .row-plrm, .row-acts .row-plup, .row-acts .row-pldown{ opacity:.55; }
+.row-acts .row-pladd:hover, .row-acts .row-plrm:hover, .row-acts .row-plup:hover, .row-acts .row-pldown:hover{ color:var(--mint); opacity:1; }
 .row-acts .row-plrm:hover{ color:var(--accent-2); }
+.row-acts .icon-btn:disabled{ opacity:.18; }
 @media (hover:none){ .row-acts .icon-btn{ opacity:1; } }
 
 @media (max-width:560px){

@@ -2102,8 +2102,8 @@
       + '<td class="col-dur num">' + fmtTime((t.durationMs || 0) / 1000) + '</td>'
       + '<td><div class="row-acts">'
       + (opts.inPlaylist
-        ? '<button type="button" class="icon-btn row-plup" data-pl-up="' + i + '" aria-label="把 ' + esc(t.title) + ' 上移" title="上移"' + (i <= 0 ? ' disabled' : '') + '>' + ICON('up') + '</button>'
-        + '<button type="button" class="icon-btn row-pldown" data-pl-down="' + i + '" aria-label="把 ' + esc(t.title) + ' 下移" title="下移"' + (typeof opts.playlistLast === 'number' && i >= opts.playlistLast ? ' disabled' : '') + '>' + ICON('down') + '</button>'
+        ? '<button type="button" class="icon-btn row-plup" data-pl-up="' + idx + '" aria-label="把 ' + esc(t.title) + ' 上移" title="上移"' + (idx <= 0 ? ' disabled' : '') + '>' + ICON('up') + '</button>'
+        + '<button type="button" class="icon-btn row-pldown" data-pl-down="' + idx + '" aria-label="把 ' + esc(t.title) + ' 下移" title="下移"' + (typeof opts.playlistLast === 'number' && idx >= opts.playlistLast ? ' disabled' : '') + '>' + ICON('down') + '</button>'
         + '<button type="button" class="icon-btn row-plrm" data-pl-remove="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-label="把 ' + esc(t.title) + ' 移出歌单" title="移出歌单">' + ICON('close') + '</button>'
         : '<button type="button" class="icon-btn row-pladd" data-pl-add="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-label="把 ' + esc(t.title) + ' 添加到歌单" title="添加到歌单">' + ICON('plus') + '</button>')
       + '<button type="button" class="icon-btn row-fav' + (fav ? ' liked' : '') + '" data-fav="' + esc(t.id) + '" data-title="' + esc(t.title) + '" aria-pressed="' + fav + '" aria-label="' + (fav ? '取消收藏 ' : '收藏 ') + esc(t.title) + '" title="' + (fav ? '取消收藏' : '收藏') + '">'

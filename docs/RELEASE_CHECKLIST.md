@@ -163,4 +163,4 @@
 | versions.json | 各 Android 通道 2.0.4 + 对应 versionCode / sha256 / size；windows 1.0.1 / 10001 / sha256；server 1.0.4 / 7,467,264 |
 | 验证 | 服端 `cargo test` 39+1、`network_test.py` 172、Windows `cargo test` 6、`qn-client` 73 项此前已通过；本次 fpk 内置二进制确认含 `qn-shell-` / `castSetPlaying` / `i-up`；MSI 解包前 exe 版本 1.0.1；真机反馈见 ROADMAP 2026-12-27 审查修复计划 |
 | Release | `v2026.12.27-2`（Latest）「青柠音乐 · 全端合集（2026-12-27 · 1.0.4）」；附件 5 APK 2.0.4 + MSI 1.0.1 + fpk 1.0.4 + `versions.json` |
-| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步全部新附件与 `versions.json`，删除旧版安装包，sha256 逐一校验一致 |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步全部新附件与 `versions.json`，旧版安装包移入 NAS「旧版归档」目录，sha256 逐一校验一致 |

@@ -13,6 +13,7 @@
 - 新增公开接口 `GET /api/v1/setup/status`（`{ needsAccount, needsCast, defaultUsername }`）与 `POST /api/v1/setup/complete`；引导状态持久化在 `data_dir/setup.json`（`pendingCast` / `completedAt`）。
 - 显式提供 `--admin-password`（脚本 / 测试 / CLI）时仍直接建号并视为已完成引导；已有账号的老安装不受影响。
 - 飞牛 fnOS 启动脚本不再导出默认密码 `qingning1234`；安装向导新增「安装完成后怎么开始用」提示（打开网页按引导设置账号 → 可选绑定小爱音箱）。
+- **Docker 部署**：新增 `Dockerfile`（多阶段：rust 1.89 编译 → debian-slim 运行，内置 ffmpeg）、`docker-compose.yml`、`.dockerignore` 与 `Docker` 工作流（`.github/workflows/docker.yml`），镜像 `ghcr.io/ziyang89/qingning-music`（`latest` 与服务端版本号 tag，linux/amd64 + linux/arm64），数据卷 `/data`、健康检查 `/api/v1/ping`；与 fpk 1.0.2 同一份服务端源码，接口无变化。
 - 其余接口与 1.0.1 一致，无破坏性变更。
 
 ### 1.0.1（2026-12-26 发布）

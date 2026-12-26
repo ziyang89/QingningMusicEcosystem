@@ -1,0 +1,76 @@
+name: Docker 镜像（服务端）
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker-compose.yml"
+      - "server/**"
+      - "web/**"
+      - ".github/workflows/docker.yml"
+    tags: ["v*", "server-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: 构建并推送 ghcr.io/ziyang89/qingning-music（amd64 + arm64）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 读取服务端版本号
+        id: ver
+        run: |
+          echo "version=$(grep -m1 '^version' server/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: 设置 QEMU（arm64 构建）
+        uses: docker/setup-qemu-action@v3
+
+      - name: 设置 Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 构建并推送（linux/amd64 + linux/arm64）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/ziyang89/qingning-music:latest
+            ghcr.io/ziyang89/qingning-music:${{ steps.ver.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 镜像冒烟测试（amd64 本地构建并运行容器）
+        run: |
+          set -euo pipefail
+          docker build -t qingning-music:smoke .
+          mkdir -p smoke-data
+          docker run -d --name qn-smoke -p 58300:58300 -v "$PWD/smoke-data:/data" qingning-music:smoke
+          trap 'docker logs qn-smoke 2>&1 | tail -n 40 || true; docker rm -f qn-smoke >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:58300/api/v1/ping >/dev/null && break
+            sleep 1
+          done
+          echo "ping:  $(curl -sf http://127.0.0.1:58300/api/v1/ping)"
+          echo "health: $(curl -sf http://127.0.0.1:58300/api/v1/health)"
+          echo "setup: $(curl -sf http://127.0.0.1:58300/api/v1/setup/status)"
+          curl -sf -o /dev/null -w "web index: HTTP %{http_code}\n" http://127.0.0.1:58300/
+          docker exec qn-smoke ffmpeg -version | head -n 1

@@ -124,6 +124,7 @@
 - **小爱音箱流转**：小米账号密码 / 米家扫码登录、passToken 续期、推流 / 暂停 / 继续 / 停止 / 音量、多用户占用锁（管理员可强制结束）、不同型号音量下限与暂停容错。
 - **网络与 HTTPS**：58300 同端口自动识别 HTTP/HTTPS（设置页上传证书热生效）；UDP 58309 局域网发现；`/api/v1/network` 返回 LAN + 公网端点；公网地址由已登录请求自动学习；`/api/*` CORS。
 - **内置 Web 端**：三栏布局、首页、全部歌曲 / 专辑 / 艺术家 / 歌单 / 收藏 / 最近播放 / 搜索、全屏播放页（歌词 / 队列 / 信息）、流转弹层、设置页（账号 / 播放 / 曲库 / 补全 / 小爱 / HTTPS / **客户端下载**：6 个客户端磁贴 + 飞牛服务端 fpk + 备用下载（百度网盘）+ 全部版本链接，数据来自 `GET /api/v1/client/downloads`，始终指向最新 Release；**关于** 含项目介绍链接 `ziyang89.github.io/QingningMusicEcosystem`）。
+- **部署方式**：飞牛 fnOS 应用包（`QingNingMusic_<版本>_x86.fpk`）或 Docker 镜像（`ghcr.io/ziyang89/qingning-music`，amd64 / arm64，内置 ffmpeg，见「Docker 部署」）。
 
 ---
 
@@ -135,6 +136,7 @@
 | --- | --- | --- | --- |
 | Windows 桌面端 | **1.0.0** | `QingNingMusic-Windows-1.0.0-x64.msi` | Windows 10/11 x64，需 WebView2 运行时（Win11 自带）；4.92 MiB |
 | 飞牛 NAS 服务端 | **1.0.2** | `QingNingMusic_1.0.2_x86.fpk` | fnOS 应用包（应用中心显示名「青柠音乐」，卸载可选保留 / 删除数据），安装后浏览器访问 `http://NAS地址:58300`；6.9 MiB |
+| Docker 镜像（服务端） | **1.0.2** | `ghcr.io/ziyang89/qingning-music:latest`（`docker pull`） | 任意支持 Docker 的 NAS / Linux（linux/amd64 / linux/arm64），内置 ffmpeg；见「Docker 部署」 |
 | Android 手机端 | **2.0.2** | `QingNingMusic-Phone-2.0.2-release.apk` | Android 8+；16.8 MiB |
 | Android 平板端 | **2.0.2** | `QingNingMusic-HD-2.0.2-release.apk` | 横屏平板 / 模拟器；15.3 MiB |
 | Android TV 端 | **2.0.1** | `QingNingMusic-TV-2.0.1-release.apk` | Android TV / 电视盒子；15.7 MiB |
@@ -160,6 +162,29 @@
 4. 在 Web 端「设置 → 曲库」添加音乐目录并扫描；如需外网访问可上传 HTTPS 证书；小爱音箱在「设置 → 小爱音箱」绑定小米账号并选择设备。
 5. 启动日志：`/vol1/@appdata/com.qingning.music/info.log`；数据目录：`qingningmusic`。
 6. 卸载时会出现提醒向导：可选择「保留数据（推荐）」（重装后账号 / 收藏 / 歌单 / 曲库索引继续用）或「删除全部数据」（清空数据共享目录与运行文件；授权音乐目录里的原始歌曲始终不受影响）。
+
+### Docker 部署（群晖 / 飞牛 / Unraid / 任意 Linux）
+
+不想用飞牛应用包时，可以用官方 Docker 镜像 `ghcr.io/ziyang89/qingning-music:latest`（linux/amd64 + linux/arm64，内置 ffmpeg）：
+
+```bash
+# 方式一：docker compose（仓库根目录有 docker-compose.yml，先改里面的音乐目录）
+docker compose up -d
+
+# 方式二：docker run
+docker run -d --name qingning-music --restart unless-stopped \
+  -p 58300:58300 -p 58309:58309/udp \
+  -v ./data:/data \
+  -v /vol1/1000/音乐:/music:ro \
+  -e TZ=Asia/Shanghai -e QN_MUSIC_DIRS=/music -e QN_SCAN_ON_START=true \
+  ghcr.io/ziyang89/qingning-music:latest
+```
+
+- 打开 `http://<NAS地址>:58300`，首次访问同样进入两步引导（设置管理员账号密码 → 可选绑定小爱音箱）。
+- 数据保存在 `/data`（曲库索引、账号、封面 / 歌词 / 转码缓存），升级镜像保留；音乐目录只读挂载，不会被改动。
+- 端口：`58300` 用于 Web / API / 音乐流；`58309/udp` 用于局域网自动发现。Docker bridge 网络下客户端「扫描局域网」可能收不到 UDP 广播应答，Linux NAS 可改用 `network_mode: host`（见 `docker-compose.yml` 注释）。
+- 没有现成镜像或想本地构建：在仓库根目录 `docker build -t qingning-music .`（多阶段构建，需要联网拉取 crates）。
+- 常用环境变量：`QN_MUSIC_DIRS`（容器内音乐目录，逗号分隔多个）、`QN_SCAN_ON_START`、`QN_SERVER_NAME`、`QN_ADMIN_USER`、`QN_ADMIN_PASSWORD`（不填则走首次引导）、`QN_PUBLIC_URL`、`QN_TRANSCODE`；完整列表见下方「配置项」。
 
 ### Android 各端安装步骤
 
@@ -206,6 +231,7 @@
 ├─ server/                 Rust 服务端（单二进制 qingning-music）
 │  └─ src/                 main / config / db / models / auth / library / cover / online / tidy
 │                          api / social / qrlogin / error / state / network / netbind / tls / xiaomi / pinyin
+├─ Dockerfile             服务端 Docker 镜像（多阶段构建，内置 ffmpeg）；docker-compose.yml 为编排示例
 ├─ clients/windows/        Windows 桌面端（Rust 核心 + Tauri 2 / WebView2）
 │  ├─ src-tauri/           Rust 核心：api / core / player / audio / lyrics / models / session / taskbar / media / syswin
 │  ├─ web/                 前端：index.html / style.css / app.js / lyrics.html / lyrics.css / lyrics.js

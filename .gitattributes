@@ -3,3 +3,8 @@ fnos/qingningmusic/cmd/* text eol=lf
 fnos/qingningmusic/manifest text eol=lf
 fnos/qingningmusic/app/ui/config text eol=lf
 fnos/qingningmusic/config/* text eol=lf
+# Docker 相关文件统一 LF
+Dockerfile text eol=lf
+docker-compose.yml text eol=lf
+.dockerignore text eol=lf
+.github/workflows/*.yml text eol=lf

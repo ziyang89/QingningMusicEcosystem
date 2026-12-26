@@ -87,6 +87,19 @@ bash scripts/build-fnos.sh     # 产物 dist/com.qingning.music_<版本>_x86.fpk
 
 数据目录：优先 `TRIM_DATA_SHARE_PATHS` 共享目录，其次 `TRIM_PKGVAR/data`；日志 `TRIM_PKGVAR/info.log`。
 
+### 2.5 Docker 镜像（服务端）
+
+```bash
+# 仓库根目录（orange-music/）执行；多阶段构建：rust:1.89-slim-bookworm 编译 → debian:bookworm-slim 运行（内置 ffmpeg）
+docker build -t qingning-music .
+docker compose up -d        # 或 docker run，见 docker-compose.yml（/data 数据卷、/music 只读音乐目录、58300 + 58309/udp）
+```
+
+- 推送：`.github/workflows/docker.yml` 在 `main` 改动 `server/`、`web/`、`Dockerfile`、`docker-compose.yml` 或打 `v*` / `server-v*` tag 时自动构建并推送 `ghcr.io/ziyang89/qingning-music:latest` 与 `:<Cargo.toml 版本>`（`linux/amd64` + `linux/arm64`，QEMU + buildx，GHA 层缓存），并在 runner 上跑容器冒烟测试（`/api/v1/ping`、`/api/v1/health`、`/api/v1/setup/status`、Web 首页 200、`ffmpeg -version`）。
+- `.dockerignore` 只放行 `server/` 与 `web/`（内嵌前端），构建上下文很小。
+- 首次推送后确认 GHCR 包可见性为 **Public**（GitHub → Packages → qingning-music → Package settings → Change visibility），否则匿名 `docker pull` 会 401。
+- 不锁定平台：本地 `docker buildx build --platform linux/amd64,linux/arm64 -t ... --push .` 可同时出双架构镜像。
+
 ## 3. 共享模块 qn-client
 
 - `QnBackend`：所有服务端接口（登录 / 曲库 / 搜索 / 歌词 / 收藏 / 历史 / 歌单 / 推荐 / 改密 / 小爱流转 / 扫码登录 `qrLogin*`）。
@@ -133,7 +146,7 @@ bash scripts/build-fnos.sh     # 产物 dist/com.qingning.music_<版本>_x86.fpk
 1. 升版本：服务端 `server/Cargo.toml`（+ `fnos/qingningmusic/manifest` 同步）、Android 各端 `app/build.gradle.kts` 的 `versionCode`（只增不减）/ `versionName`、Windows `tauri.conf.json` + `Cargo.toml`。
 2. 构建各端产物并归档到 `dist/`（附件名：`QingNingMusic-Windows-<ver>-x64.msi`、`QingNingMusic-Phone-<ver>-release.apk`、`QingNingMusic-HD-<ver>-release.apk`、`QingNingMusic-TV-<ver>-release.apk`、`QingNingMusic-TV-<ver>-legacy-release.apk`、`QingNingMusic-Car-<ver>-release.apk`、`QingNingMusic_<ver>_x86.fpk`）。
 3. `python tools/make_versions_json.py` 生成 `orange-music/dist/versions.json`（含 windows 通道 `versionCode` = major*10000+minor*100+patch 与 `sha256`）。
-4. 提交并推送 `main`；CI 全绿（服务端单测 + Python 回归 + qn-client 单测 + Windows 客户端测试；fnos 打包仅 tag / manual 触发）。
+4. 提交并推送 `main`；CI 全绿（服务端单测 + Python 回归 + qn-client 单测 + Windows 客户端测试；fnos 打包仅 tag / manual 触发；Docker 镜像 workflow 自动构建推送 `ghcr.io/ziyang89/qingning-music`（`latest` + 服务端版本号 tag，amd64 + arm64）并跑容器冒烟）。
 5. 建 GitHub Release（tag `vYYYY.MM.DD`，同日多版用 `-2`、`-3`；`--latest`），上传全部附件（含 `versions.json`）；说明**只写本次版本更新内容**（简洁列出更新项即可，不再附截图 / 下载表 / 安装步骤 / 进度表）。
 6. 同步 NAS 共享 `//192.168.5.6/软件/青柠音乐/`：新安装包 + `versions.json`，删除旧版安装包，校验 sha256 一致。
 7. 校验公网：`https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/versions.json` 与各附件 HTTP 200、sha256 一致。

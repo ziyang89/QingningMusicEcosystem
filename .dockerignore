@@ -1,0 +1,22 @@
+# Docker 构建上下文只需要 server/（源码与 Cargo 清单）与 web/（内嵌前端），其余全部忽略
+.git
+.github
+.toolchain
+.hallmark
+.skills-src
+.taste-skill
+clients
+fnos
+docs
+promo
+reports
+scripts
+dist
+devdata
+devdata_smoke
+testdata
+smoke-data
+server/target
+*.log
+*.fpk
+*.md

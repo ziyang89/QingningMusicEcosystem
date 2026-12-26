@@ -22,6 +22,10 @@ Thumbs.db
 !/fnos/qingningmusic/app/bin/.gitkeep
 /devdata_smoke/
 
+# Docker Compose 本地数据目录 / 镜像冒烟测试数据
+/data/
+/smoke-data/
+
 # Android / Gradle 客户端模块（clients/android/*）
 /clients/android/*/.gradle/
 /clients/android/*/build/

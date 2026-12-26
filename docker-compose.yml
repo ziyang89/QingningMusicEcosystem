@@ -1,0 +1,33 @@
+# 青柠音乐 · 服务端 Docker Compose
+#
+# 用法：
+#   1. 把下面 volumes 里的音乐目录改成你自己的 NAS 音乐文件夹（容器内挂到 /music，只读）
+#   2. docker compose up -d
+#   3. 浏览器打开 http://<NAS地址>:58300 ，首次打开按引导设置管理员账号密码（小爱音箱可跳过）
+#
+# 镜像：ghcr.io/ziyang89/qingning-music:latest（linux/amd64 + linux/arm64，内置 ffmpeg）
+# 没有现成镜像或想本地构建：把 image 一行注释掉，取消 build 一行注释，再 docker compose up -d --build
+
+services:
+  qingning-music:
+    image: ghcr.io/ziyang89/qingning-music:latest
+    # build: .
+    container_name: qingning-music
+    restart: unless-stopped
+    ports:
+      - "58300:58300"      # Web 端 / 客户端 API / 音乐流
+      - "58309:58309/udp"  # 局域网自动发现（UDP 广播；bridge 网络下客户端可能收不到应答，见下方 host 网络说明）
+    # Linux NAS（飞牛 fnOS / 群晖 / Unraid 等）想让客户端「扫描局域网」自动发现，可改用 host 网络：
+    # 删掉上面的 ports 两行、取消下面这行注释（容器直接监听宿主机的 58300 / 58309，不再需要端口映射）
+    # network_mode: host
+    volumes:
+      - ./data:/data                  # 数据目录：曲库索引、账号、封面 / 歌词 / 转码缓存（升级保留）
+      - /vol1/1000/音乐:/music:ro     # ← 改成你的音乐目录（只读挂载；可挂多个，用 QN_MUSIC_DIRS 列出容器内路径）
+    environment:
+      TZ: Asia/Shanghai
+      QN_MUSIC_DIRS: /music           # 音乐目录（容器内路径，多个用英文逗号分隔）
+      QN_SCAN_ON_START: "true"        # 启动后立即扫描一次曲库
+      # QN_SERVER_NAME: 家里的青柠音乐  # 服务端显示名（局域网发现 / 多服务端切换时展示；默认取主机名）
+      # QN_ADMIN_USER: admin            # 首次启动创建的管理员用户名（默认 admin）
+      # QN_ADMIN_PASSWORD: 改成你的密码 # 不填：首次打开网页按引导设置账号密码
+      # QN_PUBLIC_URL: https://nas.example.com:58300  # 公网访问地址（可选）

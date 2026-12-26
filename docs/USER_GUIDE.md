@@ -8,6 +8,7 @@
 | 端 | 说明 | 当前版本 |
 | --- | --- | --- |
 | 飞牛 NAS 服务端（内置 Web 端） | 曲库扫描、播放流、歌词 / 封面补全、账号、扫码登录、小爱流转、首次安装引导；浏览器访问 `http://<NAS地址>:58300` | 1.0.2 |
+| Docker 镜像（服务端） | 任意支持 Docker 的 NAS / Linux（linux/amd64 / linux/arm64），内置 ffmpeg；`ghcr.io/ziyang89/qingning-music`，数据卷 `/data`，见 README「Docker 部署」 | 1.0.2 |
 | Windows 桌面端 | Rust 核心 + Tauri 2（WebView2），MSI 安装包 | 1.0.0 |
 | Android 手机端 | 竖屏，黑胶播放页、定时关闭、歌单、扫一扫授权、应用内更新 | 2.0.2 |
 | Android 平板端 | 横屏双栏（左栏常驻正在播放与歌词），定时关闭、小爱流转、扫码登录 | 2.0.2 |
@@ -28,6 +29,8 @@
 4. 「设置 → 歌词与封面」可按需开启在线补全（公开接口按需抓取并缓存；关闭后只用本地同名 `.lrc` / 内嵌封面）。
 5. 外网访问：默认只监听局域网。需要外网时在「设置 → 外网访问」开启并在路由器做端口映射（58300），或上传 HTTPS 证书（同端口 58300 自动识别 HTTP / HTTPS）。公网地址会随已登录请求自动学习（支持 DDNS 域名更换）。
 6. 小爱音箱：在「设置 → 小爱音箱」绑定小米账号（密码或米家扫码），选择设备后可在各端使用「流转到小爱音箱」。
+
+> 不用飞牛应用包也可以：用 Docker 跑官方镜像 `ghcr.io/ziyang89/qingning-music:latest`（仓库根目录 `docker compose up -d`，或 `docker run` 把数据目录挂到 `/data`、音乐目录只读挂到 `/music` 并设 `QN_MUSIC_DIRS=/music`）。之后的步骤完全相同——首次打开 `http://<NAS地址>:58300` 同样进入两步引导。详见 README「Docker 部署」。
 
 ## 3. 各端连接与登录
 
@@ -53,6 +56,7 @@
 | Windows | 下载 `QingNingMusic-Windows-<版本>-x64.msi`，双击按**中文安装向导**安装（默认目录 `C:\Program Files\青柠音乐`，可执行文件 `QingNingMusic.exe`，应用名 / 开始菜单 / 桌面快捷方式均为「青柠音乐」；固定 UpgradeCode，覆盖安装保留数据与设置） |
 | Android 各端 | 下载对应 APK，允许「安装未知来源应用」后安装；签名一致可覆盖升级 |
 | 飞牛服务端 | 应用中心手动安装 fpk；升级 fpk 保留数据目录 |
+| Docker 服务端 | `docker pull ghcr.io/ziyang89/qingning-music:latest` 后 `docker compose up -d`（或 `docker run`）；升级镜像保留 `/data` 数据卷 |
 
 ### 4.2 应用内更新（统一机制）
 

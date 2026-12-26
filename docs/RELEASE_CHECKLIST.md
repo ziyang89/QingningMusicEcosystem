@@ -128,3 +128,10 @@
 | 截图 | `docs/screenshots/sleep-phone-{default,countdown,aftertrack}.jpg`、`sleep-pad-countdown.jpg`，README 新增「界面截图（定时关闭 · 手机 / 平板 2.0.2）」章节 |
 | Release | `v2026.12.26-3`（Latest）：「青柠音乐 · 全端合集（2026-12-26 · 2.0.2）」，附件 5 APK（Phone / HD 2.0.2 + TV / TV 兼容版 / 车机 2.0.1）+ MSI 1.0.0 + fpk 1.0.2 + `versions.json` |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 Phone / HD 2.0.2 与 `versions.json`，删除旧 Phone / HD 2.0.1，sha256 校验一致 |
+
+## 9. Docker 镜像（服务端）
+
+- 工作流 `.github/workflows/docker.yml`：`main` 上改动 `server/`、`web/`、`Dockerfile`、`docker-compose.yml` 或打 `v*` / `server-v*` tag 时自动构建并推送 `ghcr.io/ziyang89/qingning-music:latest` 与 `:<server/Cargo.toml version>`（`linux/amd64` + `linux/arm64`），并在 runner 上跑容器冒烟测试（ping / health / setup/status / Web 首页 200 / ffmpeg）。
+- 发版时无需手工构建镜像：推送后自动出对应版本号 tag；`latest` 始终跟随 `main` 最新一次构建。
+- 首次推送后确认 GHCR 包可见性为 **Public**（Packages → qingning-music → Package settings → Change visibility → Public），否则匿名 `docker pull` 会 401。
+- 本地构建验证：仓库根目录 `docker build -t qingning-music .`，`docker compose up -d`（`docker-compose.yml` 里把音乐目录改成自己的）。

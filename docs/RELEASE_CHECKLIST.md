@@ -2,6 +2,7 @@
 
 > 本文件是 **1.0.0 发布执行单**（M6.4）。状态：**✅ 已于 2026-12-25 执行完毕**（Release `v2026.12.25-2`；执行结果见文末「发布记录」）。
 > 发版通用流程见 [`DEVELOPMENT.md §6`](DEVELOPMENT.md)；用户说明见 [`USER_GUIDE.md`](USER_GUIDE.md)。
+> 1.0.0 之后的各次发布记录见文末 §10–§13（最新 §13：服务端 1.0.6 / Android 2.0.5 / Windows 1.0.2，Release `v2026.12.27-4`）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
 
 ## 1. 版本矩阵
 
@@ -16,7 +17,7 @@
 | Android 车机端 | **2.0.0** | 50 | `QingNingMusic-Car-2.0.0-release.apk` |
 | 版本清单 | — | — | `versions.json` |
 
-规则：Android `versionCode` 只增不减（当前 phone 18 / pad 13 / tv 44 / tvLegacy 41 / car 49）；Windows `versionCode = major*10000 + minor*100 + patch`（由 `tools/make_versions_json.py` 计算）；服务端 `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 同步到 1.0.0。
+规则：Android `versionCode` 只增不减（1.0.0 发布前基线 phone 18 / pad 13 / tv 44 / tvLegacy 41 / car 49）；Windows `versionCode = major*10000 + minor*100 + patch`（由 `tools/make_versions_json.py` 计算）；服务端 `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 同步到 1.0.0。
 
 本次 1.0.0 相对当前已发布版本的实质变化：
 - 服务端 1.0.0：`/api/v1/client/version` 增加 GitHub `versions.json` 兜底 + `asset / sha256 / source` 字段 + `QN_VERSIONS_FALLBACK` / `QN_VERSIONS_URLS`（其余与 0.3.13 兼容，无破坏性变更）。
@@ -34,7 +35,7 @@
 - [x] Android：`qn-client` 单测（64）；五端 `assembleRelease`；归档 `dist/QingNingMusic-*` 附件名
 - [x] 真机抽验：更新检查在服务端优先路径下返回正确（Windows 设置 → 应用更新；手机「我的 → 关于 → 应用更新」；TV / 平板 / 车机设置），失败时回退 GitHub
 - [x] 服务端 fpk：`bash scripts/build-fnos.sh`，产物改名 `QingNingMusic_1.0.0_x86.fpk`
-- [x] `python tools/make_versions_json.py` 生成 `versions.json`（核对各通道 versionCode / asset / windows sha256；未发布源码改动下次发版会为各 Android 通道额外写入 APK `sha256`）
+- [x] `python tools/make_versions_json.py` 生成 `versions.json`（核对各通道 versionCode / asset / sha256 / size 与 `server` 条目；APK 与 MSI 均带 `sha256`）
 - [x] 提交并推送 `main`，CI 全绿
 
 ## 3. 发布步骤
@@ -53,7 +54,7 @@
 ### 4.1 版本清单 / 更新指向回滚（最快，分钟级）
 
 - 场景：新版本有严重问题，不希望更多用户升级。
-- 做法：把上一版（当前为 `v2026.12.25`：Windows 0.1.2 / 服务端 0.3.13 / Android 1.1.8 等）的 `versions.json` 重新上传到**最新 Release**（`gh release upload <latest-tag> dist/versions.json --clobber`），或新建一个 hotfix Release 附带恢复后的 `versions.json` 并设为 Latest。
+- 做法：把上一版（1.0.0 时为 `v2026.12.25`：Windows 0.1.2 / 服务端 0.3.13 / Android 1.1.8 等）的 `versions.json` 重新上传到**最新 Release**（`gh release upload <latest-tag> dist/versions.json --clobber`），或新建一个 hotfix Release 附带恢复后的 `versions.json` 并设为 Latest。
 - 效果：各端下次检查更新时看到「已是最新」或旧版本号（`versionCode` 更小不会提示升级）；已升级的用户不受影响，继续用新版本。
 - 若服务端已升 1.0.0 且希望立刻屏蔽某端更新：在 NAS 数据目录写 `clients.json`，给该平台 `release` 写回旧版本号（`clients.json` 优先于 GitHub 兜底）。
 

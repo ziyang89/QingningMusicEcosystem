@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `1.0.2`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `1.0.6`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -69,16 +69,39 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 
 ## 部署到飞牛（手动安装）
 
-1. 把 `com.qingning.music_0.1.19_x86.fpk` 放到 NAS 能访问的位置（已同步到共享目录 `软件/青柠音乐/`）。
+1. 把 `QingNingMusic_<版本>_x86.fpk`（当前 `QingNingMusic_1.0.6_x86.fpk`）放到 NAS 能访问的位置（已同步到共享目录 `软件/青柠音乐/`）。
 2. 打开「应用中心」→ 手动安装，选这个 fpk。
    - 手动安装入口默认关闭；如界面没有入口，SSH 登录 NAS 执行一次：`appcenter-cli manual-install enable`
-   - 或者命令行直接装：`appcenter-cli install-fpk /vol1/.../com.qingning.music_0.1.19_x86.fpk`
-   - **0.1.18 及更早的 `qingningmusic` 包与新版不同包名，不能覆盖升级**：先卸载旧包（保留数据目录，不要删除 `/vol1/@appshare/qingningmusic`），再手动安装 `com.qingning.music_0.1.19_x86.fpk`；装好后再去「应用设置 → 可访问文件」重新授权音乐目录。数据目录（data-share 名 `qingningmusic`）不变，账号、收藏、历史、曲库索引与在线补全缓存都会沿用。
+   - 或者命令行直接装：`appcenter-cli install-fpk /vol1/.../QingNingMusic_1.0.6_x86.fpk`
+   - 现行 `com.qingning.music` 的 fpk 之间可直接覆盖升级（数据目录 data-share `qingningmusic` 不变，账号、收藏、历史、曲库索引与在线补全缓存都会沿用）。（历史）0.1.18 及更早的旧包名 `qingningmusic` 与现行包名不同，不能覆盖升级：若仍在使用旧包，先卸载旧包（保留数据目录，不要删除 `/vol1/@appshare/qingningmusic`）再装新版，装好后再去「应用设置 → 可访问文件」重新授权音乐目录。
    - 打开方式：桌面图标现在是**新标签页打开** `http://<NAS IP>:58300/`（`type: url`），不再用桌面内嵌 iframe。若浏览器没弹新标签页，直接访问该地址即可。
 3. 安装完成后进入「应用中心 → 青柠音乐 → 应用设置 → 可访问文件」，把你存放音乐的文件夹加进去（例如飞牛音乐原来扫描的目录）。
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 首次打开网页按引导设置管理员账号密码（小爱音箱可跳过），之后用该账号登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 1.0.6 更新记录（2026-12-27）
+
+- **同曲目在线补全串行化**：`POST /api/v1/tracks/{id}/enrich` 对同一曲目加异步锁，多端（手机 / 平板 / TV / Web / Windows）同时为同一首歌请求补全时只向外部接口请求一次，后到请求等待完成后直接返回最新状态。配合 Android 2.0.5 / Windows 1.0.2 歌词与封面统一由服务端提供。
+- 其余接口与 1.0.5 一致，升级保留全部数据。
+- 产物 `dist/QingNingMusic_1.0.6_x86.fpk`（7,466,191 字节，sha256 `b8371fdf1d6ee1e9c596609f2d16c9513970639f67458f41bee227e65deac709`），随 Release `v2026.12.27-4` 发布。
+
+### 1.0.5 更新记录（2026-12-27）
+
+- **修复 Web 端非空歌单无法打开**：歌单详情曲目行模板误用未定义变量 `i`（应为 `idx`），打开任意带歌曲的歌单都会抛错并停留在歌单列表；已修正。
+- **歌单曲目 ↑↓ 排序按钮可见性**：桌面端排序按钮此前受通用行操作隐藏样式影响不可见；现在默认半透明显示、悬停高亮，首尾禁用态置灰。
+- 产物 `dist/QingNingMusic_1.0.5_x86.fpk`（7,464,809 字节，sha256 `af7976e389cb037143689c2de593e6ab919f08bb1f2e7ccd713bbe2bdb337637`），随 Release `v2026.12.27-3` 发布。
+
+### 1.0.4 更新记录（2026-12-27）
+
+- **全代码审查修复**：扫描遇到目录 / 文件读取错误时标记扫描不完整并跳过缺失对账（避免误判删除）；`/api/v1/client/version` 统一规范平台 / 渠道名（`phone / pad / car / tv / windows` + `release / legacy`，兼容 `hd`、`tvlegacy` 与旧 `clients.json` 键）；`versions.json` 为 Android 通道补充 `sha256`；`/api/v1/artists/{id}/tracks` 支持超过 5000 首分页合并；Web 端歌单改名与曲目 ↑↓ 排序、流转媒体键 play / pause 明确语义、新建歌单输入框明文、Service Worker 只清理自有 `qn-shell-` 缓存。
+- **工作流**：`ci.yml` 不再由 tag 触发并加 concurrency；飞牛 fpk 打包拆到 `fnos.yml`（`server-v*` tag / 手动）；`docker.yml` 不再由 release tag 重复触发。
+- 产物 `dist/QingNingMusic_1.0.4_x86.fpk`（7,467,264 字节，sha256 `958ab75d3ba2563740f1417356f3a50b9406a102d40948cda2fa90b2c354d986`），随 Release `v2026.12.27-2` 发布。
+
+### 1.0.3 更新记录（2026-12-27）
+
+- **Web 端 PWA**：新增 `GET /manifest.webmanifest`、`GET /sw.js`（应用外壳 network-first 缓存，`/api/*` 与带 `Range` 的媒体请求不走缓存，离线回退外壳）、`GET /icons/{name}`（icon-192 / icon-512 / icon-maskable-512 / apple-touch-icon）；`index.html` 增加 manifest / theme-color / apple-touch-icon；浏览器可「安装应用 / 添加到主屏幕」以独立窗口全屏运行（需 HTTPS 或 localhost）。
+- 随 Release `v2026.12.27` 发布。
 
 ### 1.0.2 更新记录（2026-12-26）
 
@@ -418,9 +441,9 @@ M1 服务端补齐（P0，客户端接入前置）：
 - **修复「无法启用：服务端启动后立即退出」**：根因是未授权任何音乐目录时 `QN_MUSIC_DIRS=""` 传给了服务端，clap 把空值当成「有参数但缺值」直接报错退出。现在 `cmd/main` 只在授权目录非空时才导出 `QN_MUSIC_DIRS`，服务端也在 `Config::parse` 前把空的 `QN_MUSIC_DIRS` 当作未设置处理（双保险）。
 - `fail()` 会把日志最后 8 行一起写进应用中心弹窗，后续排错不用再翻日志；启动前先跑一次 `qingning-music --version` 自检可执行性；数据目录/程序目录均带自动回退；启动用子 shell + `trap '' HUP` + `exec` 直接拉起（不依赖 `nohup`），并在脚本开头补齐 PATH。
 
-## 已知限制（测试版）
+## 已知限制
 
-- 暂无安装向导（wizard），账号/端口走固定默认值；
-- 小爱音箱流转仅为占位入口（设置页 + 右栏按钮均提示「即将上线」）；
-- 只有 x86 包；ARM 版需要另行交叉编译并改 `platform = arm`；
-- 转码依赖设备上的 ffmpeg，未安装时设置页「关于」会显示「未启用」且自动转码回退会失败，仅影响直放不支持的格式。
+- 仅提供 x86 包（`x86_64`）；ARM 架构 NAS（如 RK3588 等 arm64 机型）请使用 Docker 镜像 `ghcr.io/ziyang89/qingning-music`（arm64 fpk 暂不提供，也未在 ARM 真机上验证）。
+- 转码依赖设备上的 ffmpeg；未安装时设置页「关于」显示「未启用」，仅影响直放不支持的格式（无损直放不受影响）。
+- 应用内在线补全（歌词 / 封面 / 头像）需要 NAS 能访问外网（`c.y.qq.com`、`u.y.qq.com`、`y.gtimg.cn`、`music.163.com`）；离线环境下自动跳过，不影响本地 `.lrc` 与内嵌封面。
+- 应用中心「手动安装」入口默认关闭；如界面没有入口，SSH 登录 NAS 执行一次 `appcenter-cli manual-install enable`。

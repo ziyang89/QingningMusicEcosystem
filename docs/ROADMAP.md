@@ -1,13 +1,12 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-26 · 适用版本：服务端 1.0.3 / Windows 1.0.0 / Android 2.0.3 起（1.0.2 已发布）
-> 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态：
-> 先让现成的 TV / 平板 / 车机三端连上新服务端并功能对齐，再用 **Rust 核心 + Kotlin 界面**重做三端，
-> 最后补齐手机端与 Windows 端。
+> 更新：2026-12-27 · 当前版本：服务端 **1.0.6** / Windows **1.0.2** / Android 五端 **2.0.5**（最新 Release `v2026.12.27-4`）
+> 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态（服务端 + Web + Windows + Android 手机 / 平板 / TV / TV 兼容版 / 车机）。
+> 状态：M0–M6 全部完成（1.0.0 已于 2026-12-25 发布），后续进入 **M7 持续迭代**。
 
 ---
 
-## 0. 现状基线（已完成，v0.3.6）
+## 0. 现状基线（历史快照：已完成，v0.3.6；最新状态见 §M7 与 `docs/CHANGELOG.md`）
 
 | 模块 | 状态 | 关键能力 |
 | --- | --- | --- |
@@ -22,31 +21,28 @@
 
 ---
 
-## 1. 目标形态
+## 1. 当前架构（2026-12-27）
 
 ```
-                        ┌────────────────────────────────────────────┐
-                        │  青柠音乐服务端（Rust，已有） 58300 端口     │
-                        │  HTTP API v1 · Bearer · 选路 · 转码 · 流转   │
-                        └───────────────▲────────────────────────────┘
-                                        │  HTTP(S) /api/v1/* + 媒体流
-        ┌───────────────┬───────────────┼───────────────┬───────────────┐
-        │               │               │               │               │
-   TV 端(Android)  平板端(Android)  车机端(Android)  手机端(Android)  Windows 端
-   ┌──────────────────────────────────────────────┐   ┌──────────────┐
-   │  Kotlin / Compose 界面（各端适配布局与按键）   │   │ Kotlin/Compose│
-   ├──────────────────────────────────────────────┤   │  Desktop 界面 │
-   │  Rust 核心 qn-core（UniFFI）                  │   │  + qn-core    │
-   │  选路/发现/API/缓存/队列状态/推荐/LRC/流转控制 │   │  (JNA/UniFFI) │
-   ├──────────────────────────────────────────────┤   └──────────────┘
-   │  Media3 / ExoPlayer（解码与输出，Kotlin）      │
-   └──────────────────────────────────────────────┘
+                    ┌──────────────────────────────────────────────┐
+                    │  青柠音乐服务端（Rust，axum + SQLite）58300    │
+                    │  /api/v1 · Bearer · 选路 · 转码 · 歌词/封面补全 │
+                    │  小爱流转 · 扫码登录 · 内置 Web 端（PWA）       │
+                    └───────▲──────────────▲──────────────▲─────────┘
+                            │              │              │
+        ┌───────────────────┘              │              └──────────────────┐
+        │                                  │                                 │
+  Android 五端（Kotlin + Compose）    Windows 桌面端（Rust + Tauri 2）   浏览器 Web 端
+  phone / pad / tv / tv-legacy / car   src-tauri（Rust 核心）+ web/       （服务端内置）
+   ├─ qn-client（共享 Kotlin 库）       界面 WebView2，资源编译期嵌入
+   ├─ qn-qr-ui（共享扫码 UI）           播放 rodio + symphonia / 服务端转码
+   └─ Media3 / ExoPlayer 播放
 ```
 
-- **一套核心**：`qn-core`（Rust）负责所有与服务端交互和与界面无关的逻辑；Android 与 Windows 共用同一份 crate。
-- **界面分层**：`ui-core`（Compose 共享组件与设计系统）+ 各端壳（TV 遥控器焦点、平板横屏、车机方向盘/驾驶模式、手机竖屏、桌面窗口）。
-- **媒体播放留在平台侧**：Android 用 Media3/ExoPlayer（直链 + progressive 转码 + 本地缓存）；Windows 的播放引擎在 M5 单独选型（见 §5）。
-- **服务端与客户端解耦**：API v1 契约 + `docs/NETWORK.md` 选路规范是唯一接口面；服务端版本与客户端版本独立。
+- **Android 五端**：Kotlin + Jetpack Compose，逻辑统一收口在 `clients/android/qn-client`（接口 / 选路 / 会话 / 快照 / 分页 / 转码策略 / 小爱流转 / 扫码登录 / 单曲补全），扫码 UI 共享 `qn-qr-ui`；各端只做界面壳与平台适配（TV 遥控焦点、平板双栏、车机驾驶模式、手机竖屏、TV 兼容版 Android 5/6）。**原「Rust 核心 qn-core + Kotlin 界面重做」方案已于 2026-12-25 取消**（见 §M3）。
+- **Windows 桌面端**：Rust 核心 + Tauri 2（WebView2），界面为静态 HTML/CSS/JS；播放 `rodio` + `symphonia`，不支持的格式走服务端转码。
+- **歌词 / 封面**：统一由服务端提供（本地 `.lrc` / 内嵌封面 → 服务端缓存 → 服务端在线补全），客户端不直连外部歌词 / 封面接口。
+- **服务端与客户端解耦**：API v1 契约（`docs/API.md`）+ `docs/NETWORK.md` 选路规范是唯一接口面；服务端版本与客户端版本独立。
 
 ---
 
@@ -356,8 +352,8 @@
 | --- | --- |
 | 版本号 | 服务端 `server/Cargo.toml` + `fnos/qingningmusic/manifest` 同步；Android 各端 `versionCode` 递增；Windows 语义化版本 |
 | 分支/提交 | `main` 始终可构建；功能分支合并前跑全量测试；提交信息「版本：摘要」 |
-| CI | GitHub Actions：`cargo test`、Python 回归（Linux 起服务端）、Android `assembleRelease`、Windows `jpackage`（可选）、Release 上传 |
-| 测试矩阵 | 服务端：单测 + 4 个 Python 回归；Android：JVM 单测 + HK1 Box（Android 9 / armv7 / 1080p）+ 平板 + 车机模拟器；Windows：Win11 x64 |
+| CI | GitHub Actions：`ci.yml`（`cargo test` + Python 回归 + `qn-client` 单测 + Windows `cargo test`）、`fnos.yml`（`server-v*` tag / 手动打包 fpk）、`docker.yml`（`main` 改动构建双架构镜像并冒烟）、`pages.yml`（部署 `promo/`）；Release 附件本地构建后手动上传 |
+| 测试矩阵 | 服务端：Rust 单测 39 + 1 + 6 个 Python 回归（network / accounts / social / qrlogin / external_access / smoke）；Android：`qn-client` JVM 单测 74 项 + 真机（手机 Redmi Note 12 Turbo、平板 Xiaomi Pad 5、HK1 Box TV 兼容版、平板兼作车机端）；Windows：`cargo test` 6 项 + Win11 x64 |
 | 性能预算 | 首屏 < 1.5s（快照）/ 冷启动 < 3s；内存 PSS ≤ 旧版 +10%；选路切换 < 1s；APK 增量 ≤ 5MB |
 | 安全 | 密码不落盘；token 进 Keystore；仅信任用户输入的地址（自签容忍）；serverId 校验前不发 token；日志脱敏 |
 | 许可 | 代码 **CC BY-SA 4.0**（署名「青柠音乐生态版 / ziyang89」，注明与「青柠音乐」的关系）；`xiaomi.rs` 协议实现参考 `ziyang89/xiaoai-jukebox`（CC BY-SA 4.0）保留署名；衍生作品同协议 |
@@ -366,6 +362,8 @@
 ---
 
 ## 5. 风险与应对
+
+> 下表为项目初期评估记录（含已取消的 Rust 核心方案），保留备查。
 
 | 风险 | 影响 | 概率 | 应对 |
 | --- | --- | --- | --- |
@@ -379,7 +377,7 @@
 
 ---
 
-## 6. 下一步（本周立即执行）
+## 6. 执行记录（按时间顺序，均已完成）
 
 1. ✅ 建仓库 `ziyang89/QingningMusicEcosystem`，推送 0.3.5 源码，打 Release `server-v0.3.5`（附 `.fpk`）。
 2. ✅ 服务端 0.3.6：拼音/首字母搜索 + `client/version` + 搜索 type/分页/total + 错误码文档（M1 的 P0）。

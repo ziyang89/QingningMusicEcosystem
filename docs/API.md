@@ -1,7 +1,7 @@
 # 青柠音乐 API v1 契约
 
-> 面向：青柠音乐 4 端客户端适配（P4）、第三方脚本。
-> 基地址：`http(s)://<host>:58300`；除 `/api/v1/health`、`/api/v1/auth/login`、`/api/v1/client/*` 与首次引导接口（`/api/v1/setup/status`、未初始化时的 `/api/v1/setup/account`）外均需登录。
+> 面向：青柠音乐各端客户端（Web / Windows / Android 手机·平板·TV·TV 兼容版·车机）适配与第三方脚本。
+> 基地址：`http(s)://<host>:58300`；除 `/api/v1/health`、`/api/v1/auth/login`、`/api/v1/client/*`、首次引导接口（`/api/v1/setup/status`、未初始化时的 `/api/v1/setup/account`）以及各表标注「公开」的接口（`/api/v1/ping`、`/api/v1/network`、`/api/v1/auth/qr*`、`/api/v1/cast/audio/{token}` 等）外均需登录。
 > 同一个 58300 端口同时支持 HTTP 与 HTTPS（服务端按 TLS ClientHello 自动识别）；启用 HTTPS 后可用 `https://<域名>:58300` 访问。
 
 ## 0. 约定
@@ -61,14 +61,14 @@
 ```json
 {
   "tv": {
-    "release": { "version": "2.0.1", "versionCode": 47, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/QingNingMusic-TV-2.0.1-release.apk", "notes": "", "mandatory": false },
-    "legacy": { "version": "2.0.1", "versionCode": 44, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/QingNingMusic-TV-2.0.1-legacy-release.apk", "notes": "", "mandatory": false }
+    "release": { "version": "2.0.5", "versionCode": 48, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/QingNingMusic-TV-2.0.5-release.apk", "notes": "", "mandatory": false },
+    "legacy": { "version": "2.0.5", "versionCode": 45, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/QingNingMusic-TV-2.0.5-legacy-release.apk", "notes": "", "mandatory": false }
   },
   "pad": {
-    "release": { "version": "2.0.3", "versionCode": 17, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/QingNingMusic-HD-2.0.3-release.apk", "notes": "", "mandatory": false }
+    "release": { "version": "2.0.5", "versionCode": 19, "url": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/QingNingMusic-HD-2.0.5-release.apk", "notes": "", "mandatory": false }
   },
   "phone": {
-    "release": { "version": "2.0.2", "versionCode": 21, "url": "", "notes": "", "mandatory": false }
+    "release": { "version": "2.0.5", "versionCode": 23, "url": "", "notes": "", "mandatory": false }
   }
 }
 ```
@@ -116,7 +116,7 @@
 | GET | `/api/v1/transcode/{id}` | 服务端转码，`codec=mp3`（32–320，默认 320）\| `flac` \| `aac`（默认 256）\| `opus`（默认 128），可选 `bitrate`、`start`（秒）。progressive 流，`Accept-Ranges: none`；未启用返回 501（`50100`） |
 | GET | `/api/v1/cover/{coverId}` | `size` 省略/0 = 原图；`size>=64` 返回懒生成的 JPEG 缩略图（≤1600）；`Cache-Control: immutable`。`coverId` 为 16 位十六进制内容哈希 |
 | GET | `/api/v1/lyrics/{id}` | `{ content, source }`：`source` = `local`（同目录同名 `.lrc`）\| `qq` \| `netease`（在线获取并缓存到 `data_dir/lyrics/<trackId>.lrc`）\| `""`（没有）。本地 `.lrc` 最优先；其次在线缓存；开启在线补全且这首歌还没尝试过时，实时按「歌名 + 歌手」匹配 QQ 音乐 / 网易云公开接口抓取 |
-| POST | `/api/v1/tracks/{id}/enrich` | 登录 | 单曲按需补全（封面 + 歌词）：缺封面时联网匹配并写入曲库，返回 `{ coverAdded, lyricAdded, coverId, coverUri, hasLyric }`（已确认没有的不会重复请求） |
+| POST | `/api/v1/tracks/{id}/enrich` | 登录 | 单曲按需补全（封面 + 歌词）：缺封面 / 歌词时由服务端联网匹配并写入曲库 / 缓存，返回 `{ coverAdded, lyricAdded, coverId, coverUri, hasLyric }`（已确认没有的不会重复请求；1.0.6 起同一曲目的并发补全串行处理，后到请求等待完成后返回最新状态）。客户端歌词 / 封面统一走服务端接口，不直连外部来源 |
 
 ## 4. 收藏 / 历史
 
@@ -230,7 +230,7 @@
 
 - HLS 转码会话（`heartbeat`/`quit`）；当前先走 progressive。
 - 搜索：已支持中文子串、拼音全拼、首字母（0.3.6）；暂不做模糊纠错 / 同音字纠错 / FTS5 分词排序。
-- `clients.json` 目前由管理员手动维护（服务端只读不写）；后续可加管理接口或从 GitHub Release 自动同步。
+- `clients.json` 目前由管理员手动维护（服务端只读不写）；常规发版由 GitHub Release `versions.json` 自动兜底，`clients.json` 仅保留给管理员按需覆盖（离线源 / 强制更新 / 灰度渠道）。
 
 ## 8. 网络发现与多地址选路（0.3.0 起）
 

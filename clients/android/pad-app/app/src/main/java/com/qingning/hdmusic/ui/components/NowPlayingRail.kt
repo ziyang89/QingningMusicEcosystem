@@ -162,6 +162,7 @@ fun NowPlayingRail(
                     idleSize = 14.sp,
                     activeLineHeight = 28.sp,
                     idleLineHeight = 21.sp,
+                    maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

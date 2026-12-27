@@ -1,6 +1,7 @@
 package com.qingning.tvmusic.data
 
 import com.qingning.eco.client.QnBackend
+import com.qingning.eco.client.TrackEnrich
 import com.qingning.eco.client.QnHttp
 import com.qingning.tvmusic.data.model.Track
 
@@ -70,6 +71,8 @@ class FnMusicApi {
         }
 
     suspend fun lyric(trackGuid: String): String? = backend.lyric(trackGuid)
+
+    suspend fun enrichTrack(trackId: String): TrackEnrich = backend.enrichTrack(trackId)
 
     suspend fun favoriteIds(): Set<String> = backend.favoriteIds()
 

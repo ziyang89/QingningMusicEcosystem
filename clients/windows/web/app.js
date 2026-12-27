@@ -1245,6 +1245,7 @@ function onTrackChanged(t) {
   applyCover($('plArt'), t, 640);
   if (t.coverUri && covers.get(t.coverUri)) $('playerView').style.setProperty('--pl-cover', 'url("' + covers.get(t.coverUri) + '")');
   else $('playerView').style.removeProperty('--pl-cover');
+  if (!t.coverUri) ensureCoverOnline(t);
   document.title = (t.title || '青柠音乐') + (t.artist ? '，' + t.artist : '') + ' - 青柠音乐';
   const hist = S.history.filter((x) => x.id !== t.id);
   hist.unshift(t); S.history = hist.slice(0, 100);
@@ -1259,6 +1260,28 @@ function onTrackChanged(t) {
   renderMiniBar();
   syncTaskbarThumb();
   syncMediaMeta(true);
+}
+
+/* 播放缺封面曲目时请服务端在线补全（封面统一由服务端请求，客户端不直连外部接口） */
+const enrichPending = new Set();
+async function ensureCoverOnline(t) {
+  if (!t || t.coverUri || enrichPending.has(t.id)) return;
+  enrichPending.add(t.id);
+  try {
+    const d = await call('enrich_track', { trackId: t.id });
+    const uri = d && d.coverUri;
+    if (uri) {
+      t.coverUri = uri;
+      (S.queue || []).forEach((q) => { if (q.id === t.id) q.coverUri = uri; });
+      (S.history || []).forEach((q) => { if (q.id === t.id) q.coverUri = uri; });
+      const cur = currentTrack();
+      if (cur && cur.id === t.id) {
+        applyCover($('npArt'), cur, 240);
+        applyCover($('plArt'), cur, 640);
+      }
+    }
+  } catch (e) { /* 在线补全失败不影响播放 */ }
+  finally { enrichPending.delete(t.id); }
 }
 
 // ---------------------------------------------------------------- 系统媒体控制（SMTC）

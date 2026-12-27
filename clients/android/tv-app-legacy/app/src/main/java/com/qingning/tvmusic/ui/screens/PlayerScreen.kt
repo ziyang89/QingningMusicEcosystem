@@ -375,6 +375,7 @@ private fun AnimatedLyric(vm: TvViewModel, controlsVisible: Boolean, modifier: M
         translationSize = 16.sp,
         translationLineHeight = 21.sp,
         showTranslation = true,
+        maxLines = 2,
         modifier = modifier,
         expand = expand,
         compactViewportLines = 4f,

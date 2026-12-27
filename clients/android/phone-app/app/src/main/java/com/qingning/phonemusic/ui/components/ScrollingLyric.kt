@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
@@ -44,7 +46,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 滚动歌词：固定高度窗口 + 按索引只画窗口附近的几行，靠每一行的 offset 平移。
+ * 滚动歌词：固定高度窗口 + 按行只画窗口附近的几行，靠每一行的 offset 平移。
+ *
+ * 长行处理（2026-12-27）：
+ *  - 以前每行固定单行 `maxLines = 1` + 省略号，英文长句在手机上会被截断；
+ *  - 现在按可用宽度用 [TextMeasurer] 预量每一行（先按单行量宽度，放得下就走快路径），
+ *    超出宽度自动换行到 [maxLines] 行（默认 3 行，仍超出才省略）；行高随换行数自适应，
+ *    滚动目标按「行高前缀和」计算像素偏移，长行不会和下一行重叠，也不会被窗口裁掉。
  *
  * 平滑策略：
  *  - 换行时机：播放器进度 300ms 才写一次，直接用会慢半拍；这里在组件内部按帧外推
@@ -73,10 +81,12 @@ fun ScrollingLyric(
     translationSize: TextUnit = 13.sp,
     translationLineHeight: TextUnit = 19.sp,
     showTranslation: Boolean = false,
+    /** 单行歌词最多换几行（超出仍用省略号）：全屏歌词页可传 4，播放页预览建议 2 */
+    maxLines: Int = 3,
     emptyHint: String = "该曲目暂无歌词",
     /**
      * 形变进度：0f = 紧凑模式（播放页控件可见），1f = 沉浸模式（控件隐藏后的歌词页）。
-     * 文字排版始终按「沉浸（大字号）」做一次，形变过程只用 graphicsLayer 缩放 + 行距/窗口高度插值，
+     * 文字排版始终按「沉浸（大字号）」做一次，形变过程只用 graphicsLayer 缩放 + 行高/窗口高度插值，
      * 不会再触发文字重排，弱盒子上也能逐帧跟手。
      */
     expand: Float = 1f,
@@ -150,181 +160,202 @@ fun ScrollingLyric(
         ),
     )
     val measurer = rememberTextMeasurer()
-    // 用「沉浸态」大字号排版，实测原文 / 译文单行真实高度（含字体上下留白），行距按两行实测高度 + 余量
-    val activeTextDp = remember(measurer, activeSize, activeLineHeight, density) {
-        with(density) {
-            measurer.measure(
-                AnnotatedString("青柠歌词"),
-                style = rowTextStyle.copy(
-                    fontSize = activeSize,
-                    lineHeight = activeLineHeight,
-                    fontWeight = FontWeight.W600,
-                ),
-            ).size.height.toDp()
-        }
-    }
-    val transTextDp = remember(measurer, translationSize, translationLineHeight, density) {
-        with(density) {
-            measurer.measure(
-                AnnotatedString("歌词译文"),
-                style = rowTextStyle.copy(
-                    fontSize = translationSize,
-                    lineHeight = translationLineHeight,
-                ),
-            ).size.height.toDp()
-        }
-    }
-    // 紧凑态原文真实高度（直接量，不靠缩放近似）
-    val activeCompactTextDp = remember(measurer, compactActiveSize, activeLineHeight, density) {
-        with(density) {
-            measurer.measure(
-                AnnotatedString("青柠歌词"),
-                style = rowTextStyle.copy(
-                    fontSize = compactActiveSize,
-                    lineHeight = activeLineHeight,
-                    fontWeight = FontWeight.W600,
-                ),
-            ).size.height.toDp()
-        }
-    }
-    // 紧凑态译文真实高度（直接量，不靠缩放近似）
-    val transCompactTextDp = remember(measurer, compactTranslationSize, translationLineHeight, density) {
-        with(density) {
-            measurer.measure(
-                AnnotatedString("歌词译文"),
-                style = rowTextStyle.copy(
-                    fontSize = compactTranslationSize,
-                    lineHeight = translationLineHeight,
-                ),
-            ).size.height.toDp()
-        }
-    }
-    val expandedPitch = maxOf(
-        lineHeight,
-        activeTextDp + (if (hasTranslation) transTextDp else 0.dp) + 4.dp,
-    )
 
     // 紧凑态：文字仍按大字号排版，靠缩放还原到小字号，所以行高同样按比例折算
     val activeCompactScale = (compactActiveSize.value / activeSize.value).coerceIn(0.05f, 1f)
     val idleCompactScale = (compactIdleSize.value / activeSize.value).coerceIn(0.05f, 1f)
     val idleExpandedScale = (idleSize.value / activeSize.value).coerceIn(0.05f, 1f)
-    // 译文附加缩放：沉浸→紧凑时译文字号相对原文的比例变化，用实测高度之比推算
-    val transExtraCompact = if (hasTranslation && transTextDp.value > 0f && activeTextDp.value > 0f) {
-        ((transCompactTextDp.value / activeCompactTextDp.value) /
-            (transTextDp.value / activeTextDp.value)).coerceIn(0.5f, 1.8f)
+    // 译文附加缩放：沉浸→紧凑时译文字号相对原文的比例变化
+    val transExtraCompact = if (hasTranslation && translationSize.value > 0f) {
+        ((compactTranslationSize.value / translationSize.value) / activeCompactScale).coerceIn(0.5f, 1.8f)
     } else 1f
-    // 紧凑态行高：用直接量出的紧凑字号真实高度，不再靠缩放近似（近似在小字号时偏小导致译文被裁切）
-    val compactNeed = activeCompactTextDp +
-        (if (hasTranslation) transCompactTextDp else 0.dp) + 4.dp
-    val compactPitch = maxOf(compactLineHeight, compactNeed)
+    val gapPx = with(density) { 4.dp.toPx() }
+    val lineHeightPx = with(density) { lineHeight.toPx() }
+    val compactLineHeightPx = with(density) { compactLineHeight.toPx() }
 
-    val pitch = lerpDp(compactPitch, expandedPitch, t)
-    val viewportNow = lerpFloat(compactViewportLines, viewportLines, t)
-    val activeScaleNow = lerpFloat(activeCompactScale, 1f, t)
-    val idleScaleNow = lerpFloat(idleCompactScale, idleExpandedScale, t)
-    val transExtraNow = lerpFloat(transExtraCompact, 1f, t)
+    val viewportNow = lerpDp(
+        compactLineHeight * compactViewportLines,
+        lineHeight * viewportLines,
+        t,
+    )
 
-    // 整数行数时当前行尽量落在窗口中段（4 行 = 第 2 行；7 行 = 正中），小数行数沿用居中偏移
-    val expandedHalf = halfLines(viewportLines)
-    val compactHalf = halfLines(compactViewportLines)
-    val half = lerpFloat(compactHalf, expandedHalf, t)
-    val maxStart = (lyrics.size - viewportNow).coerceAtLeast(0f)
-    val start = (idx - half).coerceIn(0f, maxStart)
-
-    val linePx = with(density) { pitch.toPx() }
-    // 滚动动画的是「起始行」：临界阻尼 spring（不回弹），大约 0.6~0.7s 柔和滑到位；
-    // 形变过程中目标位置每帧连续变化，直接跟住即可（不再叠加 spring，避免每帧重启弹簧拖慢）
-    val scroll = remember { Animatable(start) }
-    LaunchedEffect(start, t) {
-        val morphing = t > 0.001f && t < 0.999f
-        if (morphing || abs(start - scroll.value) > 2.5f) {
-            scroll.snapTo(start)
-        } else {
-            scroll.animateTo(
-                targetValue = start,
-                animationSpec = spring(
-                    dampingRatio = 1f,
-                    stiffness = 68f,
-                    visibilityThreshold = 0.001f,
-                ),
-            )
-        }
-    }
-
-    val activeAlpha = 0.98f
-
-    Box(
+    BoxWithConstraints(
         modifier
-            .height(pitch * viewportNow)
+            .height(viewportNow)
             .clipToBounds()
     ) {
-        // 只渲染窗口上下各多留 3 行：足够覆盖最多 2.5 行的滑动过程（更大的跳转直接落位）
-        val from = (start.toInt() - 3).coerceAtLeast(0)
-        val to = ((start + viewportNow).toInt() + 3).coerceAtMost(lyrics.lastIndex)
-        for (i in from..to) {
-            // 按歌词下标固定组合身份：滚动 / 形变时 from 增减不会把各行的动画状态错位到别的行
-            key(i) {
-            val line = lyrics[i]
-            val active = i == idx
-            val dist = abs(i - idx)
-            // 基础明暗取「非当前行」的档位：当前行由 act 从基础档平滑升到 activeAlpha（进入/离开都连续）
-            val baseAlpha = if (dist <= 1) 0.42f else 0.22f
-            // 0 → 1：1 = 当前行；只在绘制阶段读取（graphicsLayer lambda），不触发文字重排/重组
-            val act by animateFloatAsState(
-                targetValue = if (active) 1f else 0f,
-                animationSpec = spring(dampingRatio = 1f, stiffness = 240f),
-                label = "lyricLine$i",
+        val widthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+
+        // 逐行按可用宽度预量：先按单行量宽度，放得下直接用单行高度（大部分中文歌词走这条快路径）；
+        // 放不下再按约束宽度换行量（最多 maxLines 行），得到这一行的真实排版高度。
+        val metrics = remember(
+            lyrics, widthPx, activeSize, activeLineHeight, translationSize, translationLineHeight,
+            maxLines, hasTranslation, density, measurer,
+        ) {
+            val textStyle = rowTextStyle.copy(
+                fontSize = activeSize,
+                lineHeight = activeLineHeight,
+                fontWeight = FontWeight.W600,
             )
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .offset { IntOffset(0, ((i - scroll.value) * linePx).roundToInt()) }
-                    .height(pitch)
-                    .graphicsLayer {
-                        val s = idleScaleNow + (activeScaleNow - idleScaleNow) * act
-                        scaleX = s
-                        scaleY = s
-                        alpha = baseAlpha + (activeAlpha - baseAlpha) * act
-                    },
-            ) {
-                // unbounded：让两行文字按自然高度完整排版，不被行距的固定高度二次压缩/裁切
-                Column(
+            val transStyle = rowTextStyle.copy(
+                fontSize = translationSize,
+                lineHeight = translationLineHeight,
+            )
+            fun measurePx(text: String, style: TextStyle): Float {
+                if (widthPx <= 0) {
+                    return measurer.measure(AnnotatedString(text), style = style, softWrap = false, maxLines = 1).size.height.toFloat()
+                }
+                val one = measurer.measure(AnnotatedString(text), style = style, softWrap = false, maxLines = 1)
+                if (one.size.width <= widthPx) return one.size.height.toFloat()
+                val wrapped = measurer.measure(
+                    text = AnnotatedString(text),
+                    style = style,
+                    overflow = TextOverflow.Ellipsis,
+                    softWrap = true,
+                    maxLines = maxLines,
+                    constraints = Constraints(maxWidth = widthPx),
+                )
+                return wrapped.size.height.toFloat()
+            }
+            Array(lyrics.size) { i ->
+                val line = lyrics[i]
+                val textH = measurePx(line.text, textStyle)
+                val tr = line.translation
+                val transH = if (hasTranslation && !tr.isNullOrBlank()) measurePx(tr, transStyle) else 0f
+                floatArrayOf(textH, transH)
+            }
+        }
+
+        val n = lyrics.size
+        // 每行在「沉浸态」与「紧凑态」下的视觉高度（紧凑态 = 沉浸态排版 × 缩放 + 译文附加缩放）
+        val expandedH = FloatArray(n)
+        val compactH = FloatArray(n)
+        for (i in 0 until n) {
+            val textH = metrics[i][0]
+            val transH = metrics[i][1]
+            expandedH[i] = maxOf(lineHeightPx, textH + transH + gapPx)
+            compactH[i] = maxOf(
+                compactLineHeightPx,
+                textH * activeCompactScale + transH * activeCompactScale * transExtraCompact + gapPx,
+            )
+        }
+        val heights = FloatArray(n)
+        val prefix = FloatArray(n + 1)
+        for (i in 0 until n) {
+            val h = lerpFloat(compactH[i], expandedH[i], t)
+            heights[i] = h
+            prefix[i + 1] = prefix[i] + h
+        }
+        val viewportPx = with(density) { viewportNow.toPx() }
+        val totalPx = prefix[n]
+        val maxScroll = (totalPx - viewportPx).coerceAtLeast(0f)
+        val targetScroll = (prefix[idx] + heights[idx] * 0.5f - viewportPx * 0.5f).coerceIn(0f, maxScroll)
+
+        val activeScaleNow = lerpFloat(activeCompactScale, 1f, t)
+        val idleScaleNow = lerpFloat(idleCompactScale, idleExpandedScale, t)
+        val transExtraNow = lerpFloat(transExtraCompact, 1f, t)
+
+        // 滚动动画的是像素偏移：临界阻尼 spring（不回弹），大约 0.6~0.7s 柔和滑到位；
+        // 形变过程中目标位置每帧连续变化，直接跟住即可（不再叠加 spring，避免每帧重启弹簧拖慢）
+        val scroll = remember { Animatable(targetScroll) }
+        LaunchedEffect(targetScroll, t) {
+            val morphing = t > 0.001f && t < 0.999f
+            val snapThreshold = lineHeightPx * 2.5f
+            if (morphing || abs(targetScroll - scroll.value) > snapThreshold) {
+                scroll.snapTo(targetScroll)
+            } else {
+                scroll.animateTo(
+                    targetValue = targetScroll,
+                    animationSpec = spring(
+                        dampingRatio = 1f,
+                        stiffness = 68f,
+                        visibilityThreshold = 0.5f,
+                    ),
+                )
+            }
+        }
+
+        val activeAlpha = 0.98f
+        // 只渲染窗口上下各多留一个窗口高度：足够覆盖最多 2.5 行的滑动过程（更大的跳转直接落位）。
+        // 窗口按目标位置算（不读 scroll.value），滚动动画期间不会整块每帧重组。
+        val winStart = targetScroll - viewportPx
+        val winEnd = targetScroll + viewportPx * 2f
+
+        for (i in 0 until n) {
+            val top = prefix[i]
+            val bottom = top + heights[i]
+            if (bottom < winStart || top > winEnd) continue
+            // 按歌词下标固定组合身份：滚动 / 形变时窗口增减不会把各行的动画状态错位到别的行
+            key(i) {
+                val line = lyrics[i]
+                val active = i == idx
+                val dist = abs(i - idx)
+                // 基础明暗取「非当前行」的档位：当前行由 act 从基础档平滑升到 activeAlpha（进入/离开都连续）
+                val baseAlpha = if (dist <= 1) 0.42f else 0.22f
+                // 0 → 1：1 = 当前行；只在绘制阶段读取（graphicsLayer lambda），不触发文字重排/重组
+                val act by animateFloatAsState(
+                    targetValue = if (active) 1f else 0f,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 240f),
+                    label = "lyricLine$i",
+                )
+                Box(
                     Modifier
-                        .align(Alignment.Center)
-                        .wrapContentHeight(align = Alignment.CenterVertically, unbounded = true),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .fillMaxWidth()
+                        .offset { IntOffset(0, (top - scroll.value).roundToInt()) }
+                        .height(with(density) { heights[i].toDp() })
+                        .graphicsLayer {
+                            val s = idleScaleNow + (activeScaleNow - idleScaleNow) * act
+                            scaleX = s
+                            scaleY = s
+                            alpha = baseAlpha + (activeAlpha - baseAlpha) * act
+                        },
                 ) {
-                    Text(
-                        line.text,
-                        fontSize = activeSize,
-                        lineHeight = activeLineHeight,
-                        fontWeight = FontWeight.W600,
-                        color = Color.White,
-                        style = rowTextStyle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (showTranslation) {
-                        line.translation?.let { tr ->
-                            Text(
-                                tr,
-                                fontSize = translationSize,
-                                lineHeight = translationLineHeight,
-                                color = Color.White.copy(alpha = 0.62f),
-                                style = rowTextStyle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = if (transExtraNow != 1f) {
-                                    Modifier.graphicsLayer {
-                                        scaleX = transExtraNow
-                                        scaleY = transExtraNow
-                                    }
-                                } else Modifier,
-                            )
+                    // unbounded：让多行文字按自然高度完整排版，不被行距的固定高度二次压缩/裁切
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.Center)
+                            .wrapContentHeight(align = Alignment.CenterVertically, unbounded = true),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            line.text,
+                            fontSize = activeSize,
+                            lineHeight = activeLineHeight,
+                            fontWeight = FontWeight.W600,
+                            color = Color.White,
+                            style = rowTextStyle,
+                            textAlign = TextAlign.Center,
+                            maxLines = maxLines,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (showTranslation) {
+                            line.translation?.takeIf { it.isNotBlank() }?.let { tr ->
+                                Text(
+                                    tr,
+                                    fontSize = translationSize,
+                                    lineHeight = translationLineHeight,
+                                    color = Color.White.copy(alpha = 0.62f),
+                                    style = rowTextStyle,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = maxLines,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (transExtraNow != 1f) {
+                                                Modifier.graphicsLayer {
+                                                    scaleX = transExtraNow
+                                                    scaleY = transExtraNow
+                                                }
+                                            } else Modifier
+                                        ),
+                                )
+                            }
                         }
                     }
                 }
-            }
             }
         }
     }
@@ -333,6 +364,3 @@ fun ScrollingLyric(
 private fun lerpFloat(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
 private fun lerpDp(a: Dp, b: Dp, t: Float): Dp = Dp(a.value + (b.value - a.value) * t)
-
-private fun halfLines(lines: Float): Float =
-    if (lines % 1f == 0f) ((lines.toInt() - 1) / 2).toFloat() else (lines - 1f) / 2f

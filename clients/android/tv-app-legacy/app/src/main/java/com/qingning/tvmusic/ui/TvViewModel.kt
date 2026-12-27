@@ -849,7 +849,7 @@ class TvViewModel : ViewModel() {
 
     /**
      * 切歌时调用：有缓存直接上，没有就后台拉。
-     * 来源优先级：内存 → 本机落盘缓存 → NAS → 公开接口在线补全（QQ 音乐 / 网易云，成功落盘）。
+     * 来源优先级：内存 → 本机落盘缓存 → 服务端歌词接口（本地 .lrc / 服务端缓存 / 服务端在线补全，成功落盘）。
      * 公开接口取到的歌词同样缓存在本机，下次离线也能显示。
      */
     fun loadLyric() {
@@ -865,13 +865,10 @@ class TvViewModel : ViewModel() {
             val lines = withContext(Dispatchers.IO) {
                 var l = Lrc.parse(OnlineAssets.cachedLyric(id), track.title)
                 if (l.isEmpty() && LibraryRepository.hasSession) {
-                    val nas = runCatching { LibraryRepository.loadLyric(id) }.getOrNull()
-                    l = Lrc.parse(nas, track.title)
-                    if (l.isNotEmpty() && nas != null) OnlineAssets.saveLyric(id, nas)
-                }
-                if (l.isEmpty()) {
-                    val online = OnlineAssets.fetchLyric(track)
-                    l = Lrc.parse(online, track.title)
+                    // 歌词统一由服务端提供（本地 .lrc → 服务端缓存 → 服务端在线补全），客户端不再直连公开接口
+                    val text = runCatching { LibraryRepository.loadLyric(id) }.getOrNull()
+                    l = Lrc.parse(text, track.title)
+                    if (l.isNotEmpty() && text != null) OnlineAssets.saveLyric(id, text)
                 }
                 l
             }

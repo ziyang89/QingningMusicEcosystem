@@ -212,6 +212,20 @@ class QnBackend(
         return data.str("content").takeIf { it.isNotBlank() }
     }
 
+    override suspend fun enrichTrack(trackId: String): TrackEnrich {
+        if (trackId.isBlank()) return TrackEnrich()
+        val data = request("POST", "/api/v1/tracks/${enc(trackId)}/enrich")
+        val coverId = data.strNonBlank("coverId").takeIf { it.isNotBlank() }
+        val rawCover = data.str("coverUri").takeIf { it.isNotBlank() }
+        return TrackEnrich(
+            coverAdded = data.bool("coverAdded") ?: false,
+            lyricAdded = data.bool("lyricAdded") ?: false,
+            coverId = coverId,
+            coverUri = rawCover?.let { QnHttp.mediaUrl(it) } ?: coverId?.let { coverUrl(it, 480) },
+            hasLyric = data.bool("hasLyric") ?: false,
+        )
+    }
+
     override suspend fun favoriteIds(): Set<String> {
         val out = LinkedHashSet<String>()
         var page = 1

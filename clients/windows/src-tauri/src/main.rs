@@ -233,6 +233,12 @@ async fn lyric_get(ctx: State<'_, Arc<AppCtx>>, track_id: String) -> Result<Valu
 }
 
 #[tauri::command]
+async fn enrich_track(ctx: State<'_, Arc<AppCtx>>, track_id: String) -> Result<Value, String> {
+    let c = ctx.inner().clone();
+    run(move || c.enrich_track(&track_id)).await?
+}
+
+#[tauri::command]
 async fn cover_get(ctx: State<'_, Arc<AppCtx>>, uri: String) -> Result<String, String> {
     let c = ctx.inner().clone();
     run(move || c.cover_get(&uri)).await?
@@ -648,6 +654,7 @@ fn main() {
             queue_get,
             queue_reorder,
             lyric_get,
+            enrich_track,
             cover_get,
             change_password,
             check_update,

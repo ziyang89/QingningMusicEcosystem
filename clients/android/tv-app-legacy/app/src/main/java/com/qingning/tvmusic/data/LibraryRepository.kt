@@ -11,6 +11,7 @@ import com.qingning.eco.client.CachedEndpoint
 import java.util.UUID
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import com.qingning.eco.client.TrackEnrich
 
 /**
  * 会话与音乐库访问层：负责 host/token 的持久化，以及一次连接后的库加载。
@@ -115,6 +116,10 @@ object LibraryRepository {
     suspend fun loadTracks(page: Int = 1, size: Int = 500): List<Track> = api.tracks(page, size)
 
     suspend fun loadLyric(trackGuid: String): String? = runCatching { api.lyric(trackGuid) }.getOrNull()
+
+    /** 单曲按需补全（封面 / 歌词）：由服务端在线匹配；失败返回 null */
+    suspend fun enrichTrack(trackId: String): TrackEnrich? =
+        runCatching { api.enrichTrack(trackId) }.getOrNull()
 
     /** 服务端转码：按 codec/bitrate 起 HLS 任务；失败返回 false（上层自动降档） */
     suspend fun transcode(trackGuid: String, codec: String, bitrate: Int): Boolean =

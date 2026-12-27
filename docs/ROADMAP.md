@@ -207,8 +207,8 @@
 
 **保留的轻量做法（按需，不设排期、不阻塞 1.0）**
 - **逻辑共享**：继续以 `qn-client` 为唯一逻辑共享层（新能力优先加在这里，五端复用）；`qn-qr-ui` 继续共享扫码 UI。
-- **界面共享（可选）**：把重复的主题令牌 / 封面 / 歌词滚动 / 播放控制条等抽成 Kotlin `ui-core` 模块，各端渐进迁移，不强制。
-- **一致性兜底（可选）**：对选路、推荐打分、队列规则、歌词时间轴等「必须一致」的规则，用同一组 JSON 测试向量在 Kotlin 与 Rust（服务端 / Windows）各跑一遍，防止行为漂移。
+- ~~**界面共享（可选）**：把重复的主题令牌 / 封面 / 歌词滚动 / 播放控制条等抽成 Kotlin `ui-core` 模块，各端渐进迁移，不强制。~~ **2026-12-27 决定：搁置**（各终端形态与需求不同）。
+- **一致性兜底（可选）**：对选路、推荐打分、队列规则、歌词时间轴等「必须一致」的规则，用同一组 JSON 测试向量在 Kotlin 与 Rust（服务端 / Windows）各跑一遍，防止行为漂移。**2026-12-27 决定：后期再考虑，已列入 M7 backlog。**
 - **何时再评估 Rust 核心**：仅当新增非 Android 平台（Linux / macOS / 车机 Linux 等）或 Android 与 Windows 逻辑漂移成为维护负担时，再抽 Rust `qn-core`（届时只服务桌面端，不强行下沉到 Android）。
 
 **原方案存档**：M3 原「`core/qn-core` + `qn-core-ffi`（UniFFI）+ `ui-core` + TV/平板/车机 v2 灰度」详细设计见 git 历史（`docs/ROADMAP.md` 在提交 `e27df34` 时的版本）。
@@ -282,7 +282,7 @@
 - Windows `check_update`：使用服务端返回的 `sha256`；改为真正的「服务端优先」——服务端有可用条目就不再访问 GitHub，失败才回退 `versions.json`。
 - Android 五端 `AppUpdater`：新增「先问已连接服务端 `/api/v1/client/version`（platform = CHANNEL 小写，会话地址读 `qn_session/currentUrl`，TV 兼容版回退 `fncar/host`）→ 失败再并发竞速 GitHub / gh-proxy」，下载仍走 GitHub / 镜像。五端 `compileReleaseKotlin` 通过。
 - 测试：`network_test.py` 112 → **131 项**（新增 19 项兜底用例：平台映射、clients.json 优先、内存缓存、源全失败快速回落、关闭兜底）；服务端 Rust 单测 33 + 1 通过；Windows `cargo test` 3 项通过。
-- 可选英文版 MSI：未做（留 M7）。
+- 可选英文版 MSI：不做（2026-12-27 决定，只服务中文社区）。
 - **Web 设置页「客户端下载」卡片（2026-12-25 晚）**：设置页「关于」卡片之前新增「客户端下载」卡片（用户选定方案 A 两列下载磁贴，设计稿 `design/web-settings-downloads.html`）：6 个客户端磁贴（Windows 桌面端 / Android 手机 / 平板 / TV / TV 兼容版（带「Android 5/6 老电视」标签）/ 车机）+ 底部「飞牛 NAS 服务端 fpk」胶囊 + 「全部版本与更新说明 ↗」链接 + 「链接始终指向最新版本」提示；整块磁贴为 `<a target="_blank">` 超链接，hover 珊瑚色描边 + 图标/下载圆钮变主题红，窄屏（≤560px）自动单列。数据来自新公开接口 `GET /api/v1/client/downloads`（复用 `clients.json` → GitHub `versions.json` 兜底；返回 6 项 `name/hint/tag/version/size/url/sha256/source` + `server` fpk + `releaseUrl`）；`client/version` 响应同步新增 `size`；`tools/make_versions_json.py` 生成 `versions.json` 时新增各通道 `size` 与 `server` 条目。`network_test` 131 → **142 项**（新增 downloads 11 项）；无头 Chromium 1440×900 与 390×844 实测：卡片位于「关于」之前、6 磁贴 6 链接、无横向溢出、窄屏单列；服务端单测 34 + 1 通过。注意：当前已发布的 `v2026.12.25` 的 `versions.json` 还没有 `size`/`server` 字段 —— 本地/升级前显示「类型 · 版本」不显示大小、服务端链接用本进程版本拼 fpk 名；1.0.0 发布（重新生成 versions.json）后大小与服务端版本自动显示。
 
 **6.2 跨端一致性** ✅ 审计完成（2026-12-25）
@@ -312,22 +312,31 @@
 
 | 编号 | 优先级 | 审查发现 | 影响 / 位置 | 处理计划 | 验收标准 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| P0-1 | P0 | TV 兼容版仍调用旧 `/music/api/v1` 与 `user/password-login` | TV 兼容版；无法对接生态版服务端 | 保留 Android 5/6 UI，改接共享 `qn-client`；迁移会话、Bearer 媒体鉴权与服务端地址探测 | Release 构建通过；源码不再含旧 API 路径；真机连接生态版登录/曲库回归 | ✅ 本地迁移与构建通过；2026-12-27 真机验证通过（HK1 电视安装 2.0.1 连接生态版服务端：admin 登录、8 首曲库 / 推荐 / 收藏 / 播放正常；界面与扫码页文案同步改为「青柠音乐」服务端）；待下次发版随 APK 发布 |
+| P0-1 | P0 | TV 兼容版仍调用旧 `/music/api/v1` 与 `user/password-login` | TV 兼容版；无法对接生态版服务端 | 保留 Android 5/6 UI，改接共享 `qn-client`；迁移会话、Bearer 媒体鉴权与服务端地址探测 | Release 构建通过；源码不再含旧 API 路径；真机连接生态版登录/曲库回归 | ✅ 本地迁移与构建通过；2026-12-27 真机验证通过（HK1 电视安装 2.0.1 连接生态版服务端：admin 登录、8 首曲库 / 推荐 / 收藏 / 播放正常；界面与扫码页文案同步改为「青柠音乐」服务端）；已随 Android 2.0.4 发布（`v2026.12.27-2`） |
 | P1-1 | P1 | Android 五端分页把请求异常当作空页 | 手机 / 平板 / TV / TV 兼容版 / 车机；可能截断曲库并覆盖快照 | 让分页请求失败显式抛错；只有服务端成功返回空页才结束；失败保留旧快照 | 注入中途失败测试；成功分页仍全量；失败不得保存不完整结果 | ✅ 本地实现与构建通过（`qn-client` 分页单测 + 五端编译通过） |
 | P1-2 | P1 | 服务端扫描部分读取错误可能被缺失对账误认为歌曲删除 | `server/src/library.rs`；权限 / I/O / 挂载异常有误判风险 | 追踪扫描错误传播与删除对账边界；扫描不完整时跳过破坏性对账 | 模拟权限 / I/O 错误测试，数据库既有歌曲不被误删 | ✅ 本地实现与单测通过（读取错误记录 + 不完整时跳过 missing，`cargo test` 37+1 通过） |
 | P1-3 | P1 | 收藏 / 历史 / 歌单请求失败有空集合兜底 | Android 五端 + Windows；可能清空旧状态并写入快照 | 审计请求结果与快照写入；仅成功响应更新状态 | 请求失败保留旧状态；成功空列表仍可清空；回归通过 | ✅ 本地实现与构建通过（收藏/历史抛错保留旧状态；Windows `load_library` 失败不覆盖前端） |
 | P1-4 | P1 | 大曲库存在硬上限 | Android 歌曲约 2 万 / 收藏约 1 万；Windows 歌曲约 3 万 / 专辑约 6 千；艺术家详情约 5 千 | 改为完整分页拉取或明确降级提示，去掉静默截断 | 超阈值模拟不丢数据、无静默截断 | ✅ 本地实现与单测通过（移除固定页数上限；收藏/Windows 分页测试 + 艺术家曲目合并翻页） |
 | P2-1 | P2 | 定时关闭到点后 `castStop()` 仅等 3 秒，超时仍退出本机 | 手机 / 平板；音箱可能继续播放 | 新增 `qn-client` `stopCastWithTimeout` 明确区分 Stopped / Failed / Timeout（重抛 CancellationException，避免超时被 `runCatching` 吞成失败）；上限 5 秒；失败或超时在退出前 Toast 明确提示音箱可能仍在播放，不假装已停 | 延迟与失败模拟测试；状态和提示一致 | ✅ 本地实现与单测通过（`CastStopTest` 3 项 + 两端 Release 构建）；2026-12-27 真机验证通过（手机流转到 mock 客厅小爱 + 自定义 1 分钟定时 → 到点 `castStop` 下发 pause/stop、mock `status=0` 音箱已停，随后应用退出且无失败提示）；失败 / 超时提示分支由单测覆盖 |
 | P2-2 | P2 | 「播完当前歌曲」依赖进度跳变，未区分手动切歌与自然结束 | 手机 / 平板定时关闭 | `PlaybackService` 内真实 ExoPlayer 监听 `onMediaItemTransition`（仅 AUTO / REPEAT 视为自然播完，SEEK / PLAYLIST_CHANGED 不算）→ `PlaybackBridge.dispatchTrackEnded`（MediaController 在单曲循环时收不到 transition，真机验证时发现并修正）；定时关闭改由自然结束回调触发，手动切歌只把跟踪目标改到新曲；流转模式由 `castDoEnded` 判定 `lc.trackId` | 手动切歌不触发；自然结束只触发一次 | ✅ 2026-12-27 真机验证通过（手机单曲循环「长曲测试 A」：手动切下一首不退出并显示红色「本曲后」胶囊，切歌后新曲 Lemon Tree 自然播完触发退出；平板「这些那些 → 长曲测试 B」自然播完退出并释放播放服务） |
-| P2-3 | P2 | 歌单异步请求返回未校验目标 ID；改名 / 排序待补齐 | 平板 / Web 歌单 | 平板 `openPlaylist` 用请求代次 + 返回校验 id，关闭时作废在途请求；移出/加歌返回同样校验目标歌单。Web 歌单操作返回时校验 `currentPlaylistId`。两端补齐改名（`PUT /playlists/{id}`，输入弹窗支持明文与预填）与曲目排序（平板「调整顺序」↑↓、Web 行内 ↑↓，调用 `PUT /tracks/order`，失败回滚） | 快速切换不串数据；改名 / 排序可用 | ✅ 本地实现与两端构建通过（Web 语法校验 / 平板 Release；浏览器与平板交互验收待做） |
-| P2-4 | P2 | Web 流转播放 / 暂停语义不明确 | `web/app.js` | 拆出幂等 `castSetPlaying(true/false)`，按钮切换继续走 `castTogglePlay`；媒体键 `play` / `pause` 各自走明确语义，并同步 `mediaSession.playbackState`（含本机播放） | 播放、暂停、状态一致 | ✅ 本地实现与语法校验通过（真机媒体键验收待做） |
+| P2-3 | P2 | 歌单异步请求返回未校验目标 ID；改名 / 排序待补齐 | 平板 / Web 歌单 | 平板 `openPlaylist` 用请求代次 + 返回校验 id，关闭时作废在途请求；移出/加歌返回同样校验目标歌单。Web 歌单操作返回时校验 `currentPlaylistId`。两端补齐改名（`PUT /playlists/{id}`，输入弹窗支持明文与预填）与曲目排序（平板「调整顺序」↑↓、Web 行内 ↑↓，调用 `PUT /tracks/order`，失败回滚） | 快速切换不串数据；改名 / 排序可用 | ✅ 平板真机验证通过（2.0.4）；浏览器验证通过（2026-12-27 发现并修复 1.0.4 Web 端 `trackRowHtml` 未定义变量与排序按钮不可见，随服务端 1.0.5 发布） |
+| P2-4 | P2 | Web 流转播放 / 暂停语义不明确 | `web/app.js` | 拆出幂等 `castSetPlaying(true/false)`，按钮切换继续走 `castTogglePlay`；媒体键 `play` / `pause` 各自走明确语义，并同步 `mediaSession.playbackState`（含本机播放） | 播放、暂停、状态一致 | ✅ 浏览器验证通过（2026-12-27：本机媒体键 `play` / `pause` 语义正确；流转模式暂停 / 恢复走 `castSetPlaying` 与 mock 小爱联调通过） |
 | P2-5 | P2 | PWA 清理缓存可能波及非自有缓存 | `web/sw.js` | 统一 `CACHE_PREFIX = 'qn-shell-'`，activate 只删该前缀下的旧缓存；离线兜底只查自有缓存 | 非自有 Cache Storage 数据保留 | ✅ 本地实现与语法校验通过 |
 | P3-1 | P3 | 各端更新渠道来源不统一 | 更新检查链路 | 服务端统一规范平台 / 渠道（`phone/pad/car/tv/windows` + `release/legacy`，兼容 `hd` / `tvlegacy` 参数与旧 `clients.json` 键）；Android 五端按规范名询问并优先用服务端 / `versions.json` 的下载地址、提供 `sha256` 时校验包；Windows 回退时优先用条目 `url`；`make_versions_json.py` 为 APK 补 `sha256` | 渠道 / 版本 / 下载链接一致 | ✅ 本地实现与测试通过（`update.rs` 单测 + `network_test.py` 172 项 + Windows `cargo test` 6 项 + Android 五端 Release 构建） |
-| P3-2 | P3 | main 与 tag 同时推送可能重复触发构建 | `.github/workflows/ci.yml`、`docker.yml` | `ci.yml` 触发去掉 tag 并加 concurrency；飞牛 fpk 打包拆到 `fnos.yml`（`server-v*` tag / 手动触发）；`docker.yml` 去掉 `v*` / `server-v*` tag 触发（随 `main` 路径变更构建，保留 `workflow_dispatch`） | 单次发布只构建一次 | ✅ 本地实现（YAML 人工核对；待下次推送验证实际运行） |
+| P3-2 | P3 | main 与 tag 同时推送可能重复触发构建 | `.github/workflows/ci.yml`、`docker.yml` | `ci.yml` 触发去掉 tag 并加 concurrency；飞牛 fpk 打包拆到 `fnos.yml`（`server-v*` tag / 手动触发）；`docker.yml` 去掉 `v*` / `server-v*` tag 触发（随 `main` 路径变更构建，保留 `workflow_dispatch`） | 单次发布只构建一次 | ✅ 已随 1.0.4 / 1.0.5 发布验证：CI / Docker 随 main 推送各构建一次，旧提交的排队运行被新提交并发取消 |
 | P3-3 | P3 | TV 兼容版及部分文档与实际行为不一致 | 文档 | 同步 README / USER_GUIDE / API / DEVELOPMENT / RELEASE_CHECKLIST / CHANGELOG：TV 兼容版迁移生态接口、更新渠道规范化与 SHA-256、平板与 Web 歌单改名/排序、定时关闭新行为、CI/fnos/Docker 触发变化 | 文档与当前代码行为一致 | ✅ 已完成并随 1.0.4 / 2.0.4 发布 |
 
+- **2026-12-27 歌词长行与歌词 / 封面服务端化（未发布，源码已改）**：
+  - 问题：手机端英文歌词单行过长被省略号截断（其他 Android 端同样单行截断；Windows 桌面歌词条超长单行省略）。
+  - 修复：手机 / 平板 / TV / TV 兼容版 `ScrollingLyric` 用 `TextMeasurer` 按可用宽度预量每行，超宽自动换行（默认最多 3 行，全屏歌词页 4 行、播放页 2–3 行），行高按换行数自适应，滚动目标按行高前缀和计算像素偏移；保留紧凑 / 沉浸形变与帧外推；车机 `ScrollingLyric` 同样支持换行，驾驶态单行槽位随当前行换行数平滑增高；Windows 桌面歌词条超宽改两行居中（20–24px）。
+  - 统一来源：Android 五端 `OnlineAssets` 移除直连 QQ 音乐 / 网易云的搜索、歌词、封面下载（各端 463 行 → 约 230 行），歌词统一走 `/api/v1/lyrics/{id}`，缺封面曲目通过 `qn-client` 新增的 `enrichTrack`（`POST /api/v1/tracks/{id}/enrich`）由服务端匹配后下载封面并本地缓存（系统媒体通知仍需本地文件）；ViewModel `loadLyric` 只走「本机缓存 → 服务端」；Windows `lyric_get` 移除 lrclib 直连、新增 `enrich_track` 命令在播放缺封面曲目时请服务端补全；Web 端此前已全部走服务端。服务端 `online.rs` 为同曲目补全加异步锁，避免多端并发重复请求外部接口。
+  - 验证：手机真机（fe1de91a，真实 NAS 1.0.5）播放 SZA《Love Language》——播放页与全屏歌词页 2–3 行长句完整显示、无截断无重叠；缺封面曲目播放时日志确认走服务端补全接口（`cover server miss` 表示服务端确认无匹配）；`qn-client` 单测（含 `enrichTrack`）、服务端 `cargo test` 39+1、Windows `cargo test` 6、Android 五端 Release 构建通过。
 - 体验优化与 bug 修复：按用户反馈滚动进 backlog；各端大库性能、歌词 / 封面补全、小爱流转稳定性。
-- 可选项：Windows 英文版 MSI；Kotlin `ui-core` 渐进抽取；跨语言一致性测试向量；NAS `clients.json` 自动同步。
+- **M7 Backlog 决策（2026-12-27）**：
+  - ❌ **不做**：Windows 英文版 MSI —— 明确只服务中文社区。
+  - ⏸ **搁置**：Kotlin `ui-core` 渐进抽取 —— 各终端形态与需求不同（TV 遥控焦点 / 车机驾驶模式 / 平板双栏 / 手机竖屏），不追求统一 UI 抽取。
+  - 📋 **后期再考虑**：跨语言一致性测试向量 —— 同一组 JSON「输入 → 期望输出」在 Kotlin `qn-client`、Rust 服务端、Rust Windows、Python 回归中各跑一遍，防止同一规则多端实现漂移；届时优先覆盖更新渠道映射、分页合并、LRC / 时长格式化。
+  - ❌ **不做**：NAS `clients.json` 自动同步 —— GitHub `versions.json` 自动兜底已覆盖常规发版，`clients.json` 保留给管理员按需手动覆盖（离线源 / 强制更新 / 灰度）。
 - 架构评估：若新增非 Android 平台或跨端逻辑漂移明显，再评估抽 Rust `qn-core`。
 - **2026-12-26 迭代（1.0.1）**：
   - 飞牛应用 1.0.1：`wizard/uninstall` 卸载向导（保留数据（推荐）/ 删除全部数据）+ `cmd/uninstall_init`（停服务）+ `cmd/uninstall_callback`（按选择清理应用自有目录，校验目录名，不动授权音乐目录）；服务端 1.0.1；`/api/v1/client/downloads` 增 `backupUrl`（百度网盘备用下载，`QN_BACKUP_URL` 可覆盖）与 `siteUrl`；Web「客户端下载」卡片底部新增「备用下载 · 百度网盘」，「关于」新增「项目介绍」链接。

@@ -140,6 +140,7 @@ fun LyricsScreen(vm: PhoneViewModel, seed: Color = Color(0xFF3A2430)) {
                         translationSize = 13.sp,
                         translationLineHeight = 18.sp,
                         showTranslation = true,
+                        maxLines = 4,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

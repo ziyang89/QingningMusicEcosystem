@@ -134,6 +134,7 @@ fun LyricsScreen(vm: TvViewModel, seed: Color = Color(0xFF3A2430)) {
                         translationSize = 17.sp,
                         translationLineHeight = 23.sp,
                         showTranslation = true,
+                        maxLines = 3,
                     )
                 }
             }

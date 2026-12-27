@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import com.qingning.eco.client.TrackEnrich
 
 /**
  * 会话与音乐库访问层（M2：底层是共享模块 qn-client，单后端 = 青柠音乐服务端）。
@@ -158,6 +159,10 @@ object LibraryRepository {
     suspend fun loadTracks(page: Int = 1, size: Int = 500): List<Track> = qn.tracks(page, size)
 
     suspend fun loadLyric(trackId: String): String? = runCatching { qn.lyric(trackId) }.getOrNull()
+
+    /** 单曲按需补全（封面 / 歌词）：由服务端在线匹配；失败返回 null */
+    suspend fun enrichTrack(trackId: String): TrackEnrich? =
+        runCatching { qn.enrichTrack(trackId) }.getOrNull()
 
     /** 服务端转码：记录档位（progressive 直链）；失败返回 false（上层自动降档） */
     suspend fun transcode(trackId: String, codec: String, bitrate: Int): Boolean =

@@ -267,3 +267,13 @@ data class QrLoginPoll(
     /** `approved` 时服务端返回的 user.username（发起端存为会话账号显示名） */
     val username: String = "",
 )
+
+/** 单曲按需补全（`POST /api/v1/tracks/{id}/enrich`）的结果：服务端在线匹配封面 / 歌词后的最新状态 */
+data class TrackEnrich(
+    val coverAdded: Boolean = false,
+    val lyricAdded: Boolean = false,
+    val coverId: String? = null,
+    /** 封面地址（虚拟媒体域名，经 QnHttp.api 拦截器改写并附带 Bearer） */
+    val coverUri: String? = null,
+    val hasLyric: Boolean = false,
+)

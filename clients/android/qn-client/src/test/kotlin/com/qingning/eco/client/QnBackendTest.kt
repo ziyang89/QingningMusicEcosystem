@@ -55,6 +55,12 @@ class QnBackendTest {
                     )
                     path.startsWith("/api/v1/lyrics/empty") -> MockResponse().setBody(ok("""{"content":"","source":""}"""))
                     path.startsWith("/api/v1/lyrics/") -> MockResponse().setBody(ok("""{"content":"[00:00.00]晴天 - 周杰伦\n[00:01.00]故事的小黄花","source":"local"}"""))
+                    path == "/api/v1/tracks/t1/enrich" -> MockResponse().setBody(
+                        ok("""{"coverAdded":true,"lyricAdded":false,"coverId":"c1","coverUri":"/api/v1/cover/c1?size=480","hasLyric":true}"""),
+                    )
+                    path == "/api/v1/tracks/t2/enrich" -> MockResponse().setBody(
+                        ok("""{"coverAdded":false,"lyricAdded":false,"coverId":null,"coverUri":null,"hasLyric":false}"""),
+                    )
                     path.startsWith("/api/v1/favorites?") -> MockResponse().setBody(ok("""{"total":2,"page":1,"size":500,"list":[{"id":"t1"},{"id":"t2"}]}"""))
                     path.startsWith("/api/v1/favorites/") -> when {
                         path.endsWith("/e401") -> MockResponse().setResponseCode(401).setBody("""{"code":40100,"msg":"登录已失效，请重新登录","data":null}""")
@@ -272,6 +278,23 @@ class QnBackendTest {
         assertEquals(1, b.playHistory(200).size)
         assertEquals(1, b.artists().size)
         assertEquals(1, b.albums().size)
+    }
+
+    @Test
+    fun enrichTrackParsesCoverAndEmptyResult() = runBlocking {
+        val b = newBackend()
+        b.restoreSession(sid, "NAS", listOf(Endpoint("lan:1", "lan", url())), url(), "tok123")
+        val r = b.enrichTrack("t1")
+        assertTrue(r.coverAdded)
+        assertFalse(r.lyricAdded)
+        assertTrue(r.hasLyric)
+        assertEquals("c1", r.coverId)
+        assertEquals("http://$MEDIA_HOST/api/v1/cover/c1?size=480", r.coverUri)
+        val empty = b.enrichTrack("t2")
+        assertFalse(empty.coverAdded)
+        assertNull(empty.coverId)
+        assertNull(empty.coverUri)
+        assertFalse(empty.hasLyric)
     }
 
     @Test

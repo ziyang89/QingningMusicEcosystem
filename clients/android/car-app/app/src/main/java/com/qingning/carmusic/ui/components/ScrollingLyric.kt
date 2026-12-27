@@ -1,10 +1,12 @@
 package com.qingning.carmusic.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,9 +21,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
@@ -34,12 +42,11 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 滚动歌词：固定高度窗口 + 按索引只画窗口附近的几行，靠每一行的 offset 平移。
+ * 滚动歌词：固定高度窗口 + 按行只画窗口附近的几行，靠每一行的 offset 平移。
  *
- * 早期写法是把整列歌词塞进一个 `graphicsLayer { translationY = -offset }` 平移。
- * 列被 Box 的高度约束成「窗口高度」，Layer 只保留窗口大小，
- * 平移几行之后后面的歌词就画不出来 —— 表现就是「只会显示前面几句，后面就没了」。
- * 现在改成按 `i - pos` 算每一行的位置单独摆放，窗口外的行由外框 clipToBounds 裁掉。
+ * 长行处理（2026-12-27）：以前每行固定单行 + 省略号，英文长句会被截断；现在按可用宽度预量每一行，
+ * 超出宽度自动换行到 [maxLines] 行（仍超出才省略），行高随换行数自适应，滚动按「行高前缀和」像素定位。
+ * 驾驶态 `visibleLines = 1` 时窗口高度会随当前行换行数增长（平滑过渡），避免两行歌词被裁掉。
  *
  * [positionMs] 传 lambda 而不是 Long：进度每 300ms 刷新一次，直接传值会让调用方
  * （播放页 / 左栏 / 驾驶态整页）跟着每 300ms 重组一次；lambda 只在歌词组件自己这里读状态，
@@ -61,6 +68,8 @@ fun ScrollingLyric(
     translationSize: TextUnit = 13.sp,
     translationLineHeight: TextUnit = 19.sp,
     showTranslation: Boolean = false,
+    /** 单行歌词最多换几行（超出仍用省略号） */
+    maxLines: Int = 2,
     emptyHint: String = "该曲目在服务端没有歌词文件",
 ) {
     if (lyrics.isEmpty()) {
@@ -95,64 +104,148 @@ fun ScrollingLyric(
         derivedStateOf { Lrc.indexAt(lyrics, positionMs()).coerceAtLeast(0) }
     }
     val idx = idxState.value
-    // 窗口按「行」算，支持 3.5 行这种小数：让当前行落在窗口正中间，上下各露一部分
-    val half = (viewportLines - 1f) / 2f
-    val maxStart = (lyrics.size - viewportLines).coerceAtLeast(0f)
-    val start = (idx - half).coerceIn(0f, maxStart)
-
-    val linePx = with(LocalDensity.current) { lineHeight.toPx() }
-    // 动画的是「起始行」而不是像素：pos 从旧的 start 滑到新的 start
-    val pos by animateFloatAsState(
-        targetValue = start,
-        animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing),
-        label = "lyricScroll",
+    val density = LocalDensity.current
+    val rowTextStyle = TextStyle(
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None,
+        ),
     )
+    val measurer = rememberTextMeasurer()
+    val gapPx = with(density) { 4.dp.toPx() }
+    val lineHeightPx = with(density) { lineHeight.toPx() }
+    val hasTranslation = showTranslation && lyrics.any { !it.translation.isNullOrBlank() }
 
-    Box(
-        modifier
-            .height(lineHeight * viewportLines)
-            .clipToBounds()
-    ) {
-        // 只渲染窗口上下各多留一行，足够覆盖 1 行的滑动过程；其余行没必要画
-        val from = (start.toInt() - 2).coerceAtLeast(0)
-        val to = ((start + viewportLines).toInt() + 2).coerceAtMost(lyrics.lastIndex)
-        for (i in from..to) {
-            val line = lyrics[i]
-            val active = i == idx
-            val dist = abs(i - idx)
-            val alpha = when {
-                active -> 0.98f
-                dist == 1 -> 0.42f
-                else -> 0.22f
-            }
-            val y = ((i - pos) * linePx).roundToInt()
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .offset { IntOffset(0, y) }
-                    .height(lineHeight),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    line.text,
-                    fontSize = if (active) activeSize else idleSize,
-                    lineHeight = if (active) activeLineHeight else idleLineHeight,
-                    fontWeight = if (active) FontWeight.W700 else FontWeight.W500,
-                    color = Color.White.copy(alpha = alpha),
-                    maxLines = 1,
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val widthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+        // 每行量出「当前行字号」与「非当前行字号」两种排版高度（含译文）
+        val metrics = remember(
+            lyrics, widthPx, activeSize, activeLineHeight, idleSize, idleLineHeight,
+            translationSize, translationLineHeight, maxLines, hasTranslation, density, measurer,
+        ) {
+            val activeStyle = rowTextStyle.copy(
+                fontSize = activeSize,
+                lineHeight = activeLineHeight,
+                fontWeight = FontWeight.W700,
+            )
+            val idleStyle = rowTextStyle.copy(
+                fontSize = idleSize,
+                lineHeight = idleLineHeight,
+                fontWeight = FontWeight.W500,
+            )
+            val transStyle = rowTextStyle.copy(
+                fontSize = translationSize,
+                lineHeight = translationLineHeight,
+            )
+            fun measurePx(text: String, style: TextStyle): Float {
+                if (widthPx <= 0) {
+                    return measurer.measure(AnnotatedString(text), style = style, softWrap = false, maxLines = 1).size.height.toFloat()
+                }
+                val one = measurer.measure(AnnotatedString(text), style = style, softWrap = false, maxLines = 1)
+                if (one.size.width <= widthPx) return one.size.height.toFloat()
+                val wrapped = measurer.measure(
+                    text = AnnotatedString(text),
+                    style = style,
                     overflow = TextOverflow.Ellipsis,
+                    softWrap = true,
+                    maxLines = maxLines,
+                    constraints = Constraints(maxWidth = widthPx),
                 )
-                if (showTranslation) {
-                    line.translation?.let { tr ->
-                        Text(
-                            tr,
-                            fontSize = translationSize,
-                            lineHeight = translationLineHeight,
-                            color = Color.White.copy(alpha = if (active) 0.62f else alpha * 0.5f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                return wrapped.size.height.toFloat()
+            }
+            Array(lyrics.size) { i ->
+                val line = lyrics[i]
+                val tr = line.translation
+                val transH = if (hasTranslation && !tr.isNullOrBlank()) measurePx(tr, transStyle) else 0f
+                floatArrayOf(
+                    maxOf(lineHeightPx, measurePx(line.text, activeStyle) + transH + gapPx),
+                    maxOf(lineHeightPx, measurePx(line.text, idleStyle) + transH + gapPx),
+                )
+            }
+        }
+
+        val n = lyrics.size
+        val heights = FloatArray(n)
+        val prefix = FloatArray(n + 1)
+        for (i in 0 until n) {
+            val h = if (i == idx) metrics[i][0] else metrics[i][1]
+            heights[i] = h
+            prefix[i + 1] = prefix[i] + h
+        }
+        val baseViewportPx = with(density) { (lineHeight * viewportLines).toPx() }
+        // 单行槽位（驾驶态）遇到换行时窗口跟着变高，保证当前行完整可见
+        val viewportPx = maxOf(baseViewportPx, heights[idx] + gapPx)
+        val maxScroll = (prefix[n] - viewportPx).coerceAtLeast(0f)
+        val targetScroll = (prefix[idx] + heights[idx] * 0.5f - viewportPx * 0.5f).coerceIn(0f, maxScroll)
+
+        // 动画的是像素偏移而不是行号：行高不一致时也能准确停在当前行居中位置
+        val scrollState = animateFloatAsState(
+            targetValue = targetScroll,
+            animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing),
+            label = "lyricScroll",
+        )
+        val viewportH by animateDpAsState(
+            targetValue = with(density) { viewportPx.toDp() },
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "lyricViewport",
+        )
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(viewportH)
+                .clipToBounds()
+        ) {
+            // 只渲染窗口上下各多留一个窗口高度：足够覆盖 1 行的滑动过程；更大的跳转由 tween 经过，留足余量
+            val winStart = targetScroll - viewportPx
+            val winEnd = targetScroll + viewportPx * 2f
+            for (i in 0 until n) {
+                val top = prefix[i]
+                val bottom = top + heights[i]
+                if (bottom < winStart || top > winEnd) continue
+                val line = lyrics[i]
+                val active = i == idx
+                val dist = abs(i - idx)
+                val alpha = when {
+                    active -> 0.98f
+                    dist == 1 -> 0.42f
+                    else -> 0.22f
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .offset { IntOffset(0, (top - scrollState.value).roundToInt()) }
+                        .height(with(density) { heights[i].toDp() }),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        line.text,
+                        fontSize = if (active) activeSize else idleSize,
+                        lineHeight = if (active) activeLineHeight else idleLineHeight,
+                        fontWeight = if (active) FontWeight.W700 else FontWeight.W500,
+                        color = Color.White.copy(alpha = alpha),
+                        style = rowTextStyle,
+                        textAlign = TextAlign.Center,
+                        maxLines = maxLines,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (showTranslation) {
+                        line.translation?.takeIf { it.isNotBlank() }?.let { tr ->
+                            Text(
+                                tr,
+                                fontSize = translationSize,
+                                lineHeight = translationLineHeight,
+                                color = Color.White.copy(alpha = if (active) 0.62f else alpha * 0.5f),
+                                style = rowTextStyle,
+                                textAlign = TextAlign.Center,
+                                maxLines = maxLines,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }

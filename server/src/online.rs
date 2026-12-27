@@ -8,7 +8,9 @@
 //! 匹配策略：按「歌名 + 歌手」搜索，对候选打分（歌名精确 > 包含；歌手命中加分；时长接近加分；翻唱/伴奏/钢琴版等降权），
 //! 低于阈值就当作没找到，不乱配。结果缓存：歌词写到 `data_dir/lyrics/<trackId>.lrc`，封面走 `store_cover` 写入曲库。
 
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use regex::Regex;
@@ -622,8 +624,24 @@ pub struct EnrichOutcome {
     pub lyric_added: bool,
 }
 
+/// 每首曲目一把异步锁：多端（手机 / 平板 / TV / Web / Windows）同时为同一首歌请求补全时串行执行，
+/// 后到的请求等前一个完成后重新读一次标记，不会重复请求 QQ / 网易云接口。
+static TRACK_LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+async fn lock_track(track_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let m = {
+        let mut map = TRACK_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(track_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    };
+    m.lock_owned().await
+}
+
 /// 补全一首歌（封面 + 歌词），respect 已尝试标记；`force_lyric` 时忽略「歌词已尝试但没有」的标记重试
 pub async fn enrich_track(state: &AppState, track_id: &str, force_lyric: bool, force_cover: bool) -> EnrichOutcome {
+    let _guard = lock_track(track_id).await;
     let Some(t) = load_track(state, track_id) else { return EnrichOutcome::default() };
     let flags = meta_flags(state, track_id);
     let local_lyric = local_lyric_text(&t.path).is_some();

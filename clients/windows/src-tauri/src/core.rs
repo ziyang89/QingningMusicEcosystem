@@ -80,126 +80,6 @@ pub fn urlencode(s: &str) -> String {
     out
 }
 
-// ---------------------------------------------------------------- 公共歌词（lrclib.net）
-
-fn public_lyric_cache() -> &'static Mutex<HashMap<String, Vec<(i64, String)>>> {
-    use std::sync::OnceLock;
-    static CACHE: OnceLock<Mutex<HashMap<String, Vec<(i64, String)>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn fetch_public_lyrics(t: &Track) -> Vec<(i64, String)> {
-    let key = format!("{}|{}|{}", t.title.trim(), t.artist.trim(), t.duration_ms);
-    if let Ok(c) = public_lyric_cache().lock() {
-        if let Some(v) = c.get(&key) {
-            return v.clone();
-        }
-    }
-    let lines = fetch_public_lyrics_remote(t).unwrap_or_default();
-    if let Ok(mut c) = public_lyric_cache().lock() {
-        if c.len() > 400 {
-            c.clear();
-        }
-        c.insert(key, lines.clone());
-    }
-    lines
-}
-
-fn fetch_public_lyrics_remote(t: &Track) -> Option<Vec<(i64, String)>> {
-    let title = t.title.trim();
-    if title.is_empty() {
-        return None;
-    }
-    let artist = t.artist.trim();
-    let album = t.album.trim();
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(5))
-        .timeout(std::time::Duration::from_secs(8))
-        .user_agent("QingNingMusic-Windows/0.1.0 (https://github.com/ziyang89/QingningMusicEcosystem)")
-        .build()
-        .ok()?;
-    let get_json = |url: &str| -> Option<Value> {
-        let resp = client.get(url).send().ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        resp.json::<Value>().ok()
-    };
-    let dur_sec = if t.duration_ms > 0 { (t.duration_ms + 500) / 1000 } else { 0 };
-    // 1) 精确匹配
-    let mut u = format!(
-        "https://lrclib.net/api/get?track_name={}&artist_name={}",
-        urlencode(title),
-        urlencode(artist)
-    );
-    if !album.is_empty() {
-        u.push_str(&format!("&album_name={}", urlencode(album)));
-    }
-    if dur_sec > 0 {
-        u.push_str(&format!("&duration={dur_sec}"));
-    }
-    if let Some(v) = get_json(&u) {
-        if let Some(l) = lyrics_from_lrclib(&v) {
-            if !l.is_empty() {
-                return Some(l);
-            }
-        }
-    }
-    // 2) 模糊搜索：优先时长接近且带时间轴的结果
-    let u2 = format!(
-        "https://lrclib.net/api/search?track_name={}&artist_name={}",
-        urlencode(title),
-        urlencode(artist)
-    );
-    let arr = get_json(&u2)?;
-    let mut best: Option<(f64, Vec<(i64, String)>)> = None;
-    for item in arr.as_array()? {
-        let Some(l) = lyrics_from_lrclib(item) else { continue };
-        if l.is_empty() {
-            continue;
-        }
-        let d = item.get("duration").and_then(|x| x.as_f64()).unwrap_or(0.0);
-        let synced = item
-            .get("syncedLyrics")
-            .and_then(|x| x.as_str())
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        let score = (d - dur_sec as f64).abs() + if synced { 0.0 } else { 1000.0 };
-        if best.as_ref().map(|(s, _)| score < *s).unwrap_or(true) {
-            best = Some((score, l));
-            if score < 1.0 {
-                break;
-            }
-        }
-    }
-    best.map(|(_, l)| l)
-}
-
-fn lyrics_from_lrclib(v: &Value) -> Option<Vec<(i64, String)>> {
-    if let Some(s) = v.get("syncedLyrics").and_then(|x| x.as_str()) {
-        let lines = parse_lrc(s);
-        if !lines.is_empty() {
-            return Some(lines);
-        }
-    }
-    if let Some(p) = v.get("plainLyrics").and_then(|x| x.as_str()) {
-        let raw: Vec<&str> = p.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
-        if raw.is_empty() {
-            return None;
-        }
-        // 无时间轴：按歌曲时长均匀铺开，保证滚动与高亮仍可用
-        let dur_ms = v
-            .get("duration")
-            .and_then(|x| x.as_f64())
-            .map(|d| (d * 1000.0) as i64)
-            .unwrap_or(240_000)
-            .max(10_000);
-        let step = (dur_ms / (raw.len() as i64 + 1)).max(1000);
-        return Some(raw.iter().enumerate().map(|(i, s)| (step * i as i64, s.to_string())).collect());
-    }
-    None
-}
-
 /// 直放判定（仅按 codec）：
 /// - m4a/mp4 里可能是 ALAC（rodio 解不了）
 /// - AAC 在 rodio 0.19 的 symphonia 探测阶段会 panic，改走服务端转码
@@ -1025,33 +905,28 @@ impl AppCtx {
                 return json!({ "lines": g.lyrics, "none": g.lyric_none });
             }
         }
+        // 歌词统一由服务端提供（本地 .lrc → 服务端缓存 → 服务端在线补全），客户端不再直连公共歌词库
         let api = { self.inner.lock().unwrap().api.clone() };
         let content = api
             .get::<LyricData>(&format!("/api/v1/lyrics/{track_id}"))
             .ok()
             .map(|d| d.content)
             .filter(|c| !c.trim().is_empty());
-        let mut lines = content.as_deref().map(parse_lrc).unwrap_or_default();
-        if lines.is_empty() {
-            // 服务端没有歌词：从公共歌词库（lrclib.net）按歌名/歌手/专辑/时长匹配
-            let track = {
-                let g = self.inner.lock().unwrap();
-                g.queue
-                    .iter()
-                    .find(|t| t.id == track_id)
-                    .cloned()
-                    .or_else(|| g.playing_track.clone().filter(|t| t.id == track_id))
-            };
-            if let Some(t) = track {
-                lines = fetch_public_lyrics(&t);
-            }
-        }
+        let lines = content.as_deref().map(parse_lrc).unwrap_or_default();
         let none = lines.is_empty();
         let mut g = self.inner.lock().unwrap();
         g.lyric_track = track_id.to_string();
         g.lyrics = lines.clone();
         g.lyric_none = none;
         json!({ "lines": lines, "none": none, "current": if none { -1 } else { current_line(&lines, 0) as i64 } })
+    }
+
+    /// 请服务端为这首歌在线补全封面 / 歌词（`POST /api/v1/tracks/{id}/enrich`）。
+    /// 服务端关闭在线补全或匹配不到时返回 `{}`；网络失败返回 Err。
+    pub fn enrich_track(&self, track_id: &str) -> Result<Value, String> {
+        let api = { self.inner.lock().unwrap().api.clone() };
+        api.post::<Value>(&format!("/api/v1/tracks/{track_id}/enrich"), json!({}))
+            .map_err(|e| e.msg)
     }
 
     pub fn cover_get(&self, uri: &str) -> Result<String, String> {

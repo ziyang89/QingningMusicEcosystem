@@ -216,6 +216,7 @@ fun PlayerScreen(vm: PhoneViewModel, seed: Color = Color(0xFF3A2430)) {
                         translationSize = 10.5.sp,
                         translationLineHeight = 14.sp,
                         showTranslation = true,
+                        maxLines = 2,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

@@ -121,6 +121,7 @@ fun LyricsScreen(vm: HdViewModel, seed: Color = Color(0xFF3A2430)) {
                                 translationSize = 16.sp,
                                 translationLineHeight = 21.sp,
                                 showTranslation = true,
+                                maxLines = 3,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }

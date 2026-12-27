@@ -48,11 +48,17 @@ function renderText(s) {
   }
   tx.textContent = text;
   pill.classList.toggle('is-empty', empty);
+  tx.classList.remove('is-wrap');
   const len = Array.from(text).length;
   let fs = [30, 36, 42][prefs.size] || 36;
-  if (!empty && len > 14) fs = Math.max(16, Math.round(fs * 14 / len));
+  if (!empty && len > 14) fs = Math.max(20, Math.round(fs * 14 / len));
   if (empty && len > 18) fs = Math.max(18, Math.round(fs * 18 / len));
   tx.style.fontSize = fs + 'px';
+  // 单行仍然放不下（英文长句）：改为两行居中排版，字号回到 22~24px，仍超出才两行省略
+  if (!empty && tx.scrollWidth > tx.clientWidth + 1) {
+    tx.classList.add('is-wrap');
+    tx.style.fontSize = Math.min(fs, 24) + 'px';
+  }
 }
 
 function applyState(s) {

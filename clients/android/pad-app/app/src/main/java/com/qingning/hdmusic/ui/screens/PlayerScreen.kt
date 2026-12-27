@@ -297,6 +297,7 @@ fun PlayerScreen(vm: HdViewModel, seed: Color = Color(0xFF3A2430)) {
                                         translationSize = lyricTransSize,
                                         translationLineHeight = lyricTransLine,
                                         showTranslation = true,
+                                        maxLines = 3,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 }

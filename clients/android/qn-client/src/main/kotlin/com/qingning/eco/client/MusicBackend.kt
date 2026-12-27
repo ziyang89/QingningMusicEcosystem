@@ -38,8 +38,14 @@ interface MusicBackend {
     /** 搜索（中文子串 / 拼音全拼 / 首字母，服务端 `/api/v1/search`） */
     suspend fun search(query: String, type: String = "all", page: Int = 1, size: Int = 50): SearchResult
 
-    /** 歌词原文（LRC）；没有返回 null */
+    /** 歌词原文（LRC）；没有返回 null。歌词由服务端统一获取（本地 .lrc / 缓存 / 在线补全） */
     suspend fun lyric(trackId: String): String?
+
+    /**
+     * 单曲按需补全：请求服务端为这首歌在线匹配封面与歌词（服务端关闭在线补全时只返回当前状态）。
+     * 失败抛 [QnException]；成功返回最新封面地址 / 歌词状态。
+     */
+    suspend fun enrichTrack(trackId: String): TrackEnrich
 
     /** 收藏曲目 id 集合（分页拉全） */
     suspend fun favoriteIds(): Set<String>

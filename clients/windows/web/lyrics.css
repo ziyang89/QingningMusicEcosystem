@@ -79,6 +79,11 @@ body.locked .dl-bar, body.locked .dl-panel{ display:none !important; }
   text-shadow:0 1px 0 rgba(255,255,255,.18);
 }
 .dl-pill.is-empty .dl-text{ font-weight:600; letter-spacing:.06em; opacity:.92; }
+/* 英文长句单行放不下时改为两行居中（仍超出才两行省略），不再直接截断 */
+.dl-text.is-wrap{
+  white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+  text-align:center; line-height:1.22;
+}
 
 /* 配色主题 */
 body[data-theme="1"] .dl-pill{ --pill-bg:#B8F2D4; --pill-fg:#1B7A4E; --note:#17875A; }

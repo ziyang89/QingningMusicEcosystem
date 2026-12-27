@@ -40,7 +40,7 @@
 - Scroll behavior: native scroll, sticky translucent navigation, reading progress, active section marker. No scroll interception or pinned content.
 - Accessibility: content visible without JavaScript or IntersectionObserver; prefers-reduced-motion disables transitions, connector animation and parallax. Keyboard focus makes pending reveal content visible.
 - Performance: passive scroll event, requestAnimationFrame batching, IntersectionObserver for entry and connector visibility; no animation libraries.
-- Editorial rollback: index-editorial.html, styles-editorial.css, script-editorial.js.
+- Editorial rollback: the earlier editorial layout files were removed after the technology refresh; only index.html / styles.css / script.js remain.
 
 
 ## Highlighted cast story

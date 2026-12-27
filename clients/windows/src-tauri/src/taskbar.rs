@@ -47,7 +47,11 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 static PLAYING: AtomicBool = AtomicBool::new(false);
 static ADDED: AtomicBool = AtomicBool::new(false);
 static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+/// 资源管理器重启广播消息（RegisterWindowMessage("TaskbarCreated")）
 static TASKBAR_MSG: AtomicU32 = AtomicU32::new(0);
+/// 任务栏按钮已创建消息（RegisterWindowMessage("TaskbarButtonCreated")）：
+/// ThumbBarAddButtons 必须在收到此消息后调用，否则按钮会时有时无
+static TASKBAR_BTN_MSG: AtomicU32 = AtomicU32::new(0);
 static THUMB_LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// 任务栏悬停缩略图：当前曲目封面（256×256 RGBA）；为空时显示应用 logo
@@ -262,9 +266,16 @@ unsafe extern "system" fn subclass_proc(
             return LRESULT(0);
         }
     }
+    let btn_msg = TASKBAR_BTN_MSG.load(Ordering::Relaxed);
+    if btn_msg != 0 && msg == btn_msg {
+        // 任务栏按钮刚创建/重建（首次显示、从托盘重新显示、资源管理器重启）：
+        // 这是添加缩略图工具栏按钮的正确时机，之前（窗口尚未注册到任务栏时）添加会失效
+        taskbar_add(hwnd);
+        return LRESULT(0);
+    }
     let tb_msg = TASKBAR_MSG.load(Ordering::Relaxed);
     if tb_msg != 0 && msg == tb_msg {
-        // 资源管理器重启后重新添加按钮
+        // 资源管理器重启：旧按钮已随任务栏销毁，先重置状态；随后 TaskbarButtonCreated 到达时会重新添加
         ADDED.store(false, Ordering::Relaxed);
         taskbar_add(hwnd);
         return LRESULT(0);
@@ -391,6 +402,8 @@ pub fn init(app: &AppHandle, hwnd: HWND, logo: Option<(Vec<u8>, usize, usize)>) 
         }
         let msg = RegisterWindowMessageW(windows::core::w!("TaskbarCreated"));
         TASKBAR_MSG.store(msg, Ordering::Relaxed);
+        let btn_msg = RegisterWindowMessageW(windows::core::w!("TaskbarButtonCreated"));
+        TASKBAR_BTN_MSG.store(btn_msg, Ordering::Relaxed);
         let icons = Icons {
             prev: make_icon("prev"),
             play: make_icon("play"),

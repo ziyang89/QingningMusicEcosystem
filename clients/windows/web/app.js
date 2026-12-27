@@ -1393,7 +1393,15 @@ function renderMiniBar() {
     ma.textContent = t.artist || '未知艺术家';
     art.classList.remove('is-idle');
     art.style.background = '';
-    applyCover(art, t, 240);
+    // 封面必须画在 .cv 容器里（.minibar__art 尺寸固定，直接塞 <img> 会按原图尺寸溢出裁切）
+    let cv = art.querySelector('.cv');
+    if (!cv) {
+      art.innerHTML = '';
+      cv = document.createElement('span');
+      cv.className = 'cv';
+      art.appendChild(cv);
+    }
+    applyCover(cv, t, 240);
   } else {
     mt.textContent = '未在播放';
     ma.textContent = '从列表里选一首歌开始';

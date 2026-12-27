@@ -178,3 +178,17 @@
 | Release | `v2026.12.27-3`（Latest）「青柠音乐 · 服务端 1.0.5（2026-12-27 · Web 歌单修复）」；附件沿用 5 APK 2.0.4 + MSI 1.0.1 + fpk 1.0.5 + `versions.json`；公网 latest 链接与远程清单校验通过 |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 1.0.5 fpk 与 versions.json，sha256 一致；1.0.4 fpk 移入「旧版归档」 |
 | Docker / CI | 提交 `f98d8be` 已触发 Docker（latest / 1.0.5）与 CI |
+
+## 13. 歌词长行与服务端化发布记录（2026-12-27 · 服务端 1.0.6 / Android 2.0.5 / Windows 1.0.2）
+
+| 项 | 结果 |
+| --- | --- |
+| 变更 | Android 五端歌词长行换行（`ScrollingLyric` 预量换行 + 自适应行高 + 像素滚动，车机驾驶态槽位随换行增高）；五端 `OnlineAssets` 移除 QQ / 网易云直连，歌词走 `/api/v1/lyrics/{id}`、缺封面走 `POST /api/v1/tracks/{id}/enrich`；Windows 移除 lrclib 直连、新增 `enrich_track`、桌面歌词条超宽两行；服务端同曲目补全加异步锁 |
+| 提交 | `ae9c6f2`（release: 服务端 1.0.6 / Android 2.0.5 / Windows 1.0.2） |
+| 飞牛服务端 1.0.6 fpk | `QingNingMusic_1.0.6_x86.fpk`，7,466,191 字节（7.1 MiB），sha256 `b8371fdf1d6ee1e9c596609f2d16c9513970639f67458f41bee227e65deac709`；manifest version 1.0.6，内置二进制 16,227,864 字节 |
+| Windows 桌面端 1.0.2 | `QingNingMusic-Windows-1.0.2-x64.msi`，5,156,864 字节（4.92 MiB），sha256 `7d7c210a0533f0ebf4d2327b074b46a7c4b4f9af29232831d29945fa55cc8dc0`；exe FileVersion / ProductVersion 均为 1.0.2；WiX 重链桌面快捷方式条件 |
+| Android 2.0.5 | Phone `QingNingMusic-Phone-2.0.5-release.apk`（17,604,724，code 23，sha256 `fcd8d78a5cd21ae486626b1176c9882d1514b0fe1954d458d862c6af133c4f62`）/ HD `QingNingMusic-HD-2.0.5-release.apk`（16,140,467，code 19，sha256 `8a368871f5251ccff5b34e095062503792a75aa3470bc6fdbce8326807d10771`）/ TV `QingNingMusic-TV-2.0.5-release.apk`（16,482,875，code 48，sha256 `b8b34d3ffaa400ee6c99450311f0a66f43bdd6eb54ddaa63c362634ad7daf1ab`）/ TV 兼容版 `QingNingMusic-TV-2.0.5-legacy-release.apk`（16,500,809，code 45，sha256 `7272f8c55fb588ab656ddba41ccde7ff79dbe2927b7f9f1b5d04bc1ac4b2fe7b`）/ Car `QingNingMusic-Car-2.0.5-release.apk`（16,025,897，code 53，sha256 `cf954df53c00ce0f3e3705f35aef9462661853cc5c2320f3eb9ae5f25978eb2e`）；aapt 校验 versionName 均 2.0.5 |
+| versions.json | 各 Android 通道 2.0.5 + 对应 versionCode / sha256 / size；windows 1.0.2 / 10002 / sha256；server 1.0.6 / 7,466,191 |
+| 真机验证 | 手机 fe1de91a（2.0.4 同源码构建）：长英文句换行、缺封面走服务端补全；平板 fa705e3e：平板端 + 车机端（同平板）长句换行与驾驶模式槽位增高、缺封面曲目触发服务端 enrich；HK1 TV（TV 兼容版 2.0.4 同源码构建）：《See You Again》长句 2 行显示、封面歌词来自服务端；平板系统参数前后一致未改动 |
+| Release | `v2026.12.27-4`（Latest）「青柠音乐 · 全端合集（2026-12-27 · 2.0.5 / 1.0.2 / 1.0.6）」；附件 5 APK 2.0.5 + MSI 1.0.2 + fpk 1.0.6 + `versions.json`；公网 latest 链接 200，远程清单版本正确 |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步全部新附件与 `versions.json`，sha256 逐一一致；旧版 7 个安装包（2.0.4 APK / MSI 1.0.1 / fpk 1.0.5）移入「旧版归档」 |

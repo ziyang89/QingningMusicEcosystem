@@ -309,8 +309,8 @@ GitHub Actions：
 
 ## 支持开发者
 
-如果青柠音乐对你有帮助，欢迎微信扫码赞赏支持开发者：
-
-<img src="docs/support-developer.png" width="280" alt="支持开发者">
-
-*赞赏完全自愿，不影响任何功能；款项用于维护服务器与后续开发。*
+<p align="center">
+  好用，就请开发者喝杯青柠茶 🍋<br><br>
+  <img src="docs/support-developer.png" width="240" alt="微信扫码赞赏支持开发者"><br><br>
+  <sub>自愿赞赏 · 用于服务器与后续开发 · Star ⭐ 同样欢迎</sub>
+</p>

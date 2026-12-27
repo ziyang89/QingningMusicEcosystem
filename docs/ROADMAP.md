@@ -1,6 +1,6 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-27 · 当前版本：服务端 **1.0.6** / Windows **1.0.2**（1.0.3 待发布）/ Android 五端 **2.0.5**（最新 Release `v2026.12.27-4`）
+> 更新：2026-12-27 · 当前版本：服务端 **1.0.6** / Windows **1.0.3** / Android 五端 **2.0.5**（最新 Release `v2026.12.27-5`）
 > 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态（服务端 + Web + Windows + Android 手机 / 平板 / TV / TV 兼容版 / 车机）。
 > 状态：M0–M6 全部完成（1.0.0 已于 2026-12-25 发布），后续进入 **M7 持续迭代**。
 
@@ -328,10 +328,10 @@
   - 统一来源：Android 五端 `OnlineAssets` 移除直连 QQ 音乐 / 网易云的搜索、歌词、封面下载（各端 463 行 → 约 230 行），歌词统一走 `/api/v1/lyrics/{id}`，缺封面曲目通过 `qn-client` 新增的 `enrichTrack`（`POST /api/v1/tracks/{id}/enrich`）由服务端匹配后下载封面并本地缓存（系统媒体通知仍需本地文件）；ViewModel `loadLyric` 只走「本机缓存 → 服务端」；Windows `lyric_get` 移除 lrclib 直连、新增 `enrich_track` 命令在播放缺封面曲目时请服务端补全；Web 端此前已全部走服务端。服务端 `online.rs` 为同曲目补全加异步锁，避免多端并发重复请求外部接口。
   - 验证：手机真机（fe1de91a，真实 NAS 1.0.5）播放 SZA《Love Language》——播放页与全屏歌词页 2–3 行长句完整显示、无截断无重叠；缺封面曲目播放时日志确认走服务端补全接口（`cover server miss` 表示服务端确认无匹配）；`qn-client` 单测（含 `enrichTrack`）、服务端 `cargo test` 39+1、Windows `cargo test` 6、Android 五端 Release 构建通过。
   - 发版前真机复验（2026-12-27，真实 NAS 1.0.5）：平板端 fa705e3e 播放《Love Language》——播放页 66 字长句单行完整、沉浸歌词页自动换 2 行无重叠，其它长句（如 "When you know the difference between me and chickens"）也自动换行；播放缺封面曲目《Is It Really Over》后服务端补全接口 0.02s 返回（已由客户端触发并写入 tried 标记），无匹配时显示渐变占位；车机端装在同一平板：左栏当前行 2 行完整、播放页长句完整、驾驶模式单行槽位自动增高显示 2 行；TV 兼容版（HK1 192.168.5.27）：播放《See You Again》播放页 61 字长句换 2 行、沉浸歌词页多处长句 2 行显示，封面 / 歌词均来自服务端。平板验证前后系统参数（自动旋转 / 旋转角 / 字体缩放 / 熄屏超时 / 输入法 / 分辨率密度）完全一致，无需还原。
-- **2026-12-27 Windows 1.0.3（未发布，本地已构建验证）**：
+- **2026-12-27 Windows 1.0.3（已发布，Release `v2026.12.27-5`）**：
   - 任务栏悬停预览播放控件（上一首 / 播放暂停 / 下一首）时有时无：`taskbar.rs` 在窗口 setup 阶段立即调用 `ITaskbarList3::ThumbBarAddButtons`，且窗口子类只处理了资源管理器重启广播 `TaskbarCreated`，没有处理任务栏按钮创建消息 `TaskbarButtonCreated`。按钮添加过早会失效，能否出现取决于任务栏按钮创建时机（开机自启 `--autostart` 先隐藏启动、稍后从托盘显示等场景易缺失）。修复：注册 `TaskbarButtonCreated`，收到后（首次显示 / 从托盘重新显示 / 资源管理器重启）再 `ThumbBarAddButtons`；`TaskbarCreated` 仅重置 `ADDED` 状态，初始化阶段保留一次兜底尝试。
   - 精简模式迷你条封面显示不全：`renderMiniBar` 直接把 `applyCover(art, t, 240)` 画在 40×40 的 `#miniArt`（`.minibar__art`）上，有真实封面时 `<img>` 没有 `.cv` 尺寸约束按原图居中溢出被裁切；生成式占位封面也因 `.minibar__art` 非定位容器导致 `.cv-initial` 错位。修复：在 `#miniArt` 内维护 `.cv` 子容器再对其 `applyCover`。
-  - 验证：`cargo test` 6 项通过；真机启动新构建 exe，播放《Smoking on my Ex Pack》进入精简模式封面按 40×40 圆角完整显示，迷你条点下一首切《蒲公英的约定》封面正常更新；悬停任务栏图标预览显示歌曲封面 + 上一首 / 暂停 / 下一首三个按钮。产物 `dist/QingNingMusic-Windows-1.0.3-x64.msi`（5,156,864B，sha256 `34c7751411bf525a2cfc2a4ab61ef2a323f2899faa6cb3e06e59925f257f7661`），`msiexec /a` 解包 exe FileVersion/ProductVersion 1.0.3、哈希 `fb8fdfae…5511a` 与构建产物一致；WiX 重链桌面快捷方式条件已改 `1`。
+  - 验证：`cargo test` 6 项通过；真机启动新构建 exe，播放《Smoking on my Ex Pack》进入精简模式封面按 40×40 圆角完整显示，迷你条点下一首切《蒲公英的约定》封面正常更新；悬停任务栏图标预览显示歌曲封面 + 上一首 / 暂停 / 下一首三个按钮。产物 `dist/QingNingMusic-Windows-1.0.3-x64.msi`（5,156,864B，sha256 `34c7751411bf525a2cfc2a4ab61ef2a323f2899faa6cb3e06e59925f257f7661`），`msiexec /a` 解包 exe FileVersion/ProductVersion 1.0.3、哈希 `fb8fdfae…5511a` 与构建产物一致；WiX 重链桌面快捷方式条件已改 `1`。已提交推送 `f4976c2`；Release `v2026.12.27-5`（Latest，8 附件，含 5 APK 2.0.5 + MSI 1.0.3 + fpk 1.0.6 + versions.json，windows 条目 1.0.3 / 10003）；NAS 同步 MSI 1.0.3 与 versions.json 哈希一致，旧版 1.0.2 MSI 移入「旧版归档」。
 - 体验优化与 bug 修复：按用户反馈滚动进 backlog；各端大库性能、歌词 / 封面补全、小爱流转稳定性。
 - **M7 Backlog 决策（2026-12-27）**：
   - ❌ **不做**：Windows 英文版 MSI —— 明确只服务中文社区。

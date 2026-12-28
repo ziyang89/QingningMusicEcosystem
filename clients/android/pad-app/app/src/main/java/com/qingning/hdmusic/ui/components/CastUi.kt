@@ -84,6 +84,8 @@ fun CastChip(
     fontSize: TextUnit = 12.sp,
     pad: Dp = 11.dp,
 ) {
+    // 当前账号未开启小爱流转（管理员在网页端账号管理关闭）：不显示流转入口
+    if (!vm.castAllowed) return
     val on = vm.castOn
     val tint = if (on) FnColor.Fg else FnColor.Fg2
     GlassPill(Modifier.height(height), strong = false) {

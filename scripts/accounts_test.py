@@ -106,6 +106,29 @@ try:
     st, j=call('POST', f'/api/v1/users/{bob_id}/password', adm, {'password':'newpass99'}); chk('admin resets bob password', st==200, f'{st} {j}')
     st, j=call('GET','/api/v1/me', bob); chk('bob old session revoked after reset (401)', st==401, f'{st}')
     st, j=call('POST','/api/v1/auth/login', body={'username':'bob','password':'newpass99'}); chk('bob login with new password', st==200, f'{st}'); bob=j['data']['token']
+    # ---- 账号流转到小爱音箱开关（默认允许；管理员可关；关闭后流转接口 403）----
+    _, j=call('POST','/api/v1/auth/login', body={'username':'bob','password':'newpass99'}); chk('bob login user has castEnabled', j['data']['user'].get('castEnabled') == True, str(j['data']['user']))
+    _, j=call('GET','/api/v1/me', bob); chk('me has castEnabled', j['data']['user'].get('castEnabled') == True, str(j['data']['user']))
+    _, j=call('GET','/api/v1/cast/status', bob); chk('cast status castAllowed defaults true', j['data'].get('castAllowed') == True, str(j['data'])[:160])
+    _, ul=call('GET','/api/v1/users', adm); chk('users list has castEnabled', all('castEnabled' in u for u in ul['data']['users']), str(ul['data']['users'][0])[:160])
+    st, j=call('POST','/api/v1/users', adm, {'username':'nina','password':'nina12345'}); nina_id=j['data']['user']['id']
+    _, j=call('POST','/api/v1/auth/login', body={'username':'nina','password':'nina12345'}); nina=j['data']['token']
+    st, j=call('POST', f'/api/v1/users/{bob_id}/cast', nina, {'enabled':False}); chk('non-admin cannot toggle cast permission (403)', st==403, f'{st} {j}')
+    st, j=call('DELETE', f'/api/v1/users/{nina_id}', adm); chk('cleanup nina', st==200, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{bob_id}/cast', bob, {'enabled':False}); chk('admin cannot change own cast permission (400)', st==400, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{admin_id}/cast', adm, {'enabled':False}); chk('owner cast permission cannot be changed (400)', st==400, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{bob_id}/cast', adm, {'enabled':False})
+    chk('owner disables bob cast', st==200 and j['data']['user'].get('castEnabled') == False and j['data'].get('castStopped') == False, f'{st} {j}')
+    _, j=call('GET','/api/v1/cast/status', bob); chk('disabled bob status castAllowed false', j['data'].get('castAllowed') == False, str(j['data'])[:160])
+    st, j=call('POST','/api/v1/cast/play', bob, {'trackId':t1}); chk('disabled bob cast play 403', st==403 and '小爱流转' in j.get('msg',''), f'{st} {j}')
+    st, j=call('POST','/api/v1/cast/pause', bob, {}); chk('disabled bob cast pause 403', st==403, f'{st} {j}')
+    st, j=call('POST','/api/v1/cast/resume', bob, {}); chk('disabled bob cast resume 403', st==403, f'{st} {j}')
+    st, j=call('POST','/api/v1/cast/stop', bob, {}); chk('disabled bob cast stop 403', st==403, f'{st} {j}')
+    st, j=call('POST','/api/v1/cast/volume', bob, {'volume':30}); chk('disabled bob cast volume 403', st==403, f'{st} {j}')
+    st, j=call('GET','/api/v1/cast/live', bob); chk('disabled bob cast live 403', st==403, f'{st} {j}')
+    st, j=call('POST', f'/api/v1/users/{bob_id}/cast', adm, {'enabled':True})
+    chk('owner re-enables bob cast', st==200 and j['data']['user'].get('castEnabled') == True, f'{st} {j}')
+    _, j=call('GET','/api/v1/cast/status', bob); chk('re-enabled bob status castAllowed true', j['data'].get('castAllowed') == True, str(j['data'])[:160])
     # admin cannot delete self
     _, me=call('GET','/api/v1/me', adm); admin_id=me['data']['user']['id']
     st, j=call('DELETE', f'/api/v1/users/{admin_id}', adm); chk('admin cannot delete self', st==400, f'{st}')

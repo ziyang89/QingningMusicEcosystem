@@ -536,6 +536,19 @@ pub fn local_lyric_text(path: &str) -> Option<String> {
     None
 }
 
+/// 本地同名 .lrc 如果是可用的时间轴歌词则返回其内容（空文件、无时间标签的说明文字不算）
+pub fn local_lyric_ok(path: &str) -> Option<String> {
+    local_lyric_text(path).filter(|t| valid_lyric(t))
+}
+
+/// 本地歌词状态：(有可用的时间轴歌词, 有同名 .lrc 但不是时间轴歌词)
+fn local_lyric_state(path: &str) -> (bool, bool) {
+    match local_lyric_text(path) {
+        Some(t) => (valid_lyric(&t), !valid_lyric(&t)),
+        None => (false, false),
+    }
+}
+
 /// 读取已缓存的在线歌词（返回 (内容, 来源)）
 pub fn cached_lyric(state: &AppState, track_id: &str) -> Option<(String, &'static str)> {
     let p = cached_lyric_path(state, track_id);
@@ -555,24 +568,42 @@ fn lyric_source(state: &AppState, track_id: &str) -> &'static str {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 struct MetaFlags {
     cover_done: bool,
     lyric_done: bool,
+    source: String,
 }
+
+/// online_meta.source 标记：本地同名 .lrc 不是有效歌词，已改为走在线匹配（避免每次重试）
+const LOCAL_BAD_SOURCE: &str = "local-bad";
 
 fn meta_flags(state: &AppState, track_id: &str) -> MetaFlags {
     state
         .db
         .call(|c| {
-            c.query_row("SELECT cover_done, lyric_done FROM online_meta WHERE track_id = ?1", [track_id], |r| {
-                Ok(MetaFlags { cover_done: r.get::<_, i64>(0)? != 0, lyric_done: r.get::<_, i64>(1)? != 0 })
+            c.query_row("SELECT cover_done, lyric_done, source FROM online_meta WHERE track_id = ?1", [track_id], |r| {
+                Ok(MetaFlags {
+                    cover_done: r.get::<_, i64>(0)? != 0,
+                    lyric_done: r.get::<_, i64>(1)? != 0,
+                    source: r.get::<_, String>(2).unwrap_or_default(),
+                })
             })
             .optional()
         })
         .ok()
         .flatten()
         .unwrap_or_default()
+}
+
+/// 这首歌现在是否还需要联网取歌词。
+/// 本地 .lrc 无效（如放的是说明文字）时忽略旧的 lyric_done —— 以前可能因为「本地有 .lrc」被记成已处理；
+/// 在线试过仍没有歌词时 source 会记为 `local-bad`，之后不再重复请求。
+fn lyric_pending(flags: &MetaFlags, local_ok: bool, local_bad: bool, cached: bool, force: bool) -> bool {
+    if local_ok || cached {
+        return false;
+    }
+    !flags.lyric_done || force || (local_bad && flags.source != LOCAL_BAD_SOURCE)
 }
 
 fn save_meta(state: &AppState, track_id: &str, source: &str, matched_id: &str, cover_done: bool, lyric_done: bool) {
@@ -644,14 +675,14 @@ pub async fn enrich_track(state: &AppState, track_id: &str, force_lyric: bool, f
     let _guard = lock_track(track_id).await;
     let Some(t) = load_track(state, track_id) else { return EnrichOutcome::default() };
     let flags = meta_flags(state, track_id);
-    let local_lyric = local_lyric_text(&t.path).is_some();
+    let (local_ok, local_bad) = local_lyric_state(&t.path);
     let lyric_cached = cached_lyric_path(state, track_id).is_file();
     // 曲库里的 cover_id 必须对应到真实的封面文件；文件丢失时按缺封面处理，重新联网补
     let covers_dir = state.covers_dir();
     let has_cover = t.cover_id.as_deref().map(|c| !c.is_empty() && crate::cover::find_cover_file(&covers_dir, c).is_some()).unwrap_or(false);
     let need_cover = (!has_cover && !flags.cover_done) || force_cover;
-    let need_lyric = !local_lyric && !lyric_cached && (!flags.lyric_done || force_lyric);
-    if local_lyric && !flags.lyric_done {
+    let need_lyric = lyric_pending(&flags, local_ok, local_bad, lyric_cached, force_lyric);
+    if local_ok && !flags.lyric_done {
         save_meta(state, track_id, "", "", flags.cover_done, true);
     }
     if !need_cover && !need_lyric {
@@ -697,7 +728,9 @@ pub async fn enrich_track(state: &AppState, track_id: &str, force_lyric: bool, f
             lyric_done = true;
         }
     }
-    save_meta(state, track_id, &source, &matched_id, cover_done, lyric_done);
+    // 本地 .lrc 无效且在线也没取到歌词：记下 local-bad，表示已绕过旧的「本地歌词」标记在线试过
+    let saved_source: &str = if local_bad && !cached_lyric_path(state, track_id).is_file() { LOCAL_BAD_SOURCE } else { &source };
+    save_meta(state, track_id, saved_source, &matched_id, cover_done, lyric_done);
     out
 }
 
@@ -710,7 +743,7 @@ pub async fn fetch_lyric_now(state: &AppState, track_id: &str) -> Option<String>
         return None;
     }
     let Some(t) = load_track(state, track_id) else { return None };
-    if local_lyric_text(&t.path).is_some() {
+    if local_lyric_ok(&t.path).is_some() {
         return None;
     }
     let out = enrich_track(state, track_id, false, false).await;
@@ -1066,32 +1099,35 @@ pub fn cancel_enrich(state: &AppState) -> bool {
 
 async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64, i64), String> {
     // 一条 JOIN 查出曲目 + 补全标记（替代逐曲查询 meta_flags / load_track 的 N+1），文件系统检查在下面统一做
-    let rows: Vec<(String, String, Option<String>, i64, i64)> = state
+    let rows: Vec<(String, String, Option<String>, i64, i64, String)> = state
         .db
         .call(|c| {
             let mut stmt = c.prepare(
-                "SELECT t.id, t.path, t.cover_id, COALESCE(m.cover_done, 0), COALESCE(m.lyric_done, 0) \
+                "SELECT t.id, t.path, t.cover_id, COALESCE(m.cover_done, 0), COALESCE(m.lyric_done, 0), COALESCE(m.source, '') \
                  FROM tracks t LEFT JOIN online_meta m ON m.track_id = t.id \
                  WHERE t.missing = 0 ORDER BY t.created_at DESC",
             )?;
-            let v: Vec<(String, String, Option<String>, i64, i64)> =
-                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.flatten().collect();
+            let v: Vec<(String, String, Option<String>, i64, i64, String)> =
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.flatten().collect();
             Ok(v)
         })
         .map_err(|e| e.to_string())?;
-    // 筛出真正需要联网的曲目：缺封面且没试过 / 缺歌词且没试过且本地没有同名 .lrc
+    // 筛出真正需要联网的曲目：缺封面且没试过 / 缺歌词且没试过且本地没有有效时间轴 .lrc
+    // （本地 .lrc 是无效说明文字时，旧的 lyric_done 不算数，见 lyric_pending）
     let mut todo: Vec<String> = Vec::new();
     {
         let covers_dir = state.covers_dir();
-        for (id, path, cover_id, cover_done, lyric_done) in rows {
+        for (id, path, cover_id, cover_done, lyric_done, source) in rows {
             let cached = cached_lyric_path(state, &id).is_file();
             let has_cover = cover_id
                 .as_deref()
                 .map(|c| !c.is_empty() && crate::cover::find_cover_file(&covers_dir, c).is_some())
                 .unwrap_or(false);
+            let (local_ok, local_bad) = local_lyric_state(&path);
+            let flags = MetaFlags { cover_done: cover_done != 0, lyric_done: lyric_done != 0, source };
             let need_cover = !has_cover && cover_done == 0;
-            let need_lyric = lyric_done == 0 && !cached;
-            if need_cover || (need_lyric && local_lyric_text(&path).is_none()) {
+            let need_lyric = lyric_pending(&flags, local_ok, local_bad, cached, false);
+            if need_cover || need_lyric {
                 todo.push(id);
             }
         }
@@ -1115,14 +1151,15 @@ async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64, i64), Strin
         }
         let flags = meta_flags(state, &id);
         let t = load_track(state, &id);
-        let has_local = t.as_ref().map(|x| local_lyric_text(&x.path).is_some()).unwrap_or(false);
+        let (local_ok, local_bad) = t.as_ref().map(|x| local_lyric_state(&x.path)).unwrap_or((false, false));
+        let lyric_cached = cached_lyric_path(state, &id).is_file();
         let covers_dir = state.covers_dir();
         let has_cover = t.as_ref().map(|x| x.cover_id.as_deref().map(|c| !c.is_empty() && crate::cover::find_cover_file(&covers_dir, c).is_some()).unwrap_or(false)).unwrap_or(false);
-        if has_local && !flags.lyric_done {
+        if local_ok && !flags.lyric_done {
             save_meta(state, &id, "", "", flags.cover_done, true);
         }
         let need_cover = !has_cover && !flags.cover_done;
-        let need_lyric = !has_local && !cached_lyric_path(state, &id).is_file() && !flags.lyric_done;
+        let need_lyric = lyric_pending(&flags, local_ok, local_bad, lyric_cached, false);
         if need_cover || need_lyric {
             let label = t.as_ref().map(|x| format!("{} - {}", x.artist, x.title)).unwrap_or_default();
             set_status(state, |s| {
@@ -1186,4 +1223,61 @@ pub fn cover_fields(state: &AppState, track_id: &str) -> (Option<String>, Option
         .flatten();
     let uri = cid.as_ref().map(|c| format!("/api/v1/cover/{c}?size=480"));
     (cid, uri)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp_dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("qn-online-test-{}-{}-{}", tag, std::process::id(), now_secs()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn local_lyric_must_have_timestamps() {
+        // 本地同名 .lrc 是带时间轴的有效歌词才算数；无时间标签的说明文字不算
+        let dir = tmp_dir("lyric");
+        let track = dir.join("song.flac");
+        std::fs::write(&track, b"x").unwrap();
+        let lrc = dir.join("song.lrc");
+        let path = track.to_string_lossy().to_string();
+
+        std::fs::write(&lrc, "风格：嘻哈说唱 Hip Hop/Rap\nBPM：135\nBeat Maker : Chen_NoMoney\n").unwrap();
+        assert_eq!(local_lyric_state(&path), (false, true));
+        assert!(local_lyric_ok(&path).is_none());
+
+        std::fs::write(&lrc, "[ti:歌名]\r\n[00:01.20]第一句\r\n[00:05.00]第二句\r\n").unwrap();
+        assert_eq!(local_lyric_state(&path), (true, false));
+        assert!(local_lyric_ok(&path).is_some());
+
+        std::fs::write(&lrc, "   \n").unwrap();
+        assert_eq!(local_lyric_state(&path), (false, false));
+
+        std::fs::remove_file(&lrc).unwrap();
+        assert_eq!(local_lyric_state(&path), (false, false));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn lyric_pending_retries_bad_local_once() {
+        let base = MetaFlags::default();
+        // 全新曲目：需要在线取
+        assert!(lyric_pending(&base, false, false, false, false));
+        // 本地有效歌词 / 已有缓存：不需要
+        assert!(!lyric_pending(&base, true, false, false, false));
+        assert!(!lyric_pending(&base, false, false, true, false));
+        // 旧的 lyric_done（可能因为本地有无效 .lrc 被记成 1）：源码非 local-bad 时再试一次
+        let legacy = MetaFlags { lyric_done: true, source: "qq".into(), ..Default::default() };
+        assert!(lyric_pending(&legacy, false, true, false, false));
+        // 在线试过仍没有，记为 local-bad：不再重试
+        let tried = MetaFlags { lyric_done: true, source: LOCAL_BAD_SOURCE.into(), ..Default::default() };
+        assert!(!lyric_pending(&tried, false, true, false, false));
+        // force 重试仍然有效
+        assert!(lyric_pending(&tried, false, true, false, true));
+        // 正常「确认没有歌词」的曲目不受影响
+        let none = MetaFlags { lyric_done: true, ..Default::default() };
+        assert!(!lyric_pending(&none, false, false, false, false));
+    }
 }

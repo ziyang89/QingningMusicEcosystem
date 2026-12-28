@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS users (
   is_owner INTEGER NOT NULL DEFAULT 0,
   display_name TEXT NOT NULL DEFAULT '',
   avatar TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  cast_enabled INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -182,6 +183,7 @@ fn migrate(conn: &Connection) {
         ("users", "is_owner", "ALTER TABLE users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0"),
         ("users", "display_name", "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"),
         ("users", "avatar", "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"),
+        ("users", "cast_enabled", "ALTER TABLE users ADD COLUMN cast_enabled INTEGER NOT NULL DEFAULT 1"),
         ("artists", "avatar_id", "ALTER TABLE artists ADD COLUMN avatar_id TEXT"),
         ("artists", "avatar_done", "ALTER TABLE artists ADD COLUMN avatar_done INTEGER NOT NULL DEFAULT 0"),
         ("artists", "name_py", "ALTER TABLE artists ADD COLUMN name_py TEXT NOT NULL DEFAULT ''"),
@@ -229,6 +231,11 @@ fn migrate(conn: &Connection) {
     let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
     if ver < 5 {
         let _ = conn.execute_batch("PRAGMA user_version = 5;");
+    }
+    // v6：账号流转到小爱音箱开关（users.cast_enabled，老库补列在函数开头的增量迁移里）
+    let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+    if ver < 6 {
+        let _ = conn.execute_batch("PRAGMA user_version = 6;");
     }
 }
 
@@ -445,7 +452,37 @@ mod tests {
             .unwrap();
         assert_eq!((tp.as_str(), ap.as_str(), alp.as_str()), ("qingtian qt", "zhoujielun zjl", "yehuimei yhm"));
         assert_eq!((np.as_str(), anp.as_str(), aap.as_str()), ("zhoujielun zjl", "yehuimei yhm", "zhoujielun zjl"));
-        assert_eq!(ver, 5);
+        assert_eq!(ver, 6);
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn migration_adds_cast_enabled_default_on() {
+        // 老库 users 表没有 cast_enabled：启动迁移自动补列，已有账号默认允许流转
+        let path = std::env::temp_dir().join(format!("qn_db_cast_test_{}.db", uuid::Uuid::new_v4().simple()));
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, \
+                 is_admin INTEGER NOT NULL DEFAULT 0, display_name TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL); \
+                 INSERT INTO users(id, username, password_hash, created_at) VALUES ('u1', 'old', 'h', 1);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let (enabled, is_owner, ver): (i64, i64, i64) = db
+            .call(|c| {
+                let row = c.query_row("SELECT cast_enabled, is_owner FROM users WHERE id = 'u1'", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                let ver: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+                Ok((row.0, row.1, ver))
+            })
+            .unwrap();
+        assert_eq!(enabled, 1);
+        assert_eq!(is_owner, 1, "最早创建的账号自动成为最高权限管理员");
+        assert_eq!(ver, 6);
         drop(db);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("db-wal"));

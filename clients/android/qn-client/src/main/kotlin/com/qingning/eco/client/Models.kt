@@ -197,6 +197,8 @@ data class CastState(
     val lastCast: CastLast? = null,
     val status: CastStatusInfo? = null,
     val castLock: CastLock = CastLock(),
+    /** 当前账号是否被允许流转到小爱音箱（管理员可在网页端账号管理按账号关闭；旧服务端没有此字段时默认 true） */
+    val castAllowed: Boolean = true,
 )
 
 /** `GET /api/v1/cast/live`：实时探测音箱 */

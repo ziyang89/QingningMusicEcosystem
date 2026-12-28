@@ -858,6 +858,10 @@
     if (!pbUid()) return null;
     try { return JSON.parse(localStorage.getItem(castFlagKey()) || 'null'); } catch (e) { return null; }
   }
+  /** 当前账号是否被允许使用小爱流转（管理员在「设置 → 账号管理」按账号开关；缺省 true 兼容旧服务端） */
+  function castAllowed() {
+    return !(state.cast && state.cast.castAllowed === false);
+  }
   /** 小爱音箱是否正被别的用户占用（本机未处于流转模式时才锁按钮） */
   function castLockedByOther() {
     const l = state.castLock;
@@ -866,8 +870,11 @@
   function castLockWho() { return (state.castLock && state.castLock.name) || '其他用户'; }
   function paintCastButtons() {
     const on = !!state.castOn;
+    const allowed = castAllowed();
     const locked = !on && castLockedByOther();
     document.querySelectorAll('#npcCast, #plCast').forEach((b) => {
+      // 未开启流转权限的账号不显示流转入口（管理员重新开启后下次状态轮询恢复）
+      b.hidden = !allowed;
       b.classList.toggle('is-on', on);
       b.classList.toggle('is-locked', locked);
       b.setAttribute('aria-pressed', String(on));
@@ -892,6 +899,11 @@
     });
   }
   function applyCastLockFrom(c) {
+    if (c && c.castAllowed === false) {
+      // 管理员刚关闭了这个账号的流转权限：收起气泡；正在流转则退出并接回本机（服务端已自动停掉音箱）
+      if (state.castPopOpen) closeCastPop();
+      if (state.castOn) castFallbackToLocal('当前账号未开启小爱流转，已切回本机播放', null, { autoplay: true });
+    }
     const cur = (c && c.castLock) || null;
     state.castLock = cur;
     // 气泡正开着时被别人抢先占用 → 关掉气泡并提示
@@ -917,6 +929,7 @@
         state.cast.deviceName = c.deviceName;
         state.cast.deviceModel = c.deviceModel;
         state.cast.volumeFloor = c.volumeFloor;
+        state.cast.castAllowed = c.castAllowed; // 权限被管理员关闭时据此退出流转
       } else {
         state.cast = c;
       }
@@ -1094,6 +1107,11 @@
       try { d = await api('/api/v1/cast/live'); }
       catch (e) {
         if (!alive()) return;
+        // 管理员关闭了该账号的流转权限：立即退出流转接回本机，不再重试
+        if (e && e.message && e.message.indexOf('小爱流转') >= 0) {
+          castFallbackToLocal('当前账号未开启小爱流转，已切回本机播放', null, { autoplay: true });
+          return;
+        }
         const c2 = state.castSync;
         if (!c2 || c2.token !== token) { schedule(400); return; }
         c2.fails = (c2.fails || 0) + 1;
@@ -1407,6 +1425,7 @@
     const f = castFlagRead();
     if (!f || !f.token) return;
     const c = state.cast;
+    if (c && c.castAllowed === false) { castFlagClear(); return; }
     const cur = currentTrack();
     if (!c || !c.loggedIn || !c.lastCast || c.lastCast.token !== f.token || !cur || cur.id !== c.lastCast.trackId) { castFlagClear(); return; }
     let live = null;
@@ -1469,6 +1488,7 @@
   function openCastPanel(ev) {
     const raw = ev && (ev.currentTarget || ev.target);
     const anchor = raw && raw.closest ? (raw.closest('#npcCast, #plCast') || raw) : raw;
+    if (!castAllowed()) { toast('当前账号未开启小爱流转，请联系管理员'); return; }
     if (state.castOn) { closeCastPop(); cancelCastToLocal(); return; }
     if (state.castPopOpen) { closeCastPop(); return; }
     if (castLockedByOther()) {
@@ -4370,17 +4390,23 @@
             + '<button type="button" class="set-btn is-danger" data-user-del="' + esc(u.id) + '" data-username="' + esc(u.username) + '"><span>删除</span></button>'
             + '</div>'
           : '';
+        const castCtl = canManage
+          ? '<div class="acct-cast" title="允许该账号把歌曲流转到小爱音箱；关闭后无法推送或控制，正在流转的会立即停止">'
+            + '<span>流转到小爱</span>'
+            + '<button type="button" class="sw" role="switch" aria-checked="' + (u.castEnabled ? 'true' : 'false') + '" aria-label="允许「' + esc(dn) + '」流转到小爱音箱" data-user-cast="' + esc(u.id) + '" data-username="' + esc(u.username) + '"></button></div>'
+          : '';
         return '<div class="acct-item" data-user-row="' + esc(u.id) + '" data-owner="' + (u.isOwner ? '1' : '0') + '" data-admin="' + (u.isAdmin ? '1' : '0') + '">'
           + avatarHtml(u, 'acct-av')
           + '<div class="acct-main"><b>' + esc(dn) + (self ? '（我）' : '') + '</b><span>@' + esc(u.username) + ' · 收藏 ' + fmtNum(u.favoriteCount || 0) + ' 首 · 播放 ' + fmtNum(u.playCount || 0) + ' 次'
           + (u.lastSeenAt ? ' · 最近活跃 ' + esc(agoText(u.lastSeenAt)) : ' · 还没登录过') + '</span></div>'
           + '<span class="acct-role' + roleCls + '">' + roleTxt + '</span>'
+          + castCtl
           + ops
           + '</div>';
       }).join('');
       const hint = ownerViewer
-        ? '曲库对所有账号共享；收藏、播放记录和首页「为你推荐」按账号分别保存。最高权限管理员不可被更改或注销；后设置的管理员只能由你来调整角色、重置密码或删除'
-        : '曲库对所有账号共享；收藏、播放记录和首页「为你推荐」按账号分别保存。最高权限管理员与其他管理员账号你不能更改或删除，只能管理普通用户和新增普通账号';
+        ? '曲库对所有账号共享；收藏、播放记录和首页「为你推荐」按账号分别保存。最高权限管理员不可被更改或注销；后设置的管理员只能由你来调整角色、重置密码或删除。流转到小爱音箱默认允许，可按账号单独关闭（关闭时该账号正在进行的流转会立即停止）'
+        : '曲库对所有账号共享；收藏、播放记录和首页「为你推荐」按账号分别保存。最高权限管理员与其他管理员账号你不能更改或删除，只能管理普通用户和新增普通账号。流转到小爱音箱默认允许，可按账号单独关闭（关闭时该账号正在进行的流转会立即停止）';
       adminHtml = '<div class="set-row set-row--col"><div class="k"><b>账号管理</b><span>' + hint + '</span></div>'
         + '<div class="acct-list" id="acctList">' + (rows || '<div class="set-empty">还没有账号</div>') + '</div>'
         + '<div class="acct-add"><div class="acct-add-row">'
@@ -4559,6 +4585,19 @@
     });
     const acctList = $('acctList');
     if (acctList) acctList.addEventListener('click', async (e) => {
+      const castB = e.target.closest('[data-user-cast]');
+      if (castB) {
+        const next = castB.getAttribute('aria-checked') !== 'true';
+        const uname = castB.dataset.username || '该账号';
+        castB.disabled = true;
+        try {
+          const r = await api('/api/v1/users/' + encodeURIComponent(castB.dataset.userCast) + '/cast', { method: 'POST', body: { enabled: next } });
+          toast(next ? '已允许「' + uname + '」流转到小爱音箱'
+            : '已关闭「' + uname + '」的小爱流转' + (r && r.castStopped ? '，并停止了该账号正在进行的播放' : ''));
+          await loadSettings();
+        } catch (err) { toast(err.message); castB.disabled = false; }
+        return;
+      }
       const roleB = e.target.closest('[data-user-role]');
       if (roleB) {
         const makeAdmin = roleB.dataset.toAdmin === '1';

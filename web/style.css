@@ -1198,6 +1198,9 @@ tr:hover .row-acts .icon-btn, .row-acts .icon-btn:focus-visible{ opacity:1; }
 .acct-role{ flex:none; font-size:11px; font-weight:600; padding:2px var(--s-2); border-radius:var(--r-pill); color:var(--accent-2); background:var(--accent-soft); }
 .acct-role.is-user{ color:var(--fg-dim); background:var(--white-06); }
 .acct-role.is-owner{ color:var(--on-accent); background:var(--accent); }
+.acct-cast{ flex:none; display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--fg-dim); white-space:nowrap; }
+.acct-cast .sw{ transform:scale(.82); transform-origin:center; }
+.acct-cast .sw:disabled{ opacity:.5; }
 .acct-ops{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; margin-left:auto; }
 .acct-ops .set-btn{ height:30px; padding:0 var(--s-3); font-size:11.5px; }
 .set-btn.is-danger{ color:var(--accent-2); border-color:var(--accent-ring); }

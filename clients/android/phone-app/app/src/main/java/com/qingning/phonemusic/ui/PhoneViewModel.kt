@@ -228,6 +228,10 @@ class PhoneViewModel : ViewModel() {
     var castState by mutableStateOf<CastState?>(null)
         private set
 
+    /** 当前账号是否允许流转到小爱音箱（管理员可在网页端账号管理按账号关闭；默认允许，拉取失败保留上次值） */
+    var castAllowed by mutableStateOf(true)
+        private set
+
     /** 弹层里的提示 / 失败原因 */
     var castMessage by mutableStateOf("")
         private set
@@ -410,6 +414,20 @@ class PhoneViewModel : ViewModel() {
 
     fun setAppForeground(on: Boolean) {
         appInForeground = on
+        if (on) refreshCastAllowed()
+    }
+
+    /** 刷新「当前账号是否允许流转」（/cast/status 的 castAllowed）；拉取失败保留上次值 */
+    fun refreshCastAllowed() {
+        if (!LibraryRepository.hasSession) return
+        viewModelScope.launch {
+            val st = runCatching { LibraryRepository.castStatus() }.getOrNull() ?: return@launch
+            castAllowed = st.castAllowed
+            if (!st.castAllowed && castOn) {
+                // 管理员刚关闭了本账号的流转权限：退出流转接回本机（服务端已自动停掉音箱并释放占用）
+                castFallbackToLocal("当前账号未开启小爱流转，已切回本机播放", castPosMs(), autoPlay = true)
+            }
+        }
     }
 
     // ---- 设置页「清除缓存」----
@@ -1398,6 +1416,12 @@ class PhoneViewModel : ViewModel() {
             castLoading = false
             if (st != null) {
                 castState = st
+                castAllowed = st.castAllowed
+                if (!st.castAllowed) {
+                    castSheetOpen = false
+                    toast("当前账号未开启小爱流转，请联系管理员")
+                    return@launch
+                }
                 if (st.deviceName.isNotBlank()) castDeviceName = st.deviceName
                 // 快照里带了上次读到的音箱音量：流转中且当前没值/没在拖动时先用上，不用等下一轮轮询
                 val v = st.status?.volume ?: -1
@@ -1691,9 +1715,16 @@ class PhoneViewModel : ViewModel() {
                     wait = 400L
                     continue
                 }
-                val live = runCatching { LibraryRepository.castLive() }.getOrNull()
+                val liveRes = runCatching { LibraryRepository.castLive() }
+                val live = liveRes.getOrNull()
                 if (!castOn || gen != castGen) break
                 if (live == null) {
+                    // 管理员关闭了本账号的流转权限（403 未开启小爱流转）：立即退出流转接回本机，不再重试
+                    if (liveRes.exceptionOrNull()?.message?.contains("小爱流转") == true) {
+                        castAllowed = false
+                        castFallbackToLocal("当前账号未开启小爱流转，已切回本机播放", castPosMs(), autoPlay = true)
+                        break
+                    }
                     castFails++
                     if (castFails >= 4) {
                         castFallbackToLocal("连接小爱音箱失败，已切回本机播放", castPosMs(), autoPlay = true)
@@ -1874,6 +1905,7 @@ class PhoneViewModel : ViewModel() {
                 val first = LibraryRepository.loadTracks(1)
                 if (first.isNotEmpty()) tracks = first
                 finishLoadingLibrary(first)
+                refreshCastAllowed()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1908,6 +1940,7 @@ class PhoneViewModel : ViewModel() {
                 // 已经首屏可用了，后台静默刷新等启动动画过去再跑，不和首屏渲染抢资源
                 delay(1_500L)
                 refreshLibrary()
+                refreshCastAllowed()
             }
             return
         }
@@ -1916,6 +1949,7 @@ class PhoneViewModel : ViewModel() {
                 val first = LibraryRepository.tryRestoreTracks()
                 if (first.isNotEmpty()) tracks = first
                 finishLoadingLibrary(first)
+                refreshCastAllowed()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

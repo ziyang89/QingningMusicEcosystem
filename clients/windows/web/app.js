@@ -1481,10 +1481,14 @@ function updateProgress() {
 function updateCastUi() {
   const on = !!S.castOn;
   const name = S.cast.deviceName || '小爱音箱';
+  // 管理员在网页端账号管理关闭了本账号的流转权限：隐藏流转入口（服务端 /cast/status 的 castAllowed；旧服务端缺省允许）
+  const st0 = S.cast.status;
+  const allowed = !(st0 && st0.castAllowed === false);
   const lock = (S.cast.status && S.cast.status.castLock) || null;
   const locked = !on && !!(lock && lock.busy && !lock.mine);
   const b = $('npcCast');
   if (b) {
+    b.hidden = !allowed;
     b.classList.toggle('is-casting', on);
     b.setAttribute('aria-pressed', String(on));
     b.title = on ? ('正在通过' + name + '播放（点击管理）') : locked ? ('小爱音箱正由「' + (lock.name || '其他用户') + '」推送') : '流转到小爱音箱';
@@ -1492,6 +1496,7 @@ function updateCastUi() {
   }
   const p = $('plCastBtn');
   if (p) {
+    p.hidden = !allowed;
     p.classList.toggle('is-casting', on);
     p.setAttribute('aria-pressed', String(on));
     p.disabled = !!S.cast.busy;
@@ -1647,6 +1652,12 @@ function castStartSync(delayMs) {
     try { d = await call('cast_live'); }
     catch (e) {
       if (!alive()) return;
+      // 管理员关闭了本账号的流转权限（403 未开启小爱流转）：立即退出流转接回本机，不再重试
+      if (errMsg(e).indexOf('小爱流转') >= 0) {
+        if (S.cast.status) S.cast.status.castAllowed = false;
+        castFallbackToLocal('当前账号未开启小爱流转，已切回本机播放', null);
+        return;
+      }
       const c2 = S.castSync;
       if (!c2 || c2.token !== token) { schedule(400); return; }
       c2.fails = (c2.fails || 0) + 1;
@@ -1919,6 +1930,7 @@ async function restoreCastIfAny() {
       S.cast.playing = !!(c.castLock && c.castLock.mine && c.lastCast);
       updateCastUi();
     }
+    if (c.castAllowed === false) return; // 账号未开启流转权限：不接管、不探测
     const lock = c.castLock;
     const lc = c.lastCast;
     if (!lock || !lock.mine || !lc || !lc.trackId) return;
@@ -1951,8 +1963,12 @@ async function restoreCastIfAny() {
 }
 
 // 播放页快捷开关：不弹音箱选择，按已选音箱直接开/关（关闭时切回本机继续播放）
+function castAccountAllowed() {
+  return !(S.cast.status && S.cast.status.castAllowed === false);
+}
 async function toggleCastQuick() {
   if (S.cast.busy) return;
+  if (!castAccountAllowed()) { toast('当前账号未开启小爱流转，请联系管理员'); return; }
   if (S.castOn) { await doCastStop(); return; }
   if (!currentTrack()) { toast('先在列表里选一首歌'); return; }
   await doCastPlay();
@@ -2016,10 +2032,16 @@ async function refreshCastStatus(loadDevices) {
     if (st) {
       if (S.castOn && S.cast.status) {
         // 流转中由 live 轮询维护播放状态，这里只合并占用锁与设备信息
-        S.cast.status = Object.assign({}, S.cast.status, { castLock: st.castLock, deviceName: st.deviceName || S.cast.status.deviceName, deviceId: st.deviceId || S.cast.status.deviceId, volumeFloor: st.volumeFloor });
+        S.cast.status = Object.assign({}, S.cast.status, { castLock: st.castLock, deviceName: st.deviceName || S.cast.status.deviceName, deviceId: st.deviceId || S.cast.status.deviceId, volumeFloor: st.volumeFloor, castAllowed: st.castAllowed });
       } else {
         S.cast.status = st;
         S.cast.playing = !!(st.castLock && st.castLock.mine && st.lastCast);
+      }
+      if (st.castAllowed === false) {
+        // 管理员关闭了本账号的流转权限：收起弹层；若在流转中则退出并接回本机（服务端已自动停掉音箱）
+        S.cast.msg = '当前账号未开启小爱流转，请联系管理员';
+        if (S.cast.open) closeCastPop();
+        if (S.castOn) castFallbackToLocal('当前账号未开启小爱流转，已切回本机播放', null);
       }
     }
     if (st && st.loggedIn && loadDevices) {
@@ -2034,6 +2056,7 @@ async function refreshCastStatus(loadDevices) {
 
 function toggleCastPop() {
   if (S.cast.open) { closeCastPop(); return; }
+  if (!castAccountAllowed()) { toast('当前账号未开启小爱流转，请联系管理员'); return; }
   S.cast.open = true; S.cast.msg = '';
   renderCastPop();
   refreshCastStatus(true);

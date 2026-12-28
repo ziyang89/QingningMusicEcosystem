@@ -5,6 +5,15 @@
 
 ## 服务端（`server/` / 内置 Web 端）
 
+### 1.0.7（未发布）
+
+- **修复无效本地 `.lrc` 导致在线歌词取不到**：此前只要歌曲同目录有同名 `.lrc`（即使是没有时间轴、空白的说明文字），`GET /api/v1/lyrics/{id}` 会直接把它当本地歌词返回，在线匹配也不再尝试 —— 例如《最长的电影》同目录的 `.lrc` 是伴奏说明文字，各端解析不到歌词行。
+- 现在本地歌词必须是带 `[mm:ss]` 时间轴且长度有效的同步歌词才算数（`online::local_lyric_ok`）；无效 `.lrc` 视为没有本地歌词，继续走缓存 / 在线匹配（QQ、网易云）。
+- 本地 `.lrc` 无效时忽略旧的 `lyric_done` 标记再在线试一次；在线也取不到时在 `online_meta.source` 记 `local-bad`，之后不再重复请求。
+- 自动补全（`run_enrich`）与单曲补全（`enrich_track`）使用同一判定；新增 2 项单元测试。
+- **账号级「流转到小爱音箱」开关**：`users` 表新增 `cast_enabled`（迁移 v6；老账号默认允许，最高权限管理员始终允许且不可修改）；`GET /api/v1/users`、`GET /api/v1/me`、登录与 `user_public_at` 均返回 `castEnabled`；新增 `POST /api/v1/users/{id}/cast`（body `{ enabled }` → `{ user, castStopped }`；管理员，最高权限管理员不可修改、不能改自己、后设置的管理员仅最高权限管理员可改）；关闭时若该账号正在占用音箱，自动停止推流并释放占用（`castStopped: true`）；未开启账号调用 `cast/play / pause / resume / stop / volume / live` 返回 403（`当前账号未开启小爱流转，请联系管理员`），`/cast/status` 新增 `castAllowed` 供各端隐藏流转入口。
+- **Web 端**：设置 → 账号管理每个账号行新增「流转到小爱」开关（调用 `POST /api/v1/users/{id}/cast`，关闭并停止播放时提示）；`castAllowed=false` 时隐藏播放条与播放页的流转入口，正在流转时自动退出并切回本机。
+
 ### 1.0.6（2026-12-27）
 
 - **在线补全串行化**：同一曲目的封面 / 歌词在线补全加异步锁（`online.rs` `enrich_track`），多端同时为同一首歌请求补全时只请求一次 QQ / 网易云，后到请求等待完成后直接返回最新状态。
@@ -108,6 +117,8 @@
 
 | 版本 | 端 | 变更 |
 | --- | --- | --- |
+| 2.0.6 | Android 手机 / 平板 | **按账号权限隐藏小爱流转入口**：`qn-client` `CastState` 新增 `castAllowed`（旧服务端缺省 `true`）；权限为关闭时隐藏流转胶囊，连接 / 恢复会话 / 回前台时刷新权限，打开弹层前再校验一次；流转中管理员关闭权限会立即退出流转并切回本机播放；versionCode phone 24 / pad 20 |
+| 1.0.4 | Windows | **按账号权限隐藏小爱流转入口**：`/cast/status` 的 `castAllowed` 透传到前端，未开启时隐藏迷你播放条与播放页的流转按钮、弹层不可打开；流转中权限被关闭会立即退出并切回本机 |
 | 2.0.6 | TV 兼容版 | **修复扫码登录提示「不是青柠音乐的二维码」**：此前连接页仍用旧方案（电视起本地 HTTP 小服务，二维码是 `http://<电视IP>:<端口>/<token>` 网页链接），手机端只认服务端统一扫码登录的 `qingning://login?code=<32 位登录码>`；现迁移到与 TV 正式版一致的服务端统一扫码登录（`POST /api/v1/auth/qr` → `QrLoginFlow` 轮询 → 手机「我的 → 扫一扫」确认后服务端签发会话 token 直接登录，`connectWithToken`），删除旧 `QrLoginServer`；服务器地址自动取上次保存地址 + 局域网 UDP 发现，手动输入保留；versionCode tvLegacy 46 |
 | 1.0.3 | Windows | **任务栏缩略图播放控件不再时有时无**：此前在窗口初始化时立即调用 `ThumbBarAddButtons`，且监听的是资源管理器重启广播 `TaskbarCreated` 而非任务栏按钮创建消息 `TaskbarButtonCreated`，按钮能否挂上取决于任务栏按钮创建的时机（开机自启隐藏启动、稍后从托盘显示等场景容易缺失）；现改为收到 `TaskbarButtonCreated` 时添加 / 重建按钮（`TaskbarCreated` 仅重置状态）并保留初始化兜底；**修复精简模式封面显示不全**：迷你条封面改为画在 `.cv` 容器内（此前直接把 `<img>` 塞进 40×40 的 `#miniArt`，图片按原图尺寸居中溢出被裁切，生成式占位封面也因缺少定位容器错位） |
 | 2.0.5 | Android 各端（手机 / 平板 / TV / TV 兼容版 / 车机） | **歌词长行换行**：`ScrollingLyric` 按可用宽度预量每行，英文等超长歌词自动换行（全屏歌词页最多 4 行、播放页 2–3 行、车机 2 行；超出仍省略），行高自适应、按像素定位滚动，不再单行截断；车机驾驶态单行槽位随换行数平滑增高；**歌词 / 封面统一由服务端提供**：移除五端 `OnlineAssets` 直连 QQ 音乐 / 网易云的搜索、歌词与封面下载逻辑，歌词走 `/api/v1/lyrics/{id}`（本地 `.lrc` → 服务端缓存 → 服务端在线补全），缺封面曲目请求 `POST /api/v1/tracks/{id}/enrich` 由服务端匹配并缓存后下载封面（`qn-client` 新增 `enrichTrack`）；本地歌词 / 封面缓存与离线显示保留；versionCode phone 23 / pad 19 / tv 48 / tvLegacy 45 / car 53 |

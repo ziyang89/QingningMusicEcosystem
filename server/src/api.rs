@@ -45,6 +45,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/users", get(list_users).post(create_user))
         .route("/api/v1/users/{id}/password", post(reset_user_password))
         .route("/api/v1/users/{id}/role", post(set_user_role))
+        .route("/api/v1/users/{id}/cast", post(set_user_cast))
         .route("/api/v1/users/{id}", delete(delete_user))
         .route("/api/v1/tracks", get(list_tracks))
         .route("/api/v1/tracks/{id}", get(get_track))
@@ -518,14 +519,14 @@ async fn login(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<L
         .db
         .call(|c| {
             c.query_row(
-                "SELECT id, username, password_hash, is_admin, is_owner, display_name, avatar FROM users WHERE username = ?1",
+                "SELECT id, username, password_hash, is_admin, is_owner, display_name, avatar, cast_enabled FROM users WHERE username = ?1",
                 [&username],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, String>(5)?, r.get::<_, Option<String>>(6)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, String>(5)?, r.get::<_, Option<String>>(6)?, r.get::<_, i64>(7)?)),
             )
             .optional()
         })
         .map_err(AppError::from)?;
-    let Some((id, uname, hash, is_admin, is_owner, display_name, avatar)) = row else {
+    let Some((id, uname, hash, is_admin, is_owner, display_name, avatar, cast_enabled)) = row else {
         note_fail(&st);
         return Err(AppError::unauthorized("用户名或密码错误"));
     };
@@ -554,7 +555,7 @@ async fn login(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<L
     let display = effective_display_name(&display_name, &uname);
     let mut resp = ok(json!({
         "token": token,
-        "user": { "id": id, "username": uname, "displayName": display, "avatar": avatar.unwrap_or_default(), "isAdmin": is_admin != 0, "isOwner": is_owner != 0 }
+        "user": { "id": id, "username": uname, "displayName": display, "avatar": avatar.unwrap_or_default(), "isAdmin": is_admin != 0, "isOwner": is_owner != 0, "castEnabled": is_owner != 0 || cast_enabled != 0 }
     }))
     .into_response();
     if let Ok(v) = HeaderValue::from_str(&cookie) {
@@ -743,7 +744,7 @@ fn is_owner_user(st: &AppState, user_id: &str) -> AppResult<bool> {
 fn user_public_at(st: &AppState, id: &str) -> AppResult<Option<JsonValue>> {
     let row = st.db.call(|c| {
         c.query_row(
-            "SELECT id, username, display_name, avatar, is_admin, is_owner, created_at FROM users WHERE id = ?1",
+            "SELECT id, username, display_name, avatar, is_admin, is_owner, created_at, cast_enabled FROM users WHERE id = ?1",
             [id],
             |r| {
                 Ok((
@@ -754,12 +755,13 @@ fn user_public_at(st: &AppState, id: &str) -> AppResult<Option<JsonValue>> {
                     r.get::<_, i64>(4)?,
                     r.get::<_, i64>(5)?,
                     r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
                 ))
             },
         )
         .optional()
     })?;
-    Ok(row.map(|(id, username, dn, avatar, is_admin, is_owner, created_at)| {
+    Ok(row.map(|(id, username, dn, avatar, is_admin, is_owner, created_at, cast_enabled)| {
         let display = effective_display_name(&dn, &username);
         json!({
             "id": id,
@@ -768,6 +770,7 @@ fn user_public_at(st: &AppState, id: &str) -> AppResult<Option<JsonValue>> {
             "avatar": avatar.unwrap_or_default(),
             "isAdmin": is_admin != 0,
             "isOwner": is_owner != 0,
+            "castEnabled": is_owner != 0 || cast_enabled != 0,
             "createdAt": created_at,
         })
     }))
@@ -815,7 +818,7 @@ struct CreateUserReq {
 async fn list_users(State(st): State<AppState>, _admin: AdminUser) -> AppResult<Json<JsonValue>> {
     let users: Vec<JsonValue> = st.db.call(|c| {
         let mut stmt = c.prepare(
-            "SELECT u.id, u.username, u.display_name, u.avatar, u.is_admin, u.is_owner, u.created_at, \
+            "SELECT u.id, u.username, u.display_name, u.avatar, u.is_admin, u.is_owner, u.cast_enabled, u.created_at, \
              (SELECT COUNT(*) FROM favorites f WHERE f.user_id = u.id), \
              (SELECT COUNT(*) FROM play_history h WHERE h.user_id = u.id), \
              (SELECT COALESCE(MAX(s.last_seen_at), 0) FROM sessions s WHERE s.user_id = u.id) \
@@ -833,11 +836,12 @@ async fn list_users(State(st): State<AppState>, _admin: AdminUser) -> AppResult<
                 r.get::<_, i64>(7)?,
                 r.get::<_, i64>(8)?,
                 r.get::<_, i64>(9)?,
+                r.get::<_, i64>(10)?,
             ))
         })?;
         let mut v = Vec::new();
         for x in rows {
-            let (id, username, dn, avatar, is_admin, is_owner, created_at, favs, plays, seen) = x?;
+            let (id, username, dn, avatar, is_admin, is_owner, cast_enabled, created_at, favs, plays, seen) = x?;
             let display = effective_display_name(&dn, &username);
             v.push(json!({
                 "id": id,
@@ -846,6 +850,7 @@ async fn list_users(State(st): State<AppState>, _admin: AdminUser) -> AppResult<
                 "avatar": avatar.unwrap_or_default(),
                 "isAdmin": is_admin != 0,
                 "isOwner": is_owner != 0,
+                "castEnabled": is_owner != 0 || cast_enabled != 0,
                 "createdAt": created_at,
                 "favoriteCount": favs,
                 "playCount": plays,
@@ -954,6 +959,47 @@ async fn set_user_role(State(st): State<AppState>, admin: AdminUser, Path(id): P
     st.db.call(|c| c.execute("UPDATE users SET is_admin = ?1 WHERE id = ?2", params![if req.is_admin { 1 } else { 0 }, uid]))?;
     let u = user_public_at(&st, &uid)?.ok_or_else(|| AppError::not_found("账号不存在"))?;
     Ok(ok(json!({ "user": u })))
+}
+
+#[derive(Deserialize)]
+struct CastAccessReq {
+    enabled: bool,
+}
+
+/// 设置某个账号能否流转到小爱音箱（管理员）。
+/// 最高权限管理员始终允许、不能修改；后设置的管理员仅最高权限管理员可改；不能改当前登录账号自己。
+/// 关闭时若该账号正占用音箱，自动停止推流并释放占用。
+async fn set_user_cast(State(st): State<AppState>, admin: AdminUser, Path(id): Path<String>, Json(req): Json<CastAccessReq>) -> AppResult<Json<JsonValue>> {
+    let target: Option<(String, i64, i64)> = st.db.call(|c| {
+        c.query_row("SELECT id, is_admin, is_owner FROM users WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()
+    })?;
+    let Some((uid, was_admin, was_owner)) = target else {
+        return Err(AppError::not_found("账号不存在"));
+    };
+    if was_owner != 0 {
+        return Err(AppError::bad_request("最高权限管理员始终允许流转，不能修改"));
+    }
+    if uid == admin.0.user_id {
+        return Err(AppError::bad_request("不能修改当前登录账号自己的流转权限"));
+    }
+    if was_admin != 0 && !is_owner_user(&st, &admin.0.user_id)? {
+        return Err(AppError::forbidden("只有最高权限管理员可以管理管理员账号"));
+    }
+    st.db.call(|c| c.execute("UPDATE users SET cast_enabled = ?1 WHERE id = ?2", params![if req.enabled { 1 } else { 0 }, uid]))?;
+    let mut cast_stopped = false;
+    if !req.enabled {
+        let snap = xiaomi::snapshot(&st, &uid, false).await;
+        let owns = snap["castLock"]["busy"].as_bool() == Some(true) && snap["castLock"]["mine"].as_bool() == Some(true);
+        if owns {
+            cast_stopped = true;
+            if let Err(e) = xiaomi::stop_cast(&st, &uid, false).await {
+                tracing::warn!("关闭流转开关时停止推流失败（占用已释放）：{e}");
+            }
+        }
+    }
+    let u = user_public_at(&st, &uid)?.ok_or_else(|| AppError::not_found("账号不存在"))?;
+    tracing::info!("管理员{}账号「{}」的小爱流转权限", if req.enabled { "开启" } else { "关闭" }, u["username"].as_str().unwrap_or(""));
+    Ok(ok(json!({ "user": u, "castStopped": cast_stopped })))
 }
 
 /// 删除账号（仅管理员；不能删自己）：同时清掉它的登录会话、收藏、播放记录；曲库文件与其他账号数据不受影响
@@ -1832,9 +1878,9 @@ struct CoverQuery {
 }
 
 async fn get_lyrics(State(st): State<AppState>, _user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
-    // 1) 歌曲同目录同名 .lrc（本地歌词最优先）
+    // 1) 歌曲同目录同名 .lrc（只认带时间轴的有效歌词；无时间标签的说明文字不算）
     if let Some(t) = online::load_track(&st, &id) {
-        if let Some(text) = online::local_lyric_text(&t.path) {
+        if let Some(text) = online::local_lyric_ok(&t.path) {
             return Ok(ok(json!({ "content": text, "source": "local" })));
         }
     }
@@ -1980,6 +2026,29 @@ async fn stats(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<Js
 
 // ---------------------------------------------------------------- 小爱音箱流转（Mina UBus 适配，见 xiaomi.rs）
 
+/// 账号当前是否允许使用小爱流转：最高权限管理员始终允许；其余看 users.cast_enabled（默认允许）
+fn user_cast_allowed(st: &AppState, user_id: &str) -> bool {
+    st.db
+        .call(|c| {
+            c.query_row("SELECT is_owner, cast_enabled FROM users WHERE id = ?1", [user_id], |r| {
+                Ok(r.get::<_, i64>(0)? != 0 || r.get::<_, i64>(1)? != 0)
+            })
+            .optional()
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(true)
+}
+
+/// 未开启流转权限的账号调用流转接口 → 403
+fn require_cast_allowed(st: &AppState, user: &AuthUser) -> AppResult<()> {
+    if user_cast_allowed(st, &user.user_id) {
+        Ok(())
+    } else {
+        Err(AppError::forbidden("当前账号未开启小爱流转，请联系管理员"))
+    }
+}
+
 /// 小米相关错误归类：本地配置 / 没有绑定 / 需要重新登录 → 400（前端直接提示去设置）；
 /// 小米云端或音箱执行失败 → 502
 fn xiaomi_err(e: String) -> AppError {
@@ -1996,11 +2065,13 @@ async fn cast_status(State(st): State<AppState>, user: AuthUser) -> AppResult<Js
     let mut snap = xiaomi::snapshot(&st, &user.user_id, user.is_admin).await;
     if let Some(o) = snap.as_object_mut() {
         o.insert("castBase".into(), json!(base));
+        o.insert("castAllowed".into(), json!(user_cast_allowed(&st, &user.user_id)));
     }
     Ok(ok(snap))
 }
 
 async fn cast_live(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    require_cast_allowed(&st, &user)?;
     xiaomi::live_status(&st, &user.user_id).await.map(ok).map_err(xiaomi_err)
 }
 
@@ -2138,6 +2209,7 @@ struct CastPlayReq {
 
 /// 流转：把曲库里的一首歌推给小爱音箱（`dryRun: true` 只准备拉流地址与转码缓存，不碰音箱，用于自测）
 async fn cast_play(State(st): State<AppState>, user: AuthUser, Json(req): Json<CastPlayReq>) -> AppResult<Json<JsonValue>> {
+    require_cast_allowed(&st, &user)?;
     // 先做占用校验（别人正在推送 → 409，不等转码）；真正的占用判定在 push_cast 的互斥锁里再做一次，防并发抢推。
     // dryRun 只准备拉流地址与转码缓存、不碰音箱，不受占用限制。
     if !req.dry_run {
@@ -2172,17 +2244,20 @@ async fn cast_play(State(st): State<AppState>, user: AuthUser, Json(req): Json<C
 }
 
 async fn cast_pause(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    require_cast_allowed(&st, &user)?;
     let s = xiaomi::pause_cast(&st, &user.user_id, user.is_admin).await.map_err(cast_ctrl_err)?;
     Ok(ok(json!({ "status": s })))
 }
 
 async fn cast_resume(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    require_cast_allowed(&st, &user)?;
     let s = xiaomi::resume_cast(&st, &user.user_id, user.is_admin).await.map_err(cast_ctrl_err)?;
     Ok(ok(json!({ "status": s })))
 }
 
 /// 停止播放并释放占用：占用者本人 = 取消推送；管理员 = 强制结束别人的占用
 async fn cast_stop(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    require_cast_allowed(&st, &user)?;
     let s = xiaomi::stop_cast(&st, &user.user_id, user.is_admin).await.map_err(cast_ctrl_err)?;
     Ok(ok(json!({ "status": s })))
 }
@@ -2193,6 +2268,7 @@ struct CastVolumeReq {
 }
 
 async fn cast_volume(State(st): State<AppState>, user: AuthUser, Json(req): Json<CastVolumeReq>) -> AppResult<Json<JsonValue>> {
+    require_cast_allowed(&st, &user)?;
     let v = xiaomi::set_volume_cast(&st, req.volume, &user.user_id, user.is_admin).await.map_err(cast_ctrl_err)?;
     Ok(ok(json!({ "volume": v })))
 }

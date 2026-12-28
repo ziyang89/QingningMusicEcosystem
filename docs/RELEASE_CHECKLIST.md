@@ -206,3 +206,16 @@
 | versions.json | `windows` 更新为 1.0.3 / 10003 / sha256 `34c77514…7661` / 5,156,864；其余条目不变 |
 | Release | `v2026.12.27-5`（Latest）「青柠音乐 · Windows 1.0.3（2026-12-27 · 任务栏控件与精简模式封面修复）」；附件 8 个（5 APK 2.0.5 + MSI 1.0.3 + fpk 1.0.6 + `versions.json`）；公网 latest 链接 200，远程清单 windows 1.0.3 / 10003 / sha256 正确 |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 MSI 1.0.3 与 `versions.json`，sha256 一致；旧版 MSI 1.0.2 移入「旧版归档」 |
+
+## 15. TV 兼容版 2.0.6 修复发布记录（2026-12-28）
+
+| 项 | 结果 |
+| --- | --- |
+| 变更 | 用户反馈 TV 兼容版扫码提示「不是青柠音乐的二维码」：连接页仍用旧的局域网扫码 `QrLoginServer`（二维码为 `http://<电视IP>:<端口>/<token>` 网页），手机端只认服务端统一扫码 `qingning://login?code=<32 位代码>`。修复为 TV 正式版一致的服务端统一扫码（`POST /api/v1/auth/qr` kind=tv + `QrLoginFlow` 轮询 + token 接管会话），删除 `QrLoginServer.kt`；版本 2.0.6（versionCode tvLegacy 46） |
+| 提交 | `4916800`（TV 兼容版 2.0.6：扫码登录改为服务端统一扫码，移除旧局域网扫码） |
+| APK | `QingNingMusic-TV-2.0.6-legacy-release.apk`，16,493,837 字节，versionCode 46 / versionName 2.0.6，sha256 `e63334f7bdbcbae575a9368a24a288675d1c12c9f43d62c92c49402a3f6f5595` |
+| 验证 | Android 6.0 TV 模拟器（tv6，1920×1080）装 2.0.6 连真实 NAS `192.168.5.6:58300`：连接页显示新文案与二维码，logcat `qr login code=4c69bd9e… base=http://192.168.5.6:58300 kind=tv`；服务端 `POST /api/v1/auth/qr` 返回 `qr=qingning://login?code=<32hex>` 与手机端解析一致 |
+| 其余组件 | 服务端 1.0.6 / Android 其余四端 2.0.5 / Windows 1.0.3 与 `v2026.12.27-5` 相同，附件沿用 |
+| versions.json | `tvLegacy` 更新为 2.0.6 / 46 / sha256 `e63334f7…f5595` / 16,493,837，asset `QingNingMusic-TV-2.0.6-legacy-release.apk`；其余条目不变 |
+| Release | `v2026.12.28`（Latest）「青柠音乐 · TV 兼容版 2.0.6（2026-12-28 · 扫码登录修复）」；附件 8 个（5 APK 含 TV 兼容版 2.0.6 + MSI 1.0.3 + fpk 1.0.6 + `versions.json`）；公网 latest 链接 200，远程清单 tvLegacy 2.0.6 / 46 / `e63334f7…` |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 `QingNingMusic-TV-2.0.6-legacy-release.apk` 与 `versions.json`，sha256 一致；旧版 `QingNingMusic-TV-2.0.5-legacy-release.apk` 移入「旧版归档」 |

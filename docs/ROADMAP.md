@@ -1,6 +1,6 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-28 · 当前版本：服务端 **1.0.6** / Windows **1.0.3** / Android 五端 **2.0.5**（TV 兼容版 2.0.6 待发布）（最新 Release `v2026.12.27-5`）
+> 更新：2026-12-28 · 当前版本：服务端 **1.0.6** / Windows **1.0.3** / Android 五端 **2.0.5** / TV 兼容版 **2.0.6**（最新 Release `v2026.12.28`）
 > 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态（服务端 + Web + Windows + Android 手机 / 平板 / TV / TV 兼容版 / 车机）。
 > 状态：M0–M6 全部完成（1.0.0 已于 2026-12-25 发布），后续进入 **M7 持续迭代**。
 
@@ -332,10 +332,11 @@
   - 任务栏悬停预览播放控件（上一首 / 播放暂停 / 下一首）时有时无：`taskbar.rs` 在窗口 setup 阶段立即调用 `ITaskbarList3::ThumbBarAddButtons`，且窗口子类只处理了资源管理器重启广播 `TaskbarCreated`，没有处理任务栏按钮创建消息 `TaskbarButtonCreated`。按钮添加过早会失效，能否出现取决于任务栏按钮创建时机（开机自启 `--autostart` 先隐藏启动、稍后从托盘显示等场景易缺失）。修复：注册 `TaskbarButtonCreated`，收到后（首次显示 / 从托盘重新显示 / 资源管理器重启）再 `ThumbBarAddButtons`；`TaskbarCreated` 仅重置 `ADDED` 状态，初始化阶段保留一次兜底尝试。
   - 精简模式迷你条封面显示不全：`renderMiniBar` 直接把 `applyCover(art, t, 240)` 画在 40×40 的 `#miniArt`（`.minibar__art`）上，有真实封面时 `<img>` 没有 `.cv` 尺寸约束按原图居中溢出被裁切；生成式占位封面也因 `.minibar__art` 非定位容器导致 `.cv-initial` 错位。修复：在 `#miniArt` 内维护 `.cv` 子容器再对其 `applyCover`。
   - 验证：`cargo test` 6 项通过；真机启动新构建 exe，播放《Smoking on my Ex Pack》进入精简模式封面按 40×40 圆角完整显示，迷你条点下一首切《蒲公英的约定》封面正常更新；悬停任务栏图标预览显示歌曲封面 + 上一首 / 暂停 / 下一首三个按钮。产物 `dist/QingNingMusic-Windows-1.0.3-x64.msi`（5,156,864B，sha256 `34c7751411bf525a2cfc2a4ab61ef2a323f2899faa6cb3e06e59925f257f7661`），`msiexec /a` 解包 exe FileVersion/ProductVersion 1.0.3、哈希 `fb8fdfae…5511a` 与构建产物一致；WiX 重链桌面快捷方式条件已改 `1`。已提交推送 `f4976c2`；Release `v2026.12.27-5`（Latest，8 附件，含 5 APK 2.0.5 + MSI 1.0.3 + fpk 1.0.6 + versions.json，windows 条目 1.0.3 / 10003）；NAS 同步 MSI 1.0.3 与 versions.json 哈希一致，旧版 1.0.2 MSI 移入「旧版归档」。
-- **2026-12-28 TV 兼容版 2.0.6（未发布，本地已构建并在 Android 6.0 TV 模拟器验证）**：
+- **2026-12-28 TV 兼容版 2.0.6（已发布，Release `v2026.12.28`）**：
   - 问题：用户反馈 TV 兼容版扫码提示「不是青柠音乐的二维码」。原因：`tv-app-legacy` 连接页仍沿用旧的局域网扫码方案（`QrLoginServer` 起本地 HTTP 服务，二维码内容为 `http://<电视IP>:<随机端口>/<token>` 手机网页登录页），而手机端扫码只接受服务端统一扫码登录的 `qingning://login?code=<32 位登录码>`（`QrLoginCode.parse`）。
   - 修复：`ConnectScreen` 对齐 TV 正式版的服务端统一扫码登录（上次保存地址 + 局域网 UDP 发现候选服务端 → `POST /api/v1/auth/qr`（kind=tv）→ `QrLoginFlow` 轮询 → 手机「我的 → 扫一扫」确认后服务端签发会话 token）；`FnMusicApi.loginWithToken` / `LibraryRepository.connectWithToken` / `TvViewModel.connectWithToken` 用 token 接管会话（密码不经过电视）；删除旧 `QrLoginServer.kt`；版本 2.0.6（versionCode tvLegacy 46）。
   - 验证：Android 6.0 TV 模拟器（tv6，1920×1080）装 2.0.6 APK 连真实 NAS `192.168.5.6:58300`：连接页显示新文案与二维码，logcat `qr login code=4c69bd9e… base=http://192.168.5.6:58300 kind=tv`，界面「等待手机扫码…」；服务端 `POST /api/v1/auth/qr` 返回 `qr=qingning://login?code=<32hex>` 与手机端解析规则一致。APK `app-release.apk` 16,493,837B sha256 `e63334f7bdbcbae575a9368a24a288675d1c12c9f43d62c92c49402a3f6f5595`（aapt versionCode 46 / versionName 2.0.6）。
+  - 发布：提交 `4916800`；Release `v2026.12.28`（Latest，8 附件：5 APK 含 `QingNingMusic-TV-2.0.6-legacy-release.apk` 2.0.6 + MSI 1.0.3 + fpk 1.0.6 + versions.json）；`versions.json` tvLegacy 更新为 2.0.6 / versionCode 46 / sha256 `e63334f7…f5595` / 16,493,837；NAS `//192.168.5.6/软件/青柠音乐/` 已同步新 APK 与 versions.json（全部 sha256 与本地一致），旧版 `QingNingMusic-TV-2.0.5-legacy-release.apk` 移入「旧版归档」；公网 latest 链接 200，远程 versions.json tvLegacy 2.0.6 / 46 / `e63334f7…`。
 - 体验优化与 bug 修复：按用户反馈滚动进 backlog；各端大库性能、歌词 / 封面补全、小爱流转稳定性。
 - **M7 Backlog 决策（2026-12-27）**：
   - ❌ **不做**：Windows 英文版 MSI —— 明确只服务中文社区。

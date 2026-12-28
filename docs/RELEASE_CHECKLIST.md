@@ -219,3 +219,16 @@
 | versions.json | `tvLegacy` 更新为 2.0.6 / 46 / sha256 `e63334f7…f5595` / 16,493,837，asset `QingNingMusic-TV-2.0.6-legacy-release.apk`；其余条目不变 |
 | Release | `v2026.12.28`（Latest）「青柠音乐 · TV 兼容版 2.0.6（2026-12-28 · 扫码登录修复）」；附件 8 个（5 APK 含 TV 兼容版 2.0.6 + MSI 1.0.3 + fpk 1.0.6 + `versions.json`）；公网 latest 链接 200，远程清单 tvLegacy 2.0.6 / 46 / `e63334f7…` |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 `QingNingMusic-TV-2.0.6-legacy-release.apk` 与 `versions.json`，sha256 一致；旧版 `QingNingMusic-TV-2.0.5-legacy-release.apk` 移入「旧版归档」 |
+
+## 16. 服务端 1.0.7 / 手机·平板 2.0.6 / Windows 1.0.4 发布记录（2026-12-28）
+
+| 项 | 结果 |
+| --- | --- |
+| 变更 | ① **歌词修复**：同目录同名 `.lrc` 无 `[mm:ss]` 时间轴或内容无效时不再当作本地歌词返回，改为在线匹配并忽略旧 `lyric_done` 重试一次（`online_meta.source = local-bad` 防重复）——修复《最长的电影》取不到歌词；② **账号级「流转到小爱音箱」开关**：`users.cast_enabled`（迁移 v6），账号管理每行新增开关（最高权限管理员恒允许不可关、管理员不能改自己）；关闭时自动停流释放音箱占用；未开启账号 `cast_*` 接口 403，Web / 手机 / 平板 / Windows 隐藏流转入口并在流转中自动退出接回本机 |
+| 提交 | `0d75fa5`（服务端 1.0.7 / 手机·平板 2.0.6 / Windows 1.0.4：无效本地歌词在线重试 + 账号级小爱流转开关） |
+| 产物 | `QingNingMusic_1.0.7_x86.fpk` 7,480,267B sha256 `1d323728ab4f02f9bbbc2b855d6f183e7138445f0fce4f892d1bafc4d6e3f3bc`；`QingNingMusic-Phone-2.0.6-release.apk` 17,604,730B sha256 `6f78032153427d23240df68ea8706dbd3272cbc0d11f6ba68b23d247c0c90443`（versionCode 24）；`QingNingMusic-HD-2.0.6-release.apk` 16,140,457B sha256 `482f71241c2f842af354f35d0a9ead8c4dc7c66fca1efa8b674fd231a9ad5795`（versionCode 20）；`QingNingMusic-Windows-1.0.4-x64.msi` 5,156,864B sha256 `5523051a40135f197b602235186393a7674d79a09c1ca46f2fd5923d58a22f33` |
+| 验证 | `cargo test` 42+1 通过；`scripts/accounts_test.py` PASS 71 / FAIL 0（新增 18 项断言）；歌词端到端（临时曲库同名无效 `.lrc`）`/api/v1/lyrics/{id}` 返回 `source: qq` 945 字并二次命中缓存、`online_meta` 写回 `source=qq / matched_id=003ZrdgZ0UnjDl`；Web puppeteer 实测开关与入口隐藏；真机 dev 实例（0.0.0.0:58300 + mock 小米云 59080 + 普通账号 bob）：手机 fe1de91a（2.0.6）、平板 fa705e3e（2.0.6）、Windows 1.0.4 dev exe 允许显示 / 关闭后隐藏 / 重开恢复 / 流转中关闭自动退出接回本机（Windows 提示「当前账号未开启小爱流转，已切回本机播放」） |
+| 其余组件 | Android TV 2.0.5 / TV 兼容版 2.0.6 / 车机 2.0.5 与 `v2026.12.28` 相同，附件沿用 |
+| versions.json | `phone` 2.0.6 / 24 / `QingNingMusic-Phone-2.0.6-release.apk` / sha256 `6f780321…0443` / 17,604,730；`hd` 2.0.6 / 20 / `QingNingMusic-HD-2.0.6-release.apk` / sha256 `482f7124…5795` / 16,140,457；`windows` 1.0.4 / 10004 / `QingNingMusic-Windows-1.0.4-x64.msi` / sha256 `5523051a…2f33` / 5,156,864；`server` 1.0.7 / `QingNingMusic_1.0.7_x86.fpk` / 7,480,267；其余条目不变 |
+| Release | `v2026.12.28-2`（Latest）「青柠音乐 · 服务端 1.0.7 / 手机·平板 2.0.6 / Windows 1.0.4（2026-12-28 · 歌词修复与小爱流转开关）」；附件 8 个（5 APK 含 Phone 2.0.6 / HD 2.0.6 + MSI 1.0.4 + fpk 1.0.7 + `versions.json`）；公网 latest 链接全部 200，远程 `versions.json` phone 2.0.6 / 24、hd 2.0.6 / 20、windows 1.0.4 / 10004、server 1.0.7，远程 MSI / Phone sha256 与本地一致 |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 `QingNingMusic_1.0.7_x86.fpk`、`QingNingMusic-Windows-1.0.4-x64.msi`、`QingNingMusic-Phone-2.0.6-release.apk`、`QingNingMusic-HD-2.0.6-release.apk`、`versions.json`，sha256 全部一致；旧版 fpk 1.0.6 / MSI 1.0.3 / Phone 2.0.5 / HD 2.0.5 移入「旧版归档」 |

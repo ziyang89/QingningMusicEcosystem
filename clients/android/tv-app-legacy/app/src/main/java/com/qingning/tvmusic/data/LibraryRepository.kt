@@ -113,6 +113,38 @@ object LibraryRepository {
         username = user
     }
 
+    /**
+     * 扫码登录（服务端统一扫码登录）：手机端在「我的 → 扫一扫」确认后，服务端给电视签发一次性会话 token；
+     * 这里用它与 [connect] 相同的收尾接管会话（账号名来自轮询返回的 user；密码不经过电视）。
+     */
+    suspend fun connectWithToken(hostInput: String, token: String, user: String) {
+        val h = FnMusicApi.normalizeHost(hostInput)
+        require(h.isNotBlank()) { "请填写服务器地址" }
+        require(com.qingning.eco.client.QnBackend.probeHealth(h)) {
+            "未找到青柠音乐服务端（请检查地址与端口，默认 58300）"
+        }
+        api.backend.router.setStore(endpointStore ?: AndroidEndpointStore(appContext ?: error("LibraryRepository.init must run first")))
+        api.configure(h, null)
+        val t = api.loginWithToken(h, token)
+        val backend = api.backend
+        sessionStore?.save(
+            SessionRecord(
+                host = backend.host,
+                username = user,
+                token = t,
+                serverId = backend.serverId,
+                serverName = backend.serverName,
+                endpoints = backend.endpoints,
+                currentUrl = backend.host,
+            )
+        )
+        sessionStore?.load()?.let { saved ->
+            endpointStore?.save(saved.serverId, backend.router.cachedEndpoints())
+        }
+        host = backend.host
+        username = user
+    }
+
     suspend fun loadTracks(page: Int = 1, size: Int = 500): List<Track> = api.tracks(page, size)
 
     suspend fun loadLyric(trackGuid: String): String? = runCatching { api.lyric(trackGuid) }.getOrNull()

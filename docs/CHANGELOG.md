@@ -108,6 +108,7 @@
 
 | 版本 | 端 | 变更 |
 | --- | --- | --- |
+| 2.0.6 | TV 兼容版 | **修复扫码登录提示「不是青柠音乐的二维码」**：此前连接页仍用旧方案（电视起本地 HTTP 小服务，二维码是 `http://<电视IP>:<端口>/<token>` 网页链接），手机端只认服务端统一扫码登录的 `qingning://login?code=<32 位登录码>`；现迁移到与 TV 正式版一致的服务端统一扫码登录（`POST /api/v1/auth/qr` → `QrLoginFlow` 轮询 → 手机「我的 → 扫一扫」确认后服务端签发会话 token 直接登录，`connectWithToken`），删除旧 `QrLoginServer`；服务器地址自动取上次保存地址 + 局域网 UDP 发现，手动输入保留；versionCode tvLegacy 46 |
 | 1.0.3 | Windows | **任务栏缩略图播放控件不再时有时无**：此前在窗口初始化时立即调用 `ThumbBarAddButtons`，且监听的是资源管理器重启广播 `TaskbarCreated` 而非任务栏按钮创建消息 `TaskbarButtonCreated`，按钮能否挂上取决于任务栏按钮创建的时机（开机自启隐藏启动、稍后从托盘显示等场景容易缺失）；现改为收到 `TaskbarButtonCreated` 时添加 / 重建按钮（`TaskbarCreated` 仅重置状态）并保留初始化兜底；**修复精简模式封面显示不全**：迷你条封面改为画在 `.cv` 容器内（此前直接把 `<img>` 塞进 40×40 的 `#miniArt`，图片按原图尺寸居中溢出被裁切，生成式占位封面也因缺少定位容器错位） |
 | 2.0.5 | Android 各端（手机 / 平板 / TV / TV 兼容版 / 车机） | **歌词长行换行**：`ScrollingLyric` 按可用宽度预量每行，英文等超长歌词自动换行（全屏歌词页最多 4 行、播放页 2–3 行、车机 2 行；超出仍省略），行高自适应、按像素定位滚动，不再单行截断；车机驾驶态单行槽位随换行数平滑增高；**歌词 / 封面统一由服务端提供**：移除五端 `OnlineAssets` 直连 QQ 音乐 / 网易云的搜索、歌词与封面下载逻辑，歌词走 `/api/v1/lyrics/{id}`（本地 `.lrc` → 服务端缓存 → 服务端在线补全），缺封面曲目请求 `POST /api/v1/tracks/{id}/enrich` 由服务端匹配并缓存后下载封面（`qn-client` 新增 `enrichTrack`）；本地歌词 / 封面缓存与离线显示保留；versionCode phone 23 / pad 19 / tv 48 / tvLegacy 45 / car 53 |
 | 1.0.2 | Windows | **歌词 / 封面统一由服务端提供**：`lyric_get` 移除 lrclib.net 直连兜底，只取 `/api/v1/lyrics/{id}`；新增 `enrich_track` 命令，播放缺封面曲目时请服务端补全并刷新封面；桌面歌词条单行放不下时改为两行居中（字号 20–24px，两行仍超出才省略） |

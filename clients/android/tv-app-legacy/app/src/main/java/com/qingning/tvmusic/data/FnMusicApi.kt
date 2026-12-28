@@ -47,6 +47,14 @@ class FnMusicApi {
         return token
     }
 
+    /** 扫码登录：用服务端签发的一次性会话 token 接管会话（密码不经过电视） */
+    suspend fun loginWithToken(base: String, token: String): String {
+        backend.connectWithLoginToken(base, token)
+        host = backend.host
+        Auth.configure(host, token)
+        return token
+    }
+
     suspend fun tracks(page: Int = 1, size: Int = 500): List<Track> =
         backend.tracks(page, size).map { track ->
             Track(

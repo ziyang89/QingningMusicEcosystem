@@ -908,6 +908,26 @@ class TvViewModel : ViewModel() {
         }
     }
 
+    /** 扫码登录（服务端统一扫码登录）：手机上确认后，用服务端签发的一次性会话 token 登录（密码不经过电视） */
+    fun connectWithToken(context: Context, host: String, token: String, user: String) {
+        link = LinkState.Connecting
+        prepare(context)
+        viewModelScope.launch {
+            try {
+                LibraryRepository.connectWithToken(host, token, user)
+                link = LinkState.Online(LibraryRepository.host, LibraryRepository.username)
+                restoreStarted = true
+                val first = LibraryRepository.loadTracks(1)
+                if (first.isNotEmpty()) tracks = first
+                finishLoadingLibrary(first)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                link = LinkState.Failed(e.message ?: "扫码登录失败")
+            }
+        }
+    }
+
     /**
      * 启动时静默续连（AppRoot 每次进入都会调）。
      *

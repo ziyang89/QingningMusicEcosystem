@@ -113,10 +113,10 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/v1/stream/{id}` | 原始音频流。支持 `Range: bytes=start-end`（206）、`bytes=start-`、`bytes=-suffix`、越界 416；`Accept-Ranges: bytes`；`Content-Type` 按扩展名 |
-| GET | `/api/v1/transcode/{id}` | 服务端转码，`codec=mp3`（32–320，默认 320）\| `flac` \| `aac`（默认 256）\| `opus`（默认 128），可选 `bitrate`、`start`（秒）。progressive 流，`Accept-Ranges: none`；未启用返回 501（`50100`） |
+| GET | `/api/v1/stream/{id}` | 原始音频流。支持 `Range: bytes=start-end`（206）、`bytes=start-`、`bytes=-suffix`、越界 416；`Accept-Ranges: bytes`；`Content-Type` 按扩展名。读取前校验实际文件位于当前音乐目录内（越界 / 符号链接逃逸返回 404） |
+| GET | `/api/v1/transcode/{id}` | 服务端转码，`codec=mp3`（32–320，默认 320）\| `flac` \| `aac`（默认 256）\| `opus`（默认 128），可选 `bitrate`、`start`（秒）。progressive 流，`Accept-Ranges: none`；未启用返回 501（`50100`）。同样校验源文件位于当前音乐目录内 |
 | GET | `/api/v1/cover/{coverId}` | `size` 省略/0 = 原图；`size>=64` 返回懒生成的 JPEG 缩略图（≤1600）；`Cache-Control: immutable`。`coverId` 为 16 位十六进制内容哈希 |
-| GET | `/api/v1/lyrics/{id}` | `{ content, source }`：`source` = `local`（同目录同名 `.lrc`）\| `qq` \| `netease`（在线获取并缓存到 `data_dir/lyrics/<trackId>.lrc`）\| `""`（没有）。本地 `.lrc` 最优先；其次在线缓存；开启在线补全且这首歌还没尝试过时，实时按「歌名 + 歌手」匹配 QQ 音乐 / 网易云公开接口抓取 |
+| GET | `/api/v1/lyrics/{id}` | `{ content, source }`：`source` = `local`（同目录同名 `.lrc`）\| `qq` \| `netease`（在线获取并缓存到 `data_dir/lyrics/<trackId>.lrc`）\| `""`（没有）。本地 `.lrc` 最优先（仅读取与曲目同目录的真实文件，符号链接忽略；越界曲目按无本地歌词处理）；其次在线缓存；开启在线补全且这首歌还没尝试过时，实时按「歌名 + 歌手」匹配 QQ 音乐 / 网易云公开接口抓取 |
 | POST | `/api/v1/tracks/{id}/enrich` | 登录 | 单曲按需补全（封面 + 歌词）：缺封面 / 歌词时由服务端联网匹配并写入曲库 / 缓存，返回 `{ coverAdded, lyricAdded, coverId, coverUri, hasLyric }`（已确认没有的不会重复请求；1.0.6 起同一曲目的并发补全串行处理，后到请求等待完成后返回最新状态）。客户端歌词 / 封面统一走服务端接口，不直连外部来源 |
 
 ## 4. 收藏 / 历史
@@ -171,7 +171,7 @@
 | POST | `/api/v1/library/scan/cancel` | 管理员 | 请求停止正在进行的扫描（扫描线程在下一个检查点中止，状态变 `cancelled`）→ `{ cancelled, status }` |
 | GET | `/api/v1/library/status` | 登录 | `ScanStatus`：`state`(idle/scanning/done/failed/cancelled)、`startedAt`、`finishedAt`、`roots`、`totalFound`（遍历阶段实时增长）、`toParse`（本轮待解析数）、`processed`（解析阶段实时增长）、`stage`（walk/parse/write，结束后为空）、`current`（当前处理文件名）、`added`、`updated`、`moved`、`skipped`、`missing`、`errors`、`message` |
 | GET | `/api/v1/library/dirs` | 登录 | 当前生效的音乐目录 → `{ dirs: [{ path, exists }] }`（初始目录 + 设置页添加 − 设置页移除） |
-| POST | `/api/v1/library/dirs` | 管理员 | body `{ path }`；校验绝对路径 / 存在 / 可读 / 不重复，写入 `data_dir/settings.json` 后立即生效并自动重扫（无需重启）→ `{ dirs: string[], scanStarted }` |
+| POST | `/api/v1/library/dirs` | 管理员 | body `{ path }`；校验绝对路径 / 存在 / 可读 / 不重复，并做统一路径安全校验（`canonicalize` 解析 `..` 与符号链接后按目录边界判断：飞牛环境仅允许 `TRIM_DATA_ACCESSIBLE_PATHS` 平台授权存储目录及其子目录；其他部署拒绝系统目录 `/etc`、`/tmp`、`/proc`、`/var/log` 等与根目录；违规返回 400）；写入 `data_dir/settings.json` 后立即生效并自动重扫（无需重启）→ `{ dirs: string[], scanStarted }` |
 | POST | `/api/v1/library/dirs/remove` | 管理员 | body `{ path }`；把目录移出曲库（初始目录记入 disabled），其下曲目标记 missing（不删收藏/历史），自动重扫 → `{ dirs: string[], scanStarted }` |
 | GET | `/api/v1/library/enrich/status` | 登录 | 歌词/封面在线补全状态 → `{ enabled, state(idle/running/done/failed/cancelled), total, done, covers, lyrics, avatars, current, startedAt, finishedAt, message }`（用户主动取消 → `cancelled`）（`avatars` = 自动获取到的艺术家头像数） |
 | POST | `/api/v1/library/enrich/start` | 管理员 | 启动后台在线补全（未开启 / 正在运行 / 曲库为空时 `started=false`）→ `{ started, status, enabled }` |
@@ -204,7 +204,7 @@
 | POST | `/api/v1/cast/resume` | 登录（仅占用者/管理员） | 继续播放最近流转的曲目 → `{ status }`。正常暂停发 `player_play_operation("play")` 并**隔 1.1 秒再探测一次位置是否前进**（`p2 > p1` 或超过 `pausedMs` 才算真的继续；不回报位置的型号只信状态）；`halted`（已停流）、play 未生效、或状态报播放但位置冻结（软暂停后忽略 play）时：先停旧流，再按暂停位置重推 `…?from=<pausedMs>` 的续播片段并记 `offsetMs`；恢复后把 `startedAt` 重设为「现在 - 恢复位置」，避免长暂停后误判播完；刚重推时若探测到旧流残留的绝对位置会按经过时间估算 |
 | POST | `/api/v1/cast/stop` | 登录（仅占用者/管理员） | 停止（`pause` + `stop` 连发两轮，兼容部分型号）、清空最近流转并**释放占用** → `{ status }`；占用者调用 = 取消推送，管理员调用 = 强制结束他人占用；被他人占用且非管理员 → 403 |
 | POST | `/api/v1/cast/volume` | 登录（仅占用者/管理员） | body `{ volume: 0-100 }` → `{ volume }`（返回请求值；真机实际会落到该型号下限，可看 live 回报或 `volumeFloor`）；被他人占用 → 403 |
-| GET | `/api/v1/cast/audio/{token}` | 公开（token 即凭证） | 音箱拉流地址：随机 64 位十六进制令牌（12h 有效），返回音频字节流，支持 `Range`；直通读原文件，转码读 `cast_cache` 缓存（缓存丢失时按需补转）。带 `?from=<毫秒>` 时返回从该偏移起的续播片段（mp3/flac 流拷贝；m4a 等转 MP3 192k；无损源转 FLAC），缓存在 `cast_cache/resume_*` |
+| GET | `/api/v1/cast/audio/{token}` | 公开（token 即凭证） | 音箱拉流地址：随机 64 位十六进制令牌（12h 有效），返回音频字节流，支持 `Range`；直通读原文件，转码读 `cast_cache` 缓存（缓存丢失时按需补转）；服务端校验文件位于当前音乐目录或 `cast_cache` 内。带 `?from=<毫秒>` 时返回从该偏移起的续播片段（mp3/flac 流拷贝；m4a 等转 MP3 192k；无损源转 FLAC），缓存在 `cast_cache/resume_*` |
 
 **小爱音箱占用锁（0.2.4 起）**：同一时间只允许一个用户使用小爱音箱。`/cast/play` 成功后调用者成为占用者；占用期间其他登录用户的推送返回 409、控制接口返回 403，`/cast/status` 的 `castLock` 给出占用者昵称与 `mine / canForce`。占用者页面在流转模式下约每秒轮询 `/cast/live`（即心跳）；释放条件：占用者调用 `/cast/stop` 取消、退出登录、管理员强制结束（管理员调用 `/cast/stop`）、占用者账号被删除，或心跳超过 90 秒未更新且当前曲预计结束 + 60 秒宽限已过；此外其他用户尝试推送时若发现占用者心跳已过期，会实时探测音箱，确认已不在播放/暂停我们的流则自动回收占用。
 

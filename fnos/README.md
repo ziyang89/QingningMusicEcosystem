@@ -9,13 +9,13 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `1.0.6`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `1.0.8`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
 | 桌面入口 | `app/ui/config`：`type: "url"` + `protocol: "http"` + `port: "58300"` + `url: "/"` —— 按官方文档「`url`：在浏览器标签页或外部 Web 视图中打开」，点桌面图标会在**新标签页**直接打开 `http://<NAS IP>:58300/`（不用 `iframe`：fnOS 桌面多为 HTTPS，内嵌 http 端口会被浏览器拦或走网关前缀导致资源 404）；`allUsers: true`（应用自带登录） |
 | 数据目录 | `config/resource` 声明 data-share `qingningmusic`（`TRIM_DATA_SHARE_PATHS`，实测为 `/vol1/@appshare/qingningmusic`），存 `qingning.db` 与封面缓存；不可写时依次回退 `${TRIM_PKGVAR}/data` → `${TRIM_PKGTMP}/data` |
-| 音乐目录 | ① 应用中心「青柠音乐 → 应用设置 → 可访问文件」授权，`cmd/main` 把 `TRIM_DATA_ACCESSIBLE_PATHS`（冒号分隔）转成逗号传给 `QN_MUSIC_DIRS`；② 网页「设置 → 曲库 → 添加文件夹」直接输入绝对路径（如 `/vol1/1000/音乐`）即可，**无需重启**，写入 `data_dir/settings.json` 后立即生效并自动重扫；也可逐项移除 |
+| 音乐目录 | ① 应用中心「青柠音乐 → 应用设置 → 可访问文件」授权，`cmd/main` 把 `TRIM_DATA_ACCESSIBLE_PATHS`（冒号分隔）转成逗号传给 `QN_MUSIC_DIRS`；② 网页「设置 → 曲库 → 添加文件夹」只能添加**已授权目录及其子目录**的绝对路径（如 `/vol1/1000/音乐`；1.0.8 起服务端统一校验：未授权目录、`/etc`、`/tmp`、`/proc`、`/var/log` 等系统目录、`../` 穿越与符号链接逃逸一律拒绝），**无需重启**，写入 `data_dir/settings.json` 后立即生效并自动重扫；也可逐项移除 |
 | 首次账号 | **首次安装引导**：首次打开网页（`http://<NAS IP>:58300`）进入两步引导 —— ① 设置管理员账号与密码（`admin` 可改；1.0.2 起不再内置默认密码 `qingning1234`）② 绑定小爱音箱（可选，可点「跳过，稍后设置」）。升级的老安装已有账号不受影响。如需预设账号密码（跳过引导第 1 步），可显式提供环境变量 `QN_ADMIN_USER` / `QN_ADMIN_PASSWORD`（只在首次初始化生效） |
 | 启动行为 | 拉起时带 `QN_SCAN_ON_START=true`（增量扫描）；ffmpeg 自动探测（`command -v ffmpeg`，找不到也不影响无损直放） |
 
@@ -79,6 +79,16 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 首次打开网页按引导设置管理员账号密码（小爱音箱可跳过），之后用该账号登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 1.0.8 更新记录（2026-12-29）
+
+- **安全修复（飞牛应用上架审核）**：音乐目录接口未限制可访问范围，管理员登录后可把 `/etc`、`/tmp`、`/proc`、`/var/log` 等系统目录添加为音乐扫描根并递归读取。现在服务端统一校验（新增 `fspolicy` 模块）：音乐目录只能位于飞牛应用设置「可访问文件」已授权的存储目录（`TRIM_DATA_ACCESSIBLE_PATHS`，`/vol…`）内；未授权目录、系统目录、根目录、`../` 穿越与符号链接逃逸一律 400 拒绝；`settings.json` 中被手改 / 遗留的非法目录启动时过滤；`/stream`、`/transcode`、流转推流与本地 `.lrc` 读取都校验实际文件位于当前音乐目录内；Web 设置页补充授权提示。
+- 构建产物：`dist/QingNingMusic_1.0.8_x86.fpk`（7,476,075 字节，sha256 `842aaef10dcae17ca46efd615651e3b87178a2c9a92a2d8c6ec6cf480bcc9c3f`）。
+
+### 1.0.7 更新记录（2026-12-28）
+
+- 修复本地同名 `.lrc` 为无效说明文字时被当作本地歌词、导致在线歌词被跳过的问题（只认带时间轴的有效歌词，无效时在线重试一次）。
+- 账号级「流转到小爱音箱」开关：账号管理每行新增开关（最高权限管理员恒允许不可关），关闭自动停流释放音箱占用；未开启账号的流转接口返回 403，各客户端隐藏流转入口并退出流转。
 
 ### 1.0.6 更新记录（2026-12-27）
 
@@ -422,7 +432,7 @@ M1 服务端补齐（P0，客户端接入前置）：
 
 ### 0.1.4 更新记录（2026-12-20）
 
-- 「设置 → 曲库」新增：**添加文件夹**（输入服务端绝对路径 + 回车/点按钮，校验路径存在、可读、不重复）与**逐项移除**（×），保存到 data-share 下的 `settings.json`，即时生效并自动重新扫描，不用重启应用；添加时若提示「应用没有权限读取这个目录」，仍需先在「可访问文件」里授权该目录或它的上级。
+- 「设置 → 曲库」新增：**添加文件夹**（输入服务端绝对路径 + 回车/点按钮，校验路径存在、可读、不重复；1.0.8 起仅允许添加「可访问文件」已授权目录及其子目录，系统目录 / 未授权路径会被拒绝）与**逐项移除**（×），保存到 data-share 下的 `settings.json`，即时生效并自动重新扫描，不用重启应用；添加时若提示「应用没有权限读取这个目录」或「不在已授权的存储目录内」，需先在「可访问文件」里授权该目录或它的上级。
 - 修复首页「继续聆听」卡片标题被裁切（flex 压缩 + 行高不足）。
 
 ### 0.1.2 更新记录（2026-12-20）

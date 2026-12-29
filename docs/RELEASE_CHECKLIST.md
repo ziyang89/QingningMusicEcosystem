@@ -245,3 +245,16 @@
 | versions.json | `phone` 2.0.7 / 25 / `QingNingMusic-Phone-2.0.7-release.apk` / sha256 `5809b161…a385` / 17,621,128；`hd` 2.0.7 / 21 / `QingNingMusic-HD-2.0.7-release.apk` / sha256 `e713339d…0ec1` / 16,140,475；其余条目不变 |
 | Release | `v2026.12.29`（Latest）「青柠音乐 · 手机·平板 2.0.7（2026-12-29 · 小爱流转媒体控件与后台续播修复）」；附件 8 个（Phone 2.0.7 / HD 2.0.7 + TV 2.0.5 / TV 兼容版 2.0.6 / Car 2.0.5 + MSI 1.0.4 + fpk 1.0.7 + `versions.json`）；公网 latest 链接全部 200，远程 `versions.json` phone 2.0.7 / 25、hd 2.0.7 / 21，远程 Phone / HD sha256 与本地一致 |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 `QingNingMusic-Phone-2.0.7-release.apk`、`QingNingMusic-HD-2.0.7-release.apk`、`versions.json`（sha256 全部一致）；旧版 Phone 2.0.6 / HD 2.0.6 移入「旧版归档」 |
+
+## 18. 服务端 1.0.8 飞牛上架审核安全修复发布记录（2026-12-29）
+
+| 项 | 结果 |
+| --- | --- |
+| 变更 | 飞牛应用上架审核不通过：音乐目录接口未限制可访问范围，可把 `/etc`、`/tmp`、`/proc`、`/var/log` 等系统目录添加为音乐扫描根并递归读取。修复：新增 `fspolicy`，音乐目录配置与文件读取统一在服务端校验——先 `canonicalize`（解析 `..` 与符号链接）再按目录边界判断；飞牛环境仅允许 `TRIM_DATA_ACCESSIBLE_PATHS`（应用设置「可访问文件」授权）存储目录（`/vol…`）及其子目录，未授权目录 / 系统目录 / 根目录 / 穿越 / 符号链接逃逸一律 400；非飞牛部署拒绝系统目录与根目录；`resolve_dirs` 对初始目录（飞牛）与 `settings.json` extra 同策略过滤；`/stream`、`/transcode`、流转推流与转码、本地 `.lrc` 读取校验文件位于音乐目录（或 `cast_cache`）内；目录封面与 `.lrc` 不跟随符号链接；Web 曲库说明补授权提示 |
+| 提交 | `84cd1f3`（服务端 1.0.8（飞牛上架审核安全修复）：音乐目录与文件读取统一限制在平台授权存储目录内） |
+| 产物 | `QingNingMusic_1.0.8_x86.fpk` 7,476,075B sha256 `842aaef10dcae17ca46efd615651e3b87178a2c9a92a2d8c6ec6cf480bcc9c3f`（开发者证书签名，含 `fspolicy` + Web 提示） |
+| 验证 | `cargo test` 46+1（`fspolicy` 新增 4 项）；`accounts_test.py` 71/0；`smoke_test.py` 71/0；端到端 `_verify/fspolicy_e2e.py` 20/0（普通模式拒绝 `C://Windows`/`System32`/`Program Files`/相对路径/不存在目录并允许正常目录与播放；飞牛模拟模式拒绝 `C://Windows`、未授权目录、`..` 穿越并允许授权子目录与播放/歌词；篡改 `settings.json` 非法 extra 重启过滤；未授权目录时为空且拒添加） |
+| 其余组件 | Android 手机/平板 2.0.7、Windows 1.0.4、TV 2.0.5、TV 兼容版 2.0.6、车机 2.0.5 与 `v2026.12.29` 相同，附件沿用 |
+| versions.json | `server` 1.0.8 / `QingNingMusic_1.0.8_x86.fpk` / 7,476,075；其余条目不变 |
+| Release | `v2026.12.29-2`（Latest）「青柠音乐 · 服务端 1.0.8（2026-12-29 · 飞牛上架审核安全修复：音乐目录限制在授权存储目录内）」；附件 8 个（fpk 1.0.8 + Phone 2.0.7 / HD 2.0.7 + TV 2.0.5 / TV 兼容版 2.0.6 / Car 2.0.5 + MSI 1.0.4 + `versions.json`）；公网 latest 链接全部 200，远程 versions.json server 1.0.8，远程 fpk sha256 与本地一致 |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 `QingNingMusic_1.0.8_x86.fpk` 与 `versions.json`（sha256 一致）；旧版 `QingNingMusic_1.0.7_x86.fpk` 移入「旧版归档」 |

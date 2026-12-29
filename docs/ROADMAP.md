@@ -1,6 +1,6 @@
 # 青柠音乐生态版 · 路线图与实施计划
 
-> 更新：2026-12-29 · 当前版本：服务端 **1.0.7** / Windows **1.0.4** / Android 手机·平板 **2.0.7**、TV 兼容版 **2.0.6**、TV·车机 **2.0.5**（最新 Release `v2026.12.29`）
+> 更新：2026-12-29 · 当前版本：服务端 **1.0.8** / Windows **1.0.4** / Android 手机·平板 **2.0.7**、TV 兼容版 **2.0.6**、TV·车机 **2.0.5**（最新 Release `v2026.12.29-2`）
 > 目标：把「青柠音乐生态版」从**服务端 + Web 端 + 小爱音箱流转**扩展成完整的多端音乐生态（服务端 + Web + Windows + Android 手机 / 平板 / TV / TV 兼容版 / 车机）。
 > 状态：M0–M6 全部完成（1.0.0 已于 2026-12-25 发布），后续进入 **M7 持续迭代**。
 
@@ -357,6 +357,11 @@
   - 改动：手机 `phone-app`、平板 `pad-app` 各新增 `playback/CastAwarePlayer.kt`，修改 `data/OnlineAssets.kt`、`playback/PlaybackBridge.kt`、`playback/PlaybackService.kt`、`ui/PhoneViewModel.kt` / `ui/HdViewModel.kt`；版本 2.0.7（versionCode phone 25 / pad 21）。
   - 真机验证（用户，Redmi Note 12 Turbo / Android 15，服务端 1.0.7，Xiaomi Sound Pro，音量 5）：流转时通知栏媒体卡片显示播放中 + 进度推进（state=PLAYING, speed=1.0）+ 当前流转曲目，服务 `isForeground=true (mediaPlayback)`；后台 + 熄屏（Dozing）播完自动推下一首（track ended → next index=1 年少有为，服务端 lastCast 同步切换）；媒体控件 暂停/播放/下一首 与会话、服务端状态一致；取消流转回本机正常；清空 `cover_cache` 后本机播放、切歌、流转均能显示封面（落盘后通知自动刷新）；手机端、平板端均验证通过，无崩溃。
   - 发布：提交 `93f62e0`；APK `QingNingMusic-Phone-2.0.7-release.apk` 17,621,128B sha256 `5809b161fdd69bdd44724aee01f1224f8ed2d92f670ef22cc7ae2b538876a385`（versionCode 25）、`QingNingMusic-HD-2.0.7-release.apk` 16,140,475B sha256 `e713339daf63c5640b24f9888f774d028d2f539465a3e87afc67e19704070ec1`（versionCode 21）；Release `v2026.12.29`（Latest，8 附件：Phone 2.0.7 / HD 2.0.7 + 沿用 TV 2.0.5 / TV 兼容版 2.0.6 / Car 2.0.5 + MSI 1.0.4 + fpk 1.0.7 + versions.json），公网附件全部 200、远程 Phone/HD sha256 与本地一致；NAS `//192.168.5.6/软件/青柠音乐/` 已同步 Phone 2.0.7 / HD 2.0.7 / versions.json（sha256 一致），旧版 Phone 2.0.6 / HD 2.0.6 移入「旧版归档」。
+- **2026-12-29 服务端 1.0.8（飞牛应用上架审核安全修复：音乐目录与文件读取限制在平台授权存储目录内，已发布 `v2026.12.29-2`）**：
+  - 审核问题：飞牛应用上架审核不通过——应用设置里的音乐目录接口未将可访问范围限制在平台授权的存储目录内，管理员登录后可将 `/etc`、`/tmp`、`/proc`、`/var/log` 等系统目录添加为音乐扫描根并实际递归扫描、读取其中的音频文件（越权访问宿主系统文件）。要求服务端统一校验并限制目录配置与文件读取路径在已授权的存储池目录内，拒绝系统路径后重新提交。
+  - 修复（新增 `server/src/fspolicy.rs`）：所有用户路径先 `canonicalize`（解析 `..` 与符号链接）再按完整目录边界判断；`add_music_dir`（`POST /api/v1/library/dirs`）在飞牛环境（检测 `TRIM_*` 环境变量 / 平台 socket）只允许 `TRIM_DATA_ACCESSIBLE_PATHS`（应用中心「应用设置 → 可访问文件」授权目录，`/vol…`）及其子目录，未授权目录 / 系统目录 / 根目录 / 穿越 / 符号链接逃逸一律 400，未授权任何目录时拒绝并提示去应用设置授权；非飞牛部署（Docker / 手动 / 开发）统一拒绝 `/etc`、`/proc`、`/sys`、`/dev`、`/tmp`、`/var/log` 等系统目录与根目录（Windows 拒 `SystemRoot` / `Program Files` / `ProgramData` / `LOCALAPPDATA`）。`resolve_dirs` 启动与重载时对初始目录（飞牛模式）与 `settings.json` 中 `extra` 同策略过滤（防手改配置 / 历史遗留）。文件读取统一校验：`/stream/{id}`、`/transcode/{id}`、流转 `/cast/audio/{token}`（`xiaomi::ensure_media_ready` / `audio_path`）、本地 `.lrc` 歌词读取（`local_lyric_ok_in_music` / `local_lyric_state_in_music`）都要求实际文件位于当前音乐目录（或 `data_dir/cast_cache`）内；目录封面与 `.lrc` 不跟随符号链接；Web 设置页曲库说明补充授权提示。
+  - 验证：`cargo test` 46+1（新增 `fspolicy` 4 项单测：目录边界、`/vol` 伪装路径、系统目录拒绝、飞牛授权根 / 未授权 / `..` 穿越 / 符号链接逃逸）；`accounts_test.py` 71/0、`smoke_test.py` 71/0；端到端 `_verify/fspolicy_e2e.py` 20/0：普通模式拒绝 `C://Windows`、`System32`、`Program Files`、相对路径、不存在目录，允许正常目录并正常播放 / 移除；飞牛模拟模式（`TRIM_APPDEST` / `TRIM_PKGVAR` + `TRIM_DATA_ACCESSIBLE_PATHS`）拒绝 `C://Windows` / 未授权目录 / `..` 穿越，允许授权目录子目录并正常播放 / 歌词；篡改 `settings.json` 写入非法 `extra` 重启后被过滤；未授权任何目录时 `/library/dirs` 为空且添加被拒。
+  - 发布：提交 `84cd1f3`；fpk `QingNingMusic_1.0.8_x86.fpk` 7,476,075B sha256 `842aaef10dcae17ca46efd615651e3b87178a2c9a92a2d8c6ec6cf480bcc9c3f`；Release `v2026.12.29-2`（Latest，8 附件：fpk 1.0.8 + Phone 2.0.7 / HD 2.0.7 + TV 2.0.5 / TV 兼容版 2.0.6 / Car 2.0.5 + MSI 1.0.4 + `versions.json`），公网附件全部 200、远程 versions.json `server 1.0.8`、远程 fpk sha256 一致；NAS `//192.168.5.6/软件/青柠音乐/` 已同步 fpk 1.0.8 与 versions.json（sha256 一致），旧 fpk 1.0.7 移入「旧版归档」。待用户用新 fpk 重新提交飞牛应用审核。
 - 体验优化与 bug 修复：按用户反馈滚动进 backlog；各端大库性能、歌词 / 封面补全、小爱流转稳定性。
 - **M7 Backlog 决策（2026-12-27）**：
   - ❌ **不做**：Windows 英文版 MSI —— 明确只服务中文社区。

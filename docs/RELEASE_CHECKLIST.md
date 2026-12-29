@@ -2,7 +2,7 @@
 
 > 本文件是 **1.0.0 发布执行单**（M6.4）。状态：**✅ 已于 2026-12-25 执行完毕**（Release `v2026.12.25-2`；执行结果见文末「发布记录」）。
 > 发版通用流程见 [`DEVELOPMENT.md §6`](DEVELOPMENT.md)；用户说明见 [`USER_GUIDE.md`](USER_GUIDE.md)。
-> 1.0.0 之后的各次发布记录见文末 §10–§13 及后续小节（最新已发布 **§23**：服务端 1.0.13 / Windows 1.0.8，Release `v2026.12.30`；§22 为上一版 1.0.12 发布与验收记录）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
+> 1.0.0 之后的各次发布记录见文末 §10–§13 及后续小节（最新已发布 **§24 回退版**：服务端 1.0.14 / Windows 1.0.9 / 手机·平板 2.1.1，代码整体回退至 `v2026.12.29-3`，Release `v2026.12.30-2`）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
 
 ## 1. 版本矩阵
 
@@ -330,3 +330,15 @@
 | versions.json | `windows` `versionCode:10008` / `1.0.8` / `dec43a1d…b0d1f` / 5,169,152；`server` `1.0.13` / `f742851d…ea3f` / 7,639,020；5 个 Android 条目不变。公网 latest `versions.json` sha256 `acb4c8f653549224b988bf28e59abe5e2c1c771a69a5dea95fa7a79e1c20a319` 与本地一致 |
 | 验证 | 发布前：服务端 `cargo test --offline` 54+1 全过；真实 L17A 音箱 E2E 两轮暂停 0.86~0.90s（`halted=false`）、恢复无 `?from=` 重推且进度连续增长；自适应方案真机首次自动跳过 `music` 学习 `music_type`（3.88s）写入 `playApiMap`、第二次快路径 0.31s；Windows 前端 Node 源码仿真 13/13；Windows Tauri `cargo check --offline` 通过。发布后：Release 附件 8 个、非 draft 非 prerelease、公网 `versions.json` sha256 一致（注：当前沙箱环境拦截 `msiexec /a` 解包与 COM 读取，MSI 校验基于 WiX candle/light exit 0 与 `main.wxs` `Version="1.0.8"`/`<Condition>1</Condition>`） |
 | NAS 同步 | `//192.168.5.6/软件/青柠音乐/` 已放入 fpk 1.0.13、MSI 1.0.8、`versions.json` 并逐一核对 sha256 一致（5 个 Android APK 原有 sha256 亦与 `versions.json` 全部一致）；旧 fpk 1.0.12 与 MSI 1.0.7 已移入「旧版归档」。NAS 上正在运行的服务端程序待用户在飞牛应用中心安装 1.0.13 升级（数据保留），Windows 用户安装 1.0.8 MSI 覆盖升级 |
+
+## 24. 回退版发布记录（2026-12-30 · 代码整体回退至 `v2026.12.29-3`）
+
+| 项 | 结果 |
+| --- | --- |
+| 背景 | 1.0.13 / Windows 1.0.8 修复桌面端流转暂停恢复后，手机端出现新问题，用户指令「直接回退 v2026.12.29-3 到这个版本，回退完打包提交发布同步」 |
+| 回退范围 | `git checkout v2026.12.29-3 -- server web clients fnos docs/API.md README.md`，并删除 `v2026.12.29-3` 后新增的 `CastQueueTest.kt`；核验 `git diff v2026.12.29-3 -- server web clients fnos` 除版本号与 manifest changelog 外**零差异**。撤销 1.0.10–1.0.13 全部代码改动（含托管队列 `/cast/queue`、`config_callback` 自动重启改动、手机断线防双播、自适应推流 `playApiMap`） |
+| 版本策略 | 版本号只增不减以便应用中心与自动更新覆盖升级：服务端 **1.0.14**（代码 1.0.9）、Windows **1.0.9** / 10009（代码 1.0.5）、手机 **2.1.1** / 29（代码 2.0.8 的 26）、平板 **2.1.1** / 25（代码 2.0.8 的 22）；TV 2.0.5 / TV 兼容版 2.0.6 / 车机 2.0.5 与 `v2026.12.29-3` 完全相同，沿用原包 |
+| 提交 / Release | 回退提交 `2fc22189848f400752c26be4ea237b1847e453e6`（tag `v2026.12.30-2` 指向它，已推送 `main`）；Release `v2026.12.30-2` 为 Latest（非 draft 非 prerelease，8 附件） |
+| 产物与 SHA-256 | fpk 1.0.14：7,489,759B `5b00ecb08691f5702ce8121dd1be7ac010d33fa01133ab0bef030a7e9a381ca9`（签名，`version = 1.0.14`）；MSI 1.0.9：5,156,864B `993516f35aea62575cf3e5de9cf940e752f4de5132e2c191522c9c7309298c16`（`Version="1.0.9"`、`Condition=1` 重链）；Phone 2.1.1 (29)：17,621,196B `dd096c84cf8db9ecee1ce5c3a659887666065dfa8a5c3520698eac6d1d584ba5`；HD 2.1.1 (25)：16,156,919B `dac28d48cb1068f4f8558d386cae75b5d32a04d374b993c2be93519684a3f7d9`（aapt 核对版本号、apksigner 核对证书 SHA-256 `2f2e9de7…d8fb` 与 2.1.0 完全一致） |
+| 公网校验 | `releases/latest` 指向 `v2026.12.30-2`；公网 `versions.json` sha256 `e0bcdea8728d1732862e9dfcffc593fc804b0670a0fc793fdd3e65cfe907caa3` 与本地一致 |
+| NAS 同步 | `//192.168.5.6/软件/青柠音乐/` 已放入 fpk 1.0.14、MSI 1.0.9、Phone 2.1.1、HD 2.1.1、`versions.json`，sha256 全部与本地一致；旧 fpk 1.0.13、MSI 1.0.8、Phone 2.1.0、HD 2.1.0 已移入「旧版归档」。待用户手动升级：飞牛应用中心安装 1.0.14 fpk、手机/平板更新至 2.1.1、Windows 安装 1.0.9 MSI |

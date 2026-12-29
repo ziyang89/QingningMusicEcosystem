@@ -232,3 +232,16 @@
 | versions.json | `phone` 2.0.6 / 24 / `QingNingMusic-Phone-2.0.6-release.apk` / sha256 `6f780321…0443` / 17,604,730；`hd` 2.0.6 / 20 / `QingNingMusic-HD-2.0.6-release.apk` / sha256 `482f7124…5795` / 16,140,457；`windows` 1.0.4 / 10004 / `QingNingMusic-Windows-1.0.4-x64.msi` / sha256 `5523051a…2f33` / 5,156,864；`server` 1.0.7 / `QingNingMusic_1.0.7_x86.fpk` / 7,480,267；其余条目不变 |
 | Release | `v2026.12.28-2`（Latest）「青柠音乐 · 服务端 1.0.7 / 手机·平板 2.0.6 / Windows 1.0.4（2026-12-28 · 歌词修复与小爱流转开关）」；附件 8 个（5 APK 含 Phone 2.0.6 / HD 2.0.6 + MSI 1.0.4 + fpk 1.0.7 + `versions.json`）；公网 latest 链接全部 200，远程 `versions.json` phone 2.0.6 / 24、hd 2.0.6 / 20、windows 1.0.4 / 10004、server 1.0.7，远程 MSI / Phone sha256 与本地一致 |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 `QingNingMusic_1.0.7_x86.fpk`、`QingNingMusic-Windows-1.0.4-x64.msi`、`QingNingMusic-Phone-2.0.6-release.apk`、`QingNingMusic-HD-2.0.6-release.apk`、`versions.json`，sha256 全部一致；旧版 fpk 1.0.6 / MSI 1.0.3 / Phone 2.0.5 / HD 2.0.5 移入「旧版归档」 |
+
+## 17. 手机·平板 2.0.7 修复发布记录（2026-12-29）
+
+| 项 | 结果 |
+| --- | --- |
+| 变更 | ① 流转到小爱音箱时状态栏媒体控件只显示「暂停」、没有进度 → 新增 `CastAwarePlayer` 影子播放器，流转期间 MediaSession 改报音箱真实状态（播放中/暂停、实时进度、时长、当前曲目与封面），媒体控件控制转发给流转控制、拖动进度拦截提示；② 流转时后台/息屏播完不切下一首 → 流转播放中 `MediaSessionService` 保持前台服务 + `PARTIAL_WAKE_LOCK`；③ 状态栏偶现不显示封面 → `OnlineAssets.ensureLocalCover()` 播放时落盘封面并回调，`CastAwarePlayer` 实时补本地封面 + `notifyMetadataChanged()`；附带：流转中清缓存不重建本机队列、`pauseLocal()` 只暂停本机 |
+| 提交 | `93f62e0`（Android 手机/平板 2.0.7：流转时媒体控件显示真实状态与进度、后台息屏自动续播、封面落盘刷新；手机 5 文件 / 平板 5 文件 + 两端 `build.gradle.kts`） |
+| 产物 | `QingNingMusic-Phone-2.0.7-release.apk` 17,621,128B sha256 `5809b161fdd69bdd44724aee01f1224f8ed2d92f670ef22cc7ae2b538876a385`（versionCode 25 / versionName 2.0.7）；`QingNingMusic-HD-2.0.7-release.apk` 16,140,475B sha256 `e713339daf63c5640b24f9888f774d028d2f539465a3e87afc67e19704070ec1`（versionCode 21 / versionName 2.0.7）；均用正式证书签名（证书 SHA-256 `2F:2E:9D:E7:…:D8:FB`） |
+| 验证 | 源码由用户在另一环境真机验证（Redmi Note 12 Turbo / Android 15，服务端 1.0.7，Xiaomi Sound Pro，音量 5）：流转通知卡片显示播放中 + 进度推进（state=PLAYING, speed=1.0）+ 当前流转曲目、服务 `isForeground=true (mediaPlayback)`；后台 + 熄屏（Dozing）播完自动推下一首（track ended → next index=1 年少有为，服务端 lastCast 同步切换）；媒体控件 暂停→停在 204967ms、播放→恢复、下一首→切歌；取消流转回本机正常；清空 `cover_cache` 后本机播放、切歌、流转均能显示封面；手机端、平板端均通过，无崩溃。本机重新 `assembleRelease` 构建成功（lintVitalRelease 通过），aapt2 校验版本 2.0.7 / 25·21、dex 含 `CastAwarePlayer` 等修复类、keytool 校验签名证书指纹一致 |
+| 其余组件 | 服务端 1.0.7 / Windows 1.0.4 / TV 2.0.5 / TV 兼容版 2.0.6 / 车机 2.0.5 与 `v2026.12.28-2` 相同，附件沿用 |
+| versions.json | `phone` 2.0.7 / 25 / `QingNingMusic-Phone-2.0.7-release.apk` / sha256 `5809b161…a385` / 17,621,128；`hd` 2.0.7 / 21 / `QingNingMusic-HD-2.0.7-release.apk` / sha256 `e713339d…0ec1` / 16,140,475；其余条目不变 |
+| Release | `v2026.12.29`（Latest）「青柠音乐 · 手机·平板 2.0.7（2026-12-29 · 小爱流转媒体控件与后台续播修复）」；附件 8 个（Phone 2.0.7 / HD 2.0.7 + TV 2.0.5 / TV 兼容版 2.0.6 / Car 2.0.5 + MSI 1.0.4 + fpk 1.0.7 + `versions.json`）；公网 latest 链接全部 200，远程 `versions.json` phone 2.0.7 / 25、hd 2.0.7 / 21，远程 Phone / HD sha256 与本地一致 |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 `QingNingMusic-Phone-2.0.7-release.apk`、`QingNingMusic-HD-2.0.7-release.apk`、`versions.json`（sha256 全部一致）；旧版 Phone 2.0.6 / HD 2.0.6 移入「旧版归档」 |

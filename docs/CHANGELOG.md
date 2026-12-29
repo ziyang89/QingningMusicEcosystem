@@ -117,6 +117,7 @@
 
 | 版本 | 端 | 变更 |
 | --- | --- | --- |
+| 2.0.7 | Android 手机 / 平板 | **流转媒体控件 / 后台续播 / 状态栏封面修复**：新增 `CastAwarePlayer` 影子播放器，流转期间 MediaSession 改报小爱音箱真实状态（播放中/暂停、实时进度、时长、当前曲目与封面），媒体控件 播放/暂停、上一首、下一首、停止 转发给流转控制，拖动进度拦截并提示；流转播放中 `MediaSessionService` 保持前台服务（mediaPlayback）+ `PARTIAL_WAKE_LOCK`，后台/息屏时流转轮询不停，一首播完自动切下一首；`OnlineAssets.ensureLocalCover()` 播放时把当前曲封面落盘并回调，`CastAwarePlayer` 按曲目 id 实时补本地封面并 `notifyMetadataChanged()` 刷新通知栏/锁屏封面；清缓存时流转中不重建本机队列；versionCode phone 25 / pad 21 |
 | 2.0.6 | Android 手机 / 平板 | **按账号权限隐藏小爱流转入口**：`qn-client` `CastState` 新增 `castAllowed`（旧服务端缺省 `true`）；权限为关闭时隐藏流转胶囊，连接 / 恢复会话 / 回前台时刷新权限，打开弹层前再校验一次；流转中管理员关闭权限会立即退出流转并切回本机播放；versionCode phone 24 / pad 20 |
 | 1.0.4 | Windows | **按账号权限隐藏小爱流转入口**：`/cast/status` 的 `castAllowed` 透传到前端，未开启时隐藏迷你播放条与播放页的流转按钮、弹层不可打开；流转中权限被关闭会立即退出并切回本机 |
 | 2.0.6 | TV 兼容版 | **修复扫码登录提示「不是青柠音乐的二维码」**：此前连接页仍用旧方案（电视起本地 HTTP 小服务，二维码是 `http://<电视IP>:<端口>/<token>` 网页链接），手机端只认服务端统一扫码登录的 `qingning://login?code=<32 位登录码>`；现迁移到与 TV 正式版一致的服务端统一扫码登录（`POST /api/v1/auth/qr` → `QrLoginFlow` 轮询 → 手机「我的 → 扫一扫」确认后服务端签发会话 token 直接登录，`connectWithToken`），删除旧 `QrLoginServer`；服务器地址自动取上次保存地址 + 局域网 UDP 发现，手动输入保留；versionCode tvLegacy 46 |

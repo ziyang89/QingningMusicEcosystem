@@ -5,6 +5,17 @@
 
 ## 服务端（`server/` / 内置 Web 端）
 
+### 1.0.13（2026-12-30 发布）
+
+- **修复小爱音箱流转「暂停→恢复→桌面误显暂停→再点音箱停止」必现故障（不限音箱型号）**
+  - 根因：部分机型（实测 L17A / Xiaomi Sound Pro）以 `player_play_music(audio_type="")` 或 `player_play_url` 推流时进入云端匿名循环态，`player_get_play_status` 原始报文缺少 `play_song_detail`、位置恒为 0；暂停因无法判定位置不动而走兜底 `pause+stop` 停流（约 6.6s），恢复按 `?from=` 重推片段并用估算偏移合成位置回写 `lastCast` 导致进度永久锁死 → Windows 前端 4s 冻结判为暂停（音箱实际仍在响）→ 再点按钮发出第二次 `play` 指令致音箱停止。
+  - **自适应推流方式（按设备学习）**：`xiaomi.rs` 新增 `play_api_map`（持久化于 `xiaomi.json` 的 `playApiMap`，按 `device_id` 记录），Music API 型号候选顺序为 `music`（`audio_type=""`）→ `music_type`（`audio_type="MUSIC"`）→ `url`（`player_play_url`），非 Music API 型号仅用 `url`。未学习时下发后等待 1.1s 校验 `play_song_detail` 有效且 `status=1`，健康即记忆并保存配置，不健康自动换下一方式重推；已学习或 `url` 走快路径零额外等待；所有候选均未获健康确认但至少有 1 次下发成功时保底返回成功。
+  - **合成位置防回写**：新增 `should_sync_last_cast_progress`（要求 `fetched && raw_pos_ms > 0 && is_ours && position_ms > 0`），`live_status` 与 `queue_supervisor_tick` 统一不再把 `offset_ms` 合成位置当真值回写；`soft_paused` 仅在确实回报位置且不变时维持；`status_remote` 兼容数字与字符串位置/时长。
+- **内置 Web 端与 Windows 前端同构防护**：新增幂等 `castSetPlaying(target)`（`castOpPending > 0` 忽略连点、已是目标态不重发指令），`castTogglePlay` 直接委托；恢复后 4.5s `resumeGraceUntil` 宽限期忽略云端滞后 `status=2` / 未起播 `status=0` 与 `frozen` 误判；`stt.playing && !stt.isOurs` 连续 3 次才判定被占用并切回本机。
+- **Windows 桌面端 1.0.8**：SMTC 媒体键 `Play` / `Pause` 分开派发 `play` / `pause`（不再都当 toggle），前端媒体键事件在流转模式下走幂等 `castSetPlaying(true/false)`；并合入断线/停止 fail-closed 防双播保护（连续 4 次 live 查询失败不切本机保持静音、取消流转须 `cast_stop` 成功才退出、音箱被占改为 `cancelCastToLocal` 等确认）。
+- 版本：服务端 **1.0.13**、Windows **1.0.8**（Web 随服务端；Android 手机 2.1.0 / 平板 2.1.0 / TV 2.0.5 / TV 兼容版 2.0.6 / 车机 2.0.5 沿用）。
+
+
 ### 1.0.12（2026-12-29 发布）
 
 - 修复普通手动点播残留旧托管队列继续自动切歌；队列更新增加 `revision`，防止旧 supervisor 任务覆盖新队列；普通 `/cast/play` 与旧队列清理在 `CAST_OP` 内原子串行。

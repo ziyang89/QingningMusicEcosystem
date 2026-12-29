@@ -53,8 +53,10 @@ pub fn init(app: &AppHandle) {
             move |_sender, args| {
                 let args = args.ok()?;
                 let btn = args.Button()?;
-                let act = if btn == SystemMediaTransportControlsButton::Play || btn == SystemMediaTransportControlsButton::Pause {
-                    "toggle"
+                let act = if btn == SystemMediaTransportControlsButton::Play {
+                    "play"
+                } else if btn == SystemMediaTransportControlsButton::Pause {
+                    "pause"
                 } else if btn == SystemMediaTransportControlsButton::Next {
                     "next"
                 } else if btn == SystemMediaTransportControlsButton::Previous {

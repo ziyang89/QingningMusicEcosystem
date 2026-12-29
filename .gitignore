@@ -14,6 +14,7 @@ Thumbs.db
 
 # Windows 客户端构建产物
 /clients/windows/target/
+/clients/windows/src-tauri/target/
 /clients/windows/src-tauri/gen/
 
 # 飞牛打包产物

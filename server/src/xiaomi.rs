@@ -240,6 +240,10 @@ pub struct XiaomiConfig {
     /// 音箱访问本服务的地址覆盖（如 http://192.168.5.6:58300）；留空自动取请求 Host 或本机局域网 IP
     #[serde(default)]
     pub cast_base: String,
+    /// 按设备记忆的健康推流方式（device_id -> "music" | "music_type" | "url"）：
+    /// 首次推流自动探测音箱是否进入正式音乐管线（有歌曲详情），学习成功后下次直接走该方式秒推
+    #[serde(default)]
+    pub play_api_map: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1403,6 +1407,44 @@ fn uses_music_api(hardware: &str) -> bool {
     !h.is_empty() && MUSIC_API_MODELS.iter().any(|m| m.eq_ignore_ascii_case(h))
 }
 
+/// 候选推流方式顺序（不局限特定型号，按音箱自动探测学习）：
+/// - 非 Music API 型号：仅 `url`（`player_play_url`）；
+/// - Music API 型号：优先已学习的健康方式；未学习时按 `music`（`audio_type=""`）→ `music_type`（`audio_type="MUSIC"`）→ `url` 尝试。
+///   真机实测 L17A 在 `music` / `url` 下会落入匿名循环播放态（无 `play_song_detail`），自动探测后切到 `music_type` 并永久记忆。
+fn push_api_candidates(model: &str, learned: Option<&str>) -> Vec<&'static str> {
+    if !uses_music_api(model) {
+        return vec!["url"];
+    }
+    let base = ["music", "music_type", "url"];
+    let mut out: Vec<&'static str> = Vec::new();
+    if let Some(l) = learned {
+        if let Some(b) = base.iter().find(|b| **b == l) {
+            out.push(*b);
+        }
+    }
+    for b in base {
+        if !out.contains(&b) {
+            out.push(b);
+        }
+    }
+    out
+}
+
+/// 判断 `player_get_play_status` 的 info 里是否带有正式歌曲详情（区分正式音乐管线 vs 匿名循环播放态）
+fn info_has_song_detail(info: &Value) -> bool {
+    let detail = &info["play_song_detail"];
+    if !detail.is_object() {
+        return false;
+    }
+    detail.get("position").is_some()
+        || detail.get("duration").is_some()
+        || !detail.get("audio_id").map(value_to_string).unwrap_or_default().is_empty()
+}
+
+fn value_i64(v: &Value) -> i64 {
+    v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok())).unwrap_or(0)
+}
+
 fn value_to_string(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -1575,38 +1617,76 @@ async fn ubus_remote(st: &AppState, method: &str, ubus_path: &str, message: Valu
     Err(last_err)
 }
 
-/// 推流（锁外网络）：触屏型号走 player_play_music（Music API），失败回退 player_play_url
+/// 单一推流方式下发（锁外网络）
+async fn push_one_api_remote(st: &AppState, api: &str, url: &str) -> Result<(), String> {
+    if api == "url" {
+        return ubus_remote(st, "player_play_url", "mediaplayer", json!({ "url": url, "type": 2, "media": "app_ios" })).await.map(|_| ());
+    }
+    let atype = if api == "music_type" { "MUSIC" } else { "" };
+    let music = json!({
+        "payload": {
+            "audio_type": atype,
+            "audio_items": [{
+                "item_id": {
+                    "audio_id": OUR_AUDIO_ID,
+                    "cp": { "album_id": "-1", "episode_index": 0, "id": "355454500", "name": "xiaowei" }
+                },
+                "stream": { "url": url }
+            }],
+            "list_params": { "listId": "-1", "loadmore_offset": 0, "origin": "xiaowei", "type": "MUSIC" }
+        },
+        "play_behavior": "REPLACE_ALL"
+    })
+    .to_string();
+    let msg = json!({ "startaudioid": OUR_AUDIO_ID, "music": music });
+    ubus_remote(st, "player_play_music", "mediaplayer", msg).await.map(|_| ())
+}
+
+/// 推流（锁外网络）：Music API 型号自动探测并记忆能进入正式音乐管线的推流方式；非 Music API 型号走 player_play_url
 async fn play_url_remote(st: &AppState, url: &str) -> Result<(), String> {
     ensure_device(st).await?;
-    let model = {
+    let (model, device_id, learned) = {
         let g = st.xiaomi.lock().await;
-        g.cfg.device_model.clone()
+        (g.cfg.device_model.clone(), g.cfg.device_id.clone(), g.cfg.play_api_map.get(&g.cfg.device_id).cloned())
     };
-    if uses_music_api(&model) {
-        let music = json!({
-            "payload": {
-                "audio_type": "",
-                "audio_items": [{
-                    "item_id": {
-                        "audio_id": OUR_AUDIO_ID,
-                        "cp": { "album_id": "-1", "episode_index": 0, "id": "355454500", "name": "xiaowei" }
-                    },
-                    "stream": { "url": url }
-                }],
-                "list_params": { "listId": "-1", "loadmore_offset": 0, "origin": "xiaowei", "type": "MUSIC" }
-            },
-            "play_behavior": "REPLACE_ALL"
-        })
-        .to_string();
-        let msg = json!({ "startaudioid": OUR_AUDIO_ID, "music": music });
-        match ubus_remote(st, "player_play_music", "mediaplayer", msg).await {
-            Ok(_) => return Ok(()),
-            Err(e) => tracing::warn!("小爱音箱：player_play_music 失败（{e}），回退 player_play_url"),
+    let candidates = push_api_candidates(&model, learned.as_deref());
+    let mut last_err = String::new();
+    let mut last_ok = false;
+    for cand in &candidates {
+        match push_one_api_remote(st, cand, url).await {
+            Ok(()) => {
+                last_ok = true;
+                // 已记忆的方式下发成功即直接返回（零额外探测延迟）；url 兜底或纯 URL 型号同样直接返回
+                if learned.as_deref() == Some(*cand) || *cand == "url" {
+                    return Ok(());
+                }
+                // 未学习的 Music API 方式：等音箱起播约 1.1s 后验证是否进入正式音乐管线（有歌曲详情且播放中）
+                tokio::time::sleep(Duration::from_millis(1100)).await;
+                let healthy = match play_info_remote(st).await {
+                    Ok(info) => info_has_song_detail(&info) && info["status"].as_i64() == Some(1),
+                    Err(_) => false,
+                };
+                if healthy {
+                    tracing::info!("小爱音箱：推流方式 {cand} 验证健康，已记忆到设备 {device_id}");
+                    let mut g = st.xiaomi.lock().await;
+                    if g.cfg.play_api_map.get(&device_id) != Some(&cand.to_string()) {
+                        g.cfg.play_api_map.insert(device_id.clone(), cand.to_string());
+                        if let Err(e) = g.save_cfg() {
+                            tracing::warn!("小爱音箱：保存推流方式记忆失败：{e}");
+                        }
+                    }
+                    return Ok(());
+                }
+                tracing::warn!("小爱音箱：推流方式 {cand} 下发成功但音箱未进入正式音乐管线（匿名播放或未起播），自动尝试下一方式");
+            }
+            Err(e) => {
+                tracing::warn!("小爱音箱：推流方式 {cand} 下发失败：{e}");
+                last_err = e;
+            }
         }
     }
-    ubus_remote(st, "player_play_url", "mediaplayer", json!({ "url": url, "type": 2, "media": "app_ios" }))
-        .await
-        .map(|_| ())
+    // 保底：只要有方式 ubus 下发成功，就保留音箱当前最后一次推流不报错（兼容不回详情的特殊固件）；全部失败才报错
+    if last_ok { Ok(()) } else { Err(if last_err.is_empty() { "推流失败".into() } else { last_err }) }
 }
 
 /// 判断音箱当前播的是不是我们推的流：
@@ -1623,19 +1703,23 @@ fn status_is_ours(audio_id: &str, status: i64, has_last_cast: bool, music_api: b
     audio_id.is_empty() && (status == 1 || status == 2) && has_last_cast
 }
 
-async fn status_remote(st: &AppState) -> Result<CastStatusInfo, String> {
+async fn play_info_remote(st: &AppState) -> Result<Value, String> {
     let data = ubus_remote(st, "player_get_play_status", "mediaplayer", json!({})).await?;
-    let info: Value = match data.get("info") {
+    Ok(match data.get("info") {
         Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
         Some(v) => v.clone(),
         None => json!({}),
-    };
+    })
+}
+
+async fn status_remote(st: &AppState) -> Result<CastStatusInfo, String> {
+    let info = play_info_remote(st).await?;
     let detail = &info["play_song_detail"];
     let status = info["status"].as_i64().unwrap_or(0);
     let volume = info["volume"].as_i64().or_else(|| info["volume"].as_f64().map(|f| f as i64)).unwrap_or(-1);
     let audio_id = detail.get("audio_id").map(value_to_string).unwrap_or_default();
-    let position_ms = detail["position"].as_i64().unwrap_or(0);
-    let duration_ms = detail["duration"].as_i64().unwrap_or(0);
+    let position_ms = value_i64(&detail["position"]);
+    let duration_ms = value_i64(&detail["duration"]);
     // 识别「音箱在播我们的流」（见 status_is_ours）：
     // 需要同时知道是否推过流、以及是否 Music API 型号
     let (has_last_cast, music_api) = {
@@ -2208,6 +2292,13 @@ fn abs_pos(lc: &LastCast, raw_pos: i64) -> i64 {
     if raw_pos > 0 { raw_pos + lc.offset_ms.max(0) } else { 0 }
 }
 
+/// 是否把一次 live 归一化后的状态回写到 `last_cast`：
+/// 必须音箱原始回报了非 0 位置（`raw_pos_ms > 0`），避免把 `normalize_status` 按 `offset_ms`
+/// 合成的占位位置当成实测位置，导致 `started_at` / `paused_ms` 被反复锁死。
+fn should_sync_last_cast_progress(raw_pos_ms: i64, st: &CastStatusInfo, fetched: bool) -> bool {
+    fetched && raw_pos_ms > 0 && st.is_ours && st.position_ms > 0
+}
+
 /// 把实测到的本曲进度同步回 `last_cast`：
 /// `paused_ms` 记最新位置；正在播放时再把 `started_at` 换算成「现在 - 实际位置」（供无位置读数时的估算、
 /// 续播偏移换算和占用过期判断使用）。
@@ -2280,7 +2371,9 @@ fn normalize_status(g: &mut XiaomiState, raw: CastStatusInfo, music_api: bool) -
     }
     if lc.soft_paused && raw.playing && raw.is_ours {
         let abs = abs_pos(&lc, raw.position_ms);
-        if raw.position_ms <= 0 || abs == lc.paused_ms {
+        // 位置为 0（型号不回报位置）时不能拿 offset 合成的位置误判软暂停：
+        // 仅当音箱确实回了位置（abs > 0）且位置没动时才维持软暂停
+        if raw.position_ms > 0 && abs == lc.paused_ms {
             let mut s = raw;
             s.status = 2;
             s.playing = false;
@@ -2634,16 +2727,18 @@ pub async fn live_status(st: &AppState, viewer_id: &str) -> Result<Value, String
         touch_owner(&mut g, viewer_id);
     }
     let raw = status_remote(st).await?;
+    let raw_pos = raw.position_ms;
     let now = now_ms();
     let mut g = st.xiaomi.lock().await;
     let music_api = uses_music_api(&g.cfg.device_model);
     let fetched = g.last_cast.as_ref().map(|x| x.fetched_at > 0).unwrap_or(false);
     let status = normalize_status(&mut g, raw, music_api);
     // 把实测进度同步回 last_cast（只在新流确实已开始播放后，避免把起播前的占位状态当真实进度）：
+    //  - 必须音箱确实回报了位置（raw_pos > 0）：offset_ms > 0 时 normalize_status 会把 0 位置填成 offset_ms，
+    //    若据此回写会把 started_at / paused_ms 永远锁死在 offset_ms，进度再也不前进；
     //  - 音箱侧自己暂停（语音 / 按键）：暂停位置写入 paused_ms；
-    //  - 播放中：paused_ms 跟着实际进度走、started_at 换算为「现在 - 实际位置」；
-    // 这样之后在 App 里点播放，resume_cast 会按真实位置续播 / 重推续播片段，不会跳回旧位置。
-    if fetched && status.is_ours && status.position_ms > 0 {
+    //  - 播放中：paused_ms 跟着实际进度走、started_at 换算为「现在 - 实际位置」。
+    if should_sync_last_cast_progress(raw_pos, &status, fetched) {
         if let Some(x) = g.last_cast.as_mut() {
             sync_last_cast_progress(x, status.position_ms, status.playing, now);
         }
@@ -3078,9 +3173,10 @@ async fn queue_supervisor_tick(st: &AppState) {
             break 'decide None;
         }
         let music_api = uses_music_api(&g.cfg.device_model);
+        let raw_pos = raw.position_ms;
         let status = normalize_status(&mut g, raw, music_api);
         let fetched = g.last_cast.as_ref().map(|x| x.fetched_at > 0).unwrap_or(false);
-        if fetched && status.is_ours && status.position_ms > 0 {
+        if should_sync_last_cast_progress(raw_pos, &status, fetched) {
             if let Some(x) = g.last_cast.as_mut() {
                 sync_last_cast_progress(x, status.position_ms, status.playing, now);
             }
@@ -3325,6 +3421,33 @@ mod tests {
         // 未起播占位：不播放、不算我们的、位置 0（客户端保持乐观界面但不开始走时钟）
         let st = cast_not_started_status(33);
         assert_eq!((st.status, st.playing, st.is_ours, st.position_ms, st.volume), (0, false, false, 0, 33));
+    }
+
+    #[test]
+    fn adaptive_push_api_candidates_and_synthetic_position_guard() {
+        // 非 Music API 型号只用 url；Music API 型号未学习默认 music → music_type → url；学习后记忆优先且不重复
+        assert_eq!(push_api_candidates("LX01", None), vec!["url"]);
+        assert_eq!(push_api_candidates("LX06", None), vec!["music", "music_type", "url"]);
+        assert_eq!(push_api_candidates("L17A", Some("music_type")), vec!["music_type", "music", "url"]);
+        assert_eq!(push_api_candidates("L17A", Some("url")), vec!["url", "music", "music_type"]);
+        assert_eq!(push_api_candidates("L17A", Some("bogus")), vec!["music", "music_type", "url"]);
+
+        // 歌曲详情判定：匿名循环态只有 status/volume/loop_type 不算有详情
+        assert!(!info_has_song_detail(&json!({ "status": 1, "volume": 7, "loop_type": 1 })));
+        assert!(!info_has_song_detail(&json!({ "status": 1, "play_song_detail": {} })));
+        assert!(info_has_song_detail(&json!({ "status": 1, "play_song_detail": { "audio_id": "1732418460076477549", "position": 299, "duration": 262240 } })));
+        assert_eq!(value_i64(&json!("1234")), 1234);
+        assert_eq!(value_i64(&json!(1234)), 1234);
+
+        // 音箱未回报原始位置（raw_pos_ms == 0）：即使归一化按 offset_ms 填了 position_ms，也不允许回写 last_cast
+        let synth = CastStatusInfo { status: 1, playing: true, is_ours: true, position_ms: 45_225, duration_ms: 586_640, volume: 16, audio_id: String::new() };
+        assert!(!should_sync_last_cast_progress(0, &synth, true));
+        // 未取流 / 非我们的流 / 位置 0 同样不回写
+        assert!(!should_sync_last_cast_progress(46_000, &synth, false));
+        let other = CastStatusInfo { is_ours: false, ..synth.clone() };
+        assert!(!should_sync_last_cast_progress(46_000, &other, true));
+        // 音箱确实回报了位置：正常回写
+        assert!(should_sync_last_cast_progress(46_000, &synth, true));
     }
 
     #[test]

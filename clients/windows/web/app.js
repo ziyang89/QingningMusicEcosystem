@@ -1674,7 +1674,18 @@ function castStartSync(delayMs) {
       const c2 = S.castSync;
       if (!c2 || c2.token !== token) { schedule(400); return; }
       c2.fails = (c2.fails || 0) + 1;
-      if (c2.fails >= 4) { castFallbackToLocal('连接小爱音箱失败，已切回本机播放', null); return; }
+      if (c2.fails >= 4) {
+        // 无法确认音箱是否仍在播放时，禁止自动切回本机：本机保持静音，避免双重出声
+        c2.playing = false;
+        c2.anchored = true;
+        c2.at = Date.now();
+        c2.lastRepPos = 0; c2.lastRepAt = 0; c2.frozen = false;
+        S.cast.msg = '暂时无法确认小爱音箱状态，本机保持静音以避免双播；网络恢复后请重试取消';
+        castSetPlayingUi(false);
+        renderCastPop();
+        schedule(2000);
+        return;
+      }
       schedule(1500); return;
     }
     if (!alive()) return;
@@ -1730,6 +1741,9 @@ function castApplyLive(stt, lc, serverNow) {
   const dur = castTrackDurMs();
   const reportedPos = Number(stt.positionMs) > 0 ? Number(stt.positionMs) : 0;
   const ours = !!(stt.playing && stt.isOurs);
+  if (!stt.playing || stt.isOurs) cs.otherCnt = 0;
+  // 恢复播放指令受理后的短暂宽限期（4.5s）：云端状态滞后/重推未起播占位不得把已恢复的状态打回暂停
+  const resumeGrace = !!(cs.resumeGraceUntil && now < cs.resumeGraceUntil);
   const clamp = (v) => (dur > 0 ? Math.min(Math.max(0, v), dur) : Math.max(0, v));
   let reanchor = false;
   const posUsable = reportedPos > 0 && (dur <= 0 || reportedPos <= dur + 5000);
@@ -1744,7 +1758,8 @@ function castApplyLive(stt, lc, serverNow) {
       cs.frozen = true;
     }
   }
-  const frozen = !!(cs.frozen && ours);
+  const frozen = !!(cs.frozen && ours) && !resumeGrace;
+  if (resumeGrace) cs.frozen = false;
   if (cs.playing && cs.anchored && !frozen) cs.posBase += elapsed;
   if (ours && !frozen) {
     if (!cs.anchored) {
@@ -1768,14 +1783,28 @@ function castApplyLive(stt, lc, serverNow) {
     if (dur > 0 && cs.posBase >= dur + 1500) return castDoEnded(lc);
     cs.playing = false; cs.anchored = true; cs.at = now;
   } else if (playState === 2) {
-    cs.playing = false; cs.anchored = true; cs.at = now;
-    if (curPos > 0) cs.posBase = clamp(curPos);
-    cs.lastRepPos = 0; cs.lastRepAt = 0; cs.frozen = false;
+    if (resumeGrace) {
+      cs.playing = true; cs.anchored = true; cs.at = now;
+    } else {
+      cs.playing = false; cs.anchored = true; cs.at = now;
+      if (curPos > 0) cs.posBase = clamp(curPos);
+      cs.lastRepPos = 0; cs.lastRepAt = 0; cs.frozen = false;
+    }
   } else if (stt.playing && !stt.isOurs) {
-    castFallbackToLocal('小爱音箱开始播放其它内容，已切回本机播放', null);
-    return false;
+    // 连续 3 次探测到音箱在播其它内容才判被占用，避免单次云端探测抖动误停音箱/误切本机
+    cs.otherCnt = (cs.otherCnt || 0) + 1;
+    if (cs.otherCnt >= 3) {
+      cs.otherCnt = 0;
+      S.cast.msg = '音箱正在播放其它内容，正在安全切回本机…';
+      cancelCastToLocal().catch(() => {});
+      return false;
+    }
+    cs.at = now;
   } else {
-    if (!cs.anchored) {
+    if (resumeGrace && cs.playing) {
+      // 刚恢复时的「未起播」占位（status=0 / playing=false）：保持乐观播放态，不当作暂停
+      cs.at = now;
+    } else if (!cs.anchored) {
       cs.at = now;
     } else if (cs.playing) {
       const ended = dur > 0 && (cs.posBase >= dur - 1500 || (reportedPos > 0 && reportedPos >= dur - 1500));
@@ -1915,24 +1944,36 @@ async function castPlayIndex(index) {
     castPaintProgress();
   }
 }
-/** 流转模式下的播放/暂停按钮：发给音箱 */
-async function castTogglePlay() {
+/** 幂等设置流转播放/暂停：目标状态与当前一致时不重复给音箱发指令（避免把已恢复的播放切停） */
+async function castSetPlaying(target) {
   if (!S.castOn) return;
   const cs = S.castSync;
   if (!cs) return;
-  if (!cs.token) { castPlayIndex(S.castIdx); return; } // 上次推送没成功：重推当前曲
+  target = !!target;
+  if (S.castOpPending > 0) return; // 上一次控制尚未完成：忽略连点，避免竞态把 toggle 打乱
+  if (!cs.token) {
+    if (target) castPlayIndex(S.castIdx); // 上次推送没成功：要播放就重推当前曲
+    else { cs.playing = false; cs.resumeGraceUntil = 0; castSetPlayingUi(false); castPaintProgress(); }
+    return;
+  }
+  if (!!cs.playing === target) {
+    castSetPlayingUi(target);
+    castPaintProgress();
+    return;
+  }
   const wasPlaying = !!cs.playing;
-  const target = !wasPlaying;
-  const seq = ++S.castOpSeq;
+  const seq = (S.castOpSeq = (S.castOpSeq || 0) + 1);
   S.castOpPending++;
   if (wasPlaying) cs.posBase = castPosMs();
   cs.playing = target;
   cs.anchored = true; cs.srvAt = 0; cs.at = Date.now();
   cs.lastRepPos = 0; cs.posMoved = false; cs.lastRepAt = 0; cs.frozen = false;
+  cs.otherCnt = 0;
+  cs.resumeGraceUntil = target ? (Date.now() + 4500) : 0;
   castSetPlayingUi(target);
   castPaintProgress();
   try {
-    const d = await call(wasPlaying ? 'cast_pause' : 'cast_resume');
+    const d = await call(target ? 'cast_resume' : 'cast_pause');
     if (S.castOn && S.castSync === cs && seq === S.castOpSeq) {
       const stt = (d && d.status) || {};
       if (S.cast.status) S.cast.status.status = stt;
@@ -1942,6 +1983,7 @@ async function castTogglePlay() {
       const respPos = Number(stt.positionMs) > 0 ? Number(stt.positionMs) : 0;
       if (respPos > 0) cs.posBase = respPos;
       cs.lastRepPos = 0; cs.posMoved = false; cs.lastRepAt = 0; cs.frozen = false;
+      cs.resumeGraceUntil = target ? (Date.now() + 4500) : 0;
       castSetPlayingUi(cs.playing);
       castPaintProgress();
     }
@@ -1949,6 +1991,7 @@ async function castTogglePlay() {
     if (S.castOn && S.castSync === cs && seq === S.castOpSeq) {
       cs.playing = wasPlaying;
       cs.srvAt = 0; cs.at = Date.now();
+      cs.resumeGraceUntil = 0;
       castSetPlayingUi(wasPlaying);
       toast('控制小爱音箱失败：' + errMsg(e));
     }
@@ -1956,6 +1999,13 @@ async function castTogglePlay() {
     S.castOpPending = Math.max(0, S.castOpPending - 1);
     if (S.castOn && S.castSync === cs && seq === S.castOpSeq) castStartSync(900);
   }
+}
+/** 流转模式下的播放/暂停按钮：切换当前状态 */
+function castTogglePlay() {
+  if (!S.castOn) return;
+  const cs = S.castSync;
+  if (!cs) return;
+  return castSetPlaying(!cs.playing);
 }
 /** 本机从指定进度装载并播放当前曲（取消推送 / 音箱被占用 / 推送失败时用） */
 function localResumeTrack(t, idx, posMs) {
@@ -1997,14 +2047,23 @@ async function cancelCastToLocal() {
   const pos = castPosMs();
   const queue = S.queue.slice();
   if (t) S.resumePendingId = t.id;
-  castLeaveMode();
-  closeCastPop();
+  // 只有服务端确认音箱已停止后才退出流转并接回本机；失败时保留流转状态但本机保持静音
   try {
     const d = await call('cast_stop');
     S.cast.playing = false;
     S.cast.lastCast = null;
     if (d && d.status && S.cast.status) S.cast.status.status = d.status;
-  } catch (e) { /* 停止失败也切回本机 */ }
+  } catch (e) {
+    if (S.castSync) { S.castSync.playing = false; S.castSync.at = Date.now(); }
+    S.cast.msg = '暂时无法确认音箱已停止，本机保持静音；请重试取消';
+    castSetPlayingUi(false);
+    renderCastPop();
+    updateCastUi();
+    toast(S.cast.msg);
+    return;
+  }
+  castLeaveMode();
+  closeCastPop();
   updateCastUi();
   if (t) {
     S.queue = queue;
@@ -2128,7 +2187,8 @@ function renderCastPop() {
     }
     if (S.castOn && S.cast.deviceName) {
       const playing = !!(S.castSync && S.castSync.playing);
-      body += '<p class="cast-msg">' + (playing ? '正在「' : '已暂停在「') + esc(S.cast.deviceName) + (playing ? '」上播放。' : '」。') + '</p>';
+      const silent = S.cast.msg.indexOf('保持静音') >= 0;
+      body += '<p class="cast-msg">' + (silent ? '当前本机保持静音：' + esc(S.cast.msg) : (playing ? '正在「' : '已暂停在「') + esc(S.cast.deviceName) + (playing ? '」上播放。' : '」。')) + '</p>';
     }
     if (S.cast.msg) body += '<p class="cast-msg">' + esc(S.cast.msg) + '</p>';
   }
@@ -2190,10 +2250,18 @@ async function selectCastDevice(deviceId) {
       // 流转中切换音箱：先停掉旧音箱并清掉服务端流转会话（释放占用），否则旧音箱会一直响、新音箱也推不过去
       castStopTimers();
       S.castGen++;
-      S.castSync = null;
       S.castEndedToken = '';
       S.cast.playing = false;
-      try { await call('cast_stop'); } catch (e) { /* 旧会话可能已结束，继续切换 */ }
+      S.castSync = castNewSync('', cur ? cur.id : '', cur ? cur.durationMs : 0, false);
+      S.castSync.anchored = true;
+      try { await call('cast_stop'); } catch (e) {
+        S.cast.msg = '无法确认原音箱已停止，本机保持静音；请重试切换音箱';
+        if (S.castSync) S.castSync.playing = false;
+        castSetPlayingUi(false);
+        castStartSync(2000);
+        S.cast.busy = false; renderCastPop(); updateCastUi();
+        return;
+      }
       S.cast.lastCast = null;
       if (S.cast.status) S.cast.status.lastCast = null;
     }
@@ -2699,6 +2767,8 @@ async function boot() {
     await listen('media_key', (ev) => {
       const act = ev && ev.payload;
       if (act === 'toggle') togglePlay();
+      else if (act === 'play') { if (S.castOn) castSetPlaying(true); else if (!S.player.playing) togglePlay(); }
+      else if (act === 'pause') { if (S.castOn) castSetPlaying(false); else if (S.player.playing) togglePlay(); }
       else if (act === 'next') nextTrack();
       else if (act === 'prev') prevTrack();
       else if (act === 'stop') { const playing = S.castOn ? !!(S.castSync && S.castSync.playing) : !!S.player.playing; if (playing) togglePlay(); }

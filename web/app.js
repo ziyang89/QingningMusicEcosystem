@@ -1204,6 +1204,9 @@
     const dur = castTrackDurMs();
     const reportedPos = Number(stt.positionMs) > 0 ? Number(stt.positionMs) : 0;
     const ours = !!(stt.playing && stt.isOurs);
+    if (!stt.playing || stt.isOurs) cs.otherCnt = 0;
+    // 恢复播放指令受理后的短暂宽限期（4.5s）：云端状态滞后/重推未起播占位不得把已恢复的状态打回暂停
+    const resumeGrace = !!(cs.resumeGraceUntil && now < cs.resumeGraceUntil);
     const clamp = (v) => (dur > 0 ? Math.min(Math.max(0, v), dur) : Math.max(0, v));
     let reanchor = false;
     const posUsable = reportedPos > 0 && (dur <= 0 || reportedPos <= dur + 5000);
@@ -1219,7 +1222,8 @@
       }
     }
     const wasPlaying = !!cs.playing;
-    const frozen = !!(cs.frozen && ours);
+    const frozen = !!(cs.frozen && ours) && !resumeGrace;
+    if (resumeGrace) cs.frozen = false;
     if (cs.playing && cs.anchored && !frozen) cs.posBase += elapsed;
     if (ours && !frozen) {
       if (!cs.anchored) {
@@ -1243,14 +1247,25 @@
       if (dur > 0 && cs.posBase >= dur + 1500) return castDoEnded(lc);
       cs.playing = false; cs.anchored = true; cs.at = now;
     } else if (playState === 2) {
-      cs.playing = false; cs.anchored = true; cs.at = now;
-      if (curPos > 0) cs.posBase = clamp(curPos);
-      cs.lastRepPos = 0; cs.lastRepAt = 0; cs.frozen = false;
+      if (resumeGrace) {
+        cs.playing = true; cs.anchored = true; cs.at = now;
+      } else {
+        cs.playing = false; cs.anchored = true; cs.at = now;
+        if (curPos > 0) cs.posBase = clamp(curPos);
+        cs.lastRepPos = 0; cs.lastRepAt = 0; cs.frozen = false;
+      }
     } else if (stt.playing && !stt.isOurs) {
-      castFallbackToLocal('小爱音箱开始播放其它内容，已切回本机播放', null, { autoplay: true });
-      return false;
+      cs.otherCnt = (cs.otherCnt || 0) + 1;
+      if (cs.otherCnt >= 3) {
+        cs.otherCnt = 0;
+        castFallbackToLocal('小爱音箱开始播放其它内容，已切回本机播放', null, { autoplay: true });
+        return false;
+      }
+      cs.at = now;
     } else {
-      if (!cs.anchored) {
+      if (resumeGrace && cs.playing) {
+        cs.at = now;
+      } else if (!cs.anchored) {
         cs.at = now;
       } else if (cs.playing) {
         const ended = dur > 0 && (cs.posBase >= dur - 1500 || (reportedPos > 0 && reportedPos >= dur - 1500));
@@ -1444,13 +1459,14 @@
     const cs = state.castSync;
     if (!cs) return;
     target = !!target;
+    if ((state.castOpPending || 0) > 0) return; // 上一次控制尚未完成：忽略连点，避免竞态
     if (!cs.token) {
       // 上次推送没成功：要播放就重推当前曲；要暂停则只需把 UI 置为暂停
       if (target) castPlayIndex(state.qIndex);
-      else { cs.playing = false; castSetPlayingUi(false); castPaintProgress(); }
+      else { cs.playing = false; cs.resumeGraceUntil = 0; castSetPlayingUi(false); castPaintProgress(); }
       return;
     }
-    if (!!cs.playing === target && !(state.castOpPending > 0)) {
+    if (!!cs.playing === target) {
       // 已经是目标状态：只校准 UI，不重复给音箱发指令
       castSetPlayingUi(target);
       castPaintProgress();
@@ -1463,6 +1479,8 @@
     cs.playing = target;
     cs.anchored = true; cs.srvAt = 0; cs.at = Date.now();
     cs.lastRepPos = 0; cs.posMoved = false; cs.lastRepAt = 0; cs.frozen = false;
+    cs.otherCnt = 0;
+    cs.resumeGraceUntil = target ? (Date.now() + 4500) : 0;
     castSetPlayingUi(target);
     castPaintProgress();
     try {
@@ -1476,6 +1494,7 @@
         const respPos = Number(stt.positionMs) > 0 ? Number(stt.positionMs) : 0;
         if (respPos > 0) cs.posBase = respPos;
         cs.lastRepPos = 0; cs.posMoved = false; cs.lastRepAt = 0; cs.frozen = false;
+        cs.resumeGraceUntil = target ? (Date.now() + 4500) : 0;
         castSetPlayingUi(cs.playing);
         castPaintProgress();
       }
@@ -1483,6 +1502,7 @@
       if (state.castOn && state.castSync === cs && seq === state.castOpSeq) {
         cs.playing = wasPlaying;
         cs.srvAt = 0; cs.at = Date.now();
+        cs.resumeGraceUntil = 0;
         castSetPlayingUi(wasPlaying);
         toast('控制小爱音箱失败：' + e.message);
       }
@@ -1496,7 +1516,7 @@
     if (!state.castOn) return;
     const cs = state.castSync;
     if (!cs) return;
-    castSetPlaying(!cs.playing);
+    return castSetPlaying(!cs.playing);
   }
   /** 本机从指定进度装载并播放当前曲（取消推送 / 音箱被占用 / 推送失败时用） */
   function localResumeTrack(t, posMs, autoplay) {

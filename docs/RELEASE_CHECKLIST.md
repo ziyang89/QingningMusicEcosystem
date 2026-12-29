@@ -45,7 +45,7 @@
 3. 同步 NAS `//192.168.5.6/软件/青柠音乐/`：全部新附件 + `versions.json`，删除旧版安装包，逐个校验 sha256 一致。
 4. 公网校验：`releases/latest/download/versions.json` 200 且各通道为 1.0.0 / 2.0.0；各附件 200 且下载后 sha256 一致。
 5. 提示用户在 NAS 应用中心升级 fpk 到 1.0.0（数据保留）；升级后 `GET /api/v1/client/version?platform=windows` 应返回 `source: github`（或 `clients.json`）与正确版本。
-6. 更新 `docs/ROADMAP.md`（M6 完成、1.0.0 已发布）、`.workbuddy/memory/YYYY-MM-DD.md`、`MEMORY.md`。
+6. 更新 `docs/ROADMAP.md`（M6 完成、1.0.0 已发布）、`.workbuddy/memory/YYYY-MM-DD.md`、`MEMORY.md`；同步更新 `README.md`（顶部徽章、最新下载链接、下载与安装表格、安装步骤附件名、各端功能说明版本号）。
 
 ## 4. 回滚预案
 

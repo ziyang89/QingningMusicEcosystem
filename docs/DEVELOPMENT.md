@@ -150,7 +150,7 @@ docker compose up -d        # 或 docker run，见 docker-compose.yml（/data �
 5. 建 GitHub Release（tag `vYYYY.MM.DD`，同日多版用 `-2`、`-3`；`--latest`），上传全部附件（含 `versions.json`）；说明**只写本次版本更新内容**（简洁列出更新项即可，不再附截图 / 下载表 / 安装步骤 / 进度表）。
 6. 同步 NAS 共享 `//192.168.5.6/软件/青柠音乐/`：新安装包 + `versions.json`，旧版安装包移入该目录下「旧版归档」子目录，逐一校验 sha256 一致。
 7. 校验公网：`https://github.com/ziyang89/QingningMusicEcosystem/releases/latest/download/versions.json` 与各附件 HTTP 200、sha256 一致。
-8. 更新 `docs/ROADMAP.md`、`docs/RELEASE_CHECKLIST.md`（追加本次发布记录）、工作区记忆日志。
+8. 更新 `docs/ROADMAP.md`、`docs/RELEASE_CHECKLIST.md`（追加本次发布记录）、工作区记忆日志；**并同步更新 `README.md`**：顶部徽章（server / Windows / Android 版本号）、「最新下载」链接、下载与安装表格（当前版本 / 附件名 / 体积）、安装步骤里的附件名、各端功能说明中的版本号。
 
 > 发布节奏约定：commit / push / Release / 传 NAS **只在用户明确指令时执行**；平时改动留在工作区，本地构建与测试验收并更新路线图 / 记忆即可。
 > 1.0.0 发布矩阵、历次版本发布记录与回滚步骤见 [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md)。

@@ -2,7 +2,7 @@
 
 > 本文件是 **1.0.0 发布执行单**（M6.4）。状态：**✅ 已于 2026-12-25 执行完毕**（Release `v2026.12.25-2`；执行结果见文末「发布记录」）。
 > 发版通用流程见 [`DEVELOPMENT.md §6`](DEVELOPMENT.md)；用户说明见 [`USER_GUIDE.md`](USER_GUIDE.md)。
-> 1.0.0 之后的各次发布记录见文末 §10–§13 及后续小节（最新已发布 **§21**：服务端 1.0.11 / Android 手机·平板 2.0.9 / Windows 1.0.6，Release `v2026.12.29-4`；当前修复批次预检记录见 §22）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
+> 1.0.0 之后的各次发布记录见文末 §10–§13 及后续小节（最新已发布 **§23**：服务端 1.0.13 / Windows 1.0.8，Release `v2026.12.30`；§22 为上一版 1.0.12 发布与验收记录）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
 
 ## 1. 版本矩阵
 
@@ -309,7 +309,7 @@
 | --- | --- |
 | 变更 | 服务端权限 fail-closed、普通点播清理旧托管队列、队列写盘失败回滚、revision 防旧任务覆盖新队列；Android 断线防双播、取消流转等待服务端确认停止、唤醒锁边沿、刷新 generation 防乱序；旧服务端回退时明确提示循环由本机控制 |
 | 提交 / Release | 提交 `268eb2a2e79a2d85f86f1f86733776c7a7`，已推送 `main`；Release `v2026.12.29-5` 已创建并作为最新发布 |
-| 产物 | Phone 2.1.0 (versionCode 28, 17,637,574B, sha256 `30c492e45d98d9b479cd8ea2f7cd598c815d35c59408829d98b41b429e670c46`); HD 2.1.0 (versionCode 24, 16,156,922B, sha256 `e7b7a86250dd351286b7a63a596a745b5b31c81a30866179b4e562057d1f8563`); Windows 1.0.7 (5,169,152B, sha256 `77c74599a7ee316fcdda669dc76b820cfa46c6ecc74cd0d925482063a4126b9e`); fnOS 1.0.12 (7,632,577B, sha256 `5eff41024ec96eec8368fa53a52bc5e48d46001471e54f6572fecca86951cffa`)；TV/车机附件沿用上一版 |
+| 产物 | Phone 2.1.0 (versionCode 28, 17,637,574B, sha256 `30c492e45d98d9b479cd8ea2f7cd598c815d35c59408829d98b41b429e670c46`); HD 2.1.0 (versionCode 24, 16,156,922B, sha256 `e7b7a86250dd351286b7a63a596a745b5b31c81a30866179b4e562057d1f8563`); Windows 1.0.7 (5,169,152B, sha256 `77c74599a7ee316fcdda669dc76b820cfa46c6ecc74cd0d925482063a4126b9e`); fnOS 1.0.12 (7,632,736B, sha256 `d7b49b01111ed3062623defb5564917461e28dfd06c73507f8e69080d18a9f94`，修正 changelog 重打包后最终值)；TV/车机附件沿用上一版 |
 | 回归 | Rust 53+1、accounts 71/0、qn-client Gradle、Phone/Pad release 构建均通过；Windows MSI 构建成功（WiX，包含 `<Condition>1</Condition>` 重链流程） |
 | NAS 同步 | `//192.168.5.6/软件/青柠音乐/` 已同步 Phone/HD 2.1.0、Windows 1.0.7、fpk 1.0.12、`versions.json`；对应新包 sha256 与本地一致；旧 Phone/HD 2.0.9、MSI 1.0.6、fpk 1.0.11 已移入「旧版归档」 |
 | NAS 运行状态 | `GET /api/v1/health` 已确认运行版本 **1.0.12**，音乐目录与账号数据接口正常 |
@@ -320,3 +320,13 @@
 | Windows 真实连接 | Windows 1.0.7 MSI / 可执行文件已构建并校验，但本轮未在桌面启动安装包做 GUI 登录及音箱操作；受当前真实音箱已被 Web 流转占用影响，未强行安装/抢占。 |
 | 未完成真机项 | 旧客户端与旧服务端互操作仍未单独做；Windows 仍需用户允许后进行安装、登录和实际流转验收。 |
 
+## 23. 服务端 1.0.13 / Windows 1.0.8 发布记录（2026-12-30 · 自适应推流与小爱暂停/恢复修复）
+
+| 项 | 结果 |
+| --- | --- |
+| 变更 | ① 服务端按设备自适应学习健康推流方式 `play_api_map`（`xiaomi.json` `playApiMap`）：Music API 候选 `music`→`music_type`→`url`（非 Music API 仅 `url`），首次下发 1.1s 后检查 `play_song_detail` + `status==1` 健康即记忆落盘，不限音箱型号；已学习/`url` 走零额外等待快路径，全部未健康确认但有下发成功保底 Ok。② `should_sync_last_cast_progress` 要求 `raw_pos>0` 才回写 `lastCast` 防止合成位置锁死，`soft_paused` 收紧，`value_i64` 兼容字符串数值。③ Web / Windows 幂等 `castSetPlaying`（4.5s 恢复宽限期、`otherCnt` 连续 3 次占用确认），Windows SMTC `Play`/`Pause` 分开派发事件并合入断线/停止 fail-closed 防双播保护 |
+| 提交 / Release | 代码与发布文档提交 `83d2417588ac633d3cb94f1eaacc93d002c7d49a`（tag `v2026.12.30` 指向它，已推送 `main`）；Release `v2026.12.30` 为 Latest（8 个附件，公网 `releases/latest` 指向 `v2026.12.30`） |
+| 产物 | `QingNingMusic_1.0.13_x86.fpk` **7,639,020B** sha256 `f742851dda4181b4cdb3b436e86413e2da8a3e8b4454f17db557fc22c27bea3f`（开发者证书签名，含 `META-INF/signature.json`，包内 manifest `version = 1.0.13` 且 changelog 为 1.0.13 文案）；`QingNingMusic-Windows-1.0.8-x64.msi` **5,169,152B** sha256 `dec43a1de675695686a0bf0305cf6ae7f8ff5c997c09d6810e2aaf34448b0d1f`（`Version="1.0.8"`，`Condition=1` WiX 重链） |
+| versions.json | `windows` `versionCode:10008` / `1.0.8` / `dec43a1d…b0d1f` / 5,169,152；`server` `1.0.13` / `f742851d…ea3f` / 7,639,020；5 个 Android 条目不变。公网 latest `versions.json` sha256 `acb4c8f653549224b988bf28e59abe5e2c1c771a69a5dea95fa7a79e1c20a319` 与本地一致 |
+| 验证 | 发布前：服务端 `cargo test --offline` 54+1 全过；真实 L17A 音箱 E2E 两轮暂停 0.86~0.90s（`halted=false`）、恢复无 `?from=` 重推且进度连续增长；自适应方案真机首次自动跳过 `music` 学习 `music_type`（3.88s）写入 `playApiMap`、第二次快路径 0.31s；Windows 前端 Node 源码仿真 13/13；Windows Tauri `cargo check --offline` 通过。发布后：Release 附件 8 个、非 draft 非 prerelease、公网 `versions.json` sha256 一致（注：当前沙箱环境拦截 `msiexec /a` 解包与 COM 读取，MSI 校验基于 WiX candle/light exit 0 与 `main.wxs` `Version="1.0.8"`/`<Condition>1</Condition>`） |
+| NAS 同步 | `//192.168.5.6/软件/青柠音乐/` 已放入 fpk 1.0.13、MSI 1.0.8、`versions.json` 并逐一核对 sha256 一致（5 个 Android APK 原有 sha256 亦与 `versions.json` 全部一致）；旧 fpk 1.0.12 与 MSI 1.0.7 已移入「旧版归档」。NAS 上正在运行的服务端程序待用户在飞牛应用中心安装 1.0.13 升级（数据保留），Windows 用户安装 1.0.8 MSI 覆盖升级 |

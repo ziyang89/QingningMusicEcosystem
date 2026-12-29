@@ -302,3 +302,18 @@
 | versions.json | `phone` 2.0.9 / 27 / sha256 `96d11680…6631f` / 17,621,211；`hd` 2.0.9 / 23 / sha256 `e545d0f8…7c3c89` / 16,156,918；`windows` 1.0.6 / 10006 / sha256 `d22ddfbb…11a3` / 5,169,152；`server` 1.0.11 / `QingNingMusic_1.0.11_x86.fpk` / 7,621,099；其余条目不变 |
 | Release | `v2026.12.29-4`（Latest）「青柠音乐 · 服务端 1.0.11 / 手机·平板 2.0.9 / Windows 1.0.6（2026-12-29 · 服务端托管流转队列：息屏/杀后台自动连播）」；附件 8 个（5 APK + MSI 1.0.6 + fpk 1.0.11 + `versions.json`） |
 | CI / Docker / NAS | 提交 `28bb53a` 的 **CI**（run `52546288685`，3m2s）与 **Docker 镜像（服务端）**（run `52546288099`，5m27s）均 `completed / success`；ghcr.io `ziyang89/qingning-music` 标签 `latest` 与 `1.0.11`（linux/amd64 + linux/arm64）manifest 匿名查询均 HTTP 200。**NAS 共享目录已于 2026-12-29 23:07 按用户「同步」指令同步**：`//192.168.5.6/软件/青柠音乐/` 已放入 Phone 2.0.9 / HD 2.0.9 / MSI 1.0.6 / fpk 1.0.11 / `versions.json`，sha256 全部与 Release 附件一致（`versions.json` sha256 `875d4d15…`）；旧版 Phone 2.0.8 / HD 2.0.8 / MSI 1.0.5 / fpk 1.0.9 已移入「旧版归档」（NAS 本无 1.0.10 fpk，无需归档）；NAS 上正在运行的服务端程序仍待用户在应用中心安装 1.0.11 fpk 升级 |
+
+## 22. 服务端 1.0.12 / 手机·平板 2.1.0 / Windows 1.0.7 发布记录（2026-12-30 · 全量审查修复）
+
+| 项 | 结果 |
+| --- | --- |
+| 变更 | 服务端权限 fail-closed、普通点播清理旧托管队列、队列写盘失败回滚、revision 防旧任务覆盖新队列；Android 断线防双播、取消流转等待服务端确认停止、唤醒锁边沿、刷新 generation 防乱序；旧服务端回退时明确提示循环由本机控制 |
+| 提交 / Release | 提交 `268eb2a2e79a2d85f86f1f86733776c7a7`，已推送 `main`；Release `v2026.12.29-5` 已创建并作为最新发布 |
+| 产物 | Phone 2.1.0 (versionCode 28, 17,637,574B, sha256 `30c492e45d98d9b479cd8ea2f7cd598c815d35c59408829d98b41b429e670c46`); HD 2.1.0 (versionCode 24, 16,156,922B, sha256 `e7b7a86250dd351286b7a63a596a745b5b31c81a30866179b4e562057d1f8563`); Windows 1.0.7 (5,169,152B, sha256 `77c74599a7ee316fcdda669dc76b820cfa46c6ecc74cd0d925482063a4126b9e`); fnOS 1.0.12 (7,632,577B, sha256 `5eff41024ec96eec8368fa53a52bc5e48d46001471e54f6572fecca86951cffa`)；TV/车机附件沿用上一版 |
+| 回归 | Rust 53+1、accounts 71/0、qn-client Gradle、Phone/Pad release 构建均通过；Windows MSI 构建成功（WiX，包含 `<Condition>1</Condition>` 重链流程） |
+| NAS 同步 | `//192.168.5.6/软件/青柠音乐/` 已同步 Phone/HD 2.1.0、Windows 1.0.7、fpk 1.0.12、`versions.json`；对应新包 sha256 与本地一致；旧 Phone/HD 2.0.9、MSI 1.0.6、fpk 1.0.11 已移入「旧版归档」 |
+| NAS 运行状态 | `GET /api/v1/health` 已确认运行版本 **1.0.12**，音乐目录与账号数据接口正常 |
+| 真机只读检查 | 平板 `fa705e3e` 已安装 2.1.0 (versionCode 24)，媒体会话暂停且无正在播放；手机 `fe1de91a` 仍为 2.0.9 (versionCode 27)，媒体会话未显示正在播放。未对手机执行安装、强停、重启或播放操作，以免打断用户当前使用 |
+| 真机交互验收 | 平板 `fa705e3e` 已完成：2.1.0 连接 Xiaomi Sound Pro 成功流转；关闭 Wi-Fi 等待约 18 秒后本机自动暂停、未回退出声（防双播通过）；恢复 Wi-Fi 后输出面板显示音箱「已暂停 · 恋人心」，点击「本机」后保持暂停，未出现音箱未停而本机抢播的竞态（取消等待停止通过）。测试后 Wi-Fi 已恢复，设备停在本机暂停状态。手机 `fe1de91a` 已安装 2.1.0，但未执行播放/断网操作，避免重复占用音箱。 |
+| 未完成真机项 | 停止失败提示和服务端托管队列自动切歌仍需单独构造失败/短曲队列场景；本轮未强行模拟停止失败，也未等待 3 分钟歌曲自然结束。 |
+

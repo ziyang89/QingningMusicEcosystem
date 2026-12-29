@@ -271,3 +271,21 @@
 | versions.json | `phone` 2.0.8 / 26 / sha256 `7356bf83…d9fd` / 17,621,193；`hd` 2.0.8 / 22 / sha256 `a6bf9208…f829` / 16,156,924；`windows` 1.0.5 / 10005 / sha256 `54274a84…d97c` / 5,156,864；`server` 1.0.9 / `QingNingMusic_1.0.9_x86.fpk` / 7,488,819；其余条目不变 |
 | Release | `v2026.12.29-3`（Latest）「青柠音乐 · 服务端 1.0.9 / 手机·平板 2.0.8 / Windows 1.0.5（2026-12-29 · 小爱流转判定重做与息屏切歌修复）」；附件 8 个（Phone 2.0.8 / HD 2.0.8 + TV 2.0.5 / TV 兼容版 2.0.6 / Car 2.0.5 + MSI 1.0.5 + fpk 1.0.9 + `versions.json`）；公网 latest 链接全部 200，远程 `versions.json` phone 2.0.8 / 26、hd 2.0.8 / 22、windows 1.0.5 / 10005、server 1.0.9，全部附件 sha256 与本地一致 |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 `QingNingMusic-Phone-2.0.8-release.apk`、`QingNingMusic-HD-2.0.8-release.apk`、`QingNingMusic-Windows-1.0.5-x64.msi`、`QingNingMusic_1.0.9_x86.fpk`、`versions.json`（sha256 全部一致）；旧版 Phone 2.0.7 / HD 2.0.7 / MSI 1.0.4 / fpk 1.0.8 移入「旧版归档」 |
+
+## 20. 未发布迭代预检记录（服务端 1.0.11 / 手机·平板 2.0.9 / Windows 1.0.6 · 待用户指令打包发布）
+
+> 状态：**代码与验证已完成，未打包（1.0.10 fpk 除外）、未 commit、未发 Release、未同步 NAS**。发布时需用户明确「提交 / 打包 / 发布 / 同步」指令后执行。
+> 注：服务端 **1.0.10**（授权回调自动重启 + 引导音箱图标）曾单独打过签名包 `dist/QingNingMusic_1.0.10_x86.fpk`（sha256 `735629bb…c3f6`）且用户 NAS 已安装 1.0.10；其代码现已包含在 1.0.11 中。正式发布下一版应直接从 **1.0.11** 起打（跳过 1.0.10 发布）。
+
+| 预检项 | 状态与结果 |
+| --- | --- |
+| 版本号 | `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 已为 **1.0.11**；`pad-app` **2.0.9（23）**、`phone-app` **2.0.9（27）**；Windows `Cargo.toml` / `tauri.conf.json` **1.0.6**。TV 2.0.5 / TV 兼容版 2.0.6 / 车机 2.0.5 不变 |
+| 文档同步 | `CHANGELOG.md`（1.0.11 未发布段 + 1.0.10 打包未发布段）、`API.md`（§5.1 `/cast/queue` 三接口与 `queue` 字段）、`README.md`（下载表保持已发布版本，功能说明补 1.0.11/2.0.9/1.0.6 未发布特性）、`fnos/README.md`、`ROADMAP.md` 已更新；正式发布时需再核对版本号、日期、下载表与附件名 |
+| 服务端单测 | `cargo test --offline`：**53 + 1 通过**（含新增近尾卡顿墙上时钟防误切 `queue_clock_never_false_ends_when_position_stalls_near_end`） |
+| 服务端 E2E | dev 服务端 + mock 小米云（最终 lead-cap 代码复跑）：**27 PASS / 0 FAIL**（完整队列推流、服务端自动连切、列表循环回绕、单曲循环、`playNow=false` 不推流、冻结 8s 不切、显式暂停不切、恢复后切歌、音箱被占 `active=false` 不抢音箱、手动重推恢复、`DELETE` 只停切歌不停音箱、服务端重启恢复、随机模式、`/cast/stop` 清队列） |
+| 前端 / 接口测试 | Web + Windows 真实函数抽取 Node 仿真 **16 PASS / 0 FAIL**（冻结时钟、托管 `castDoEnded` 零推流、`adoptServerTrack` 跟随换 token、旧模式兼容、`playNow=true` 404 回退 `/cast/play`、`playNow=false` 404 不重推）；Android `CastQueueTest` **4/4 PASSED** |
+| Windows 编译检查 | `cargo +stable check --offline` 通过（v1.0.6；须将 WinLibs MinGW `mingw64/bin` 置于 `~/.cargo/bin` 之前避免错误 `dlltool` 报 `os error 1006`）；MSI 尚未打包 |
+| Android 构建 | `phone-app` `assembleRelease`（2.0.9/27）与 `pad-app` `assembleRelease`（2.0.9/23）均 `BUILD SUCCESSFUL`（未改签名配置，沿用项目正式签名） |
+| 真机验证（平板 `fa705e3e`） | **19 PASS / 0 FAIL**（2.0.9 debuggable 同签名覆盖包连 dev 1.0.11 + mock 小米云）：移出电池优化白名单（非「无限制」）→ UI 发起托管上传完整队列 → 释放 `PARTIAL_WAKE_LOCK` → 息屏 `mWakefulness=Asleep` + `force-idle` Doze 下服务端自动连切 ≥2 首且全程零唤醒锁 → `am force-stop` 杀后台后服务端继续自动切歌 → 重开 App 自动接回（`castOn=true`、左栏显示当前服务端曲目、无唤醒锁）→ UI 点「切回本机播放」清空服务端队列且音箱停止。测后已恢复真实 NAS 会话与电池白名单，并用最新正式 `assembleRelease` 包覆盖掉 debug 测试包 |
+| 未测项 | 手机 `fe1de91a` 因测试时正由用户用于真实音箱流转听歌而**全程未动**（手机 2.0.9 Release APK 已构建待用，逻辑与平板同步）；Windows MSI 实机安装与 Web 实机连真实音箱未做发布前回归 |
+| 发布后待办（执行发布时） | 打签名 fpk 1.0.11 + Windows MSI 1.0.6 → 按 Release 规范上传 8 附件 + 更新 `versions.json`（phone 27/2.0.9、hd 23/2.0.9、windows 10006/1.0.6、server 1.0.11）→ 同步 NAS 共享目录并把旧版移入「旧版归档」→ 提示用户在飞牛应用中心升级服务端（升级后旧客户端无需更新即可自动回退兼容，四端更新后开启托管） |

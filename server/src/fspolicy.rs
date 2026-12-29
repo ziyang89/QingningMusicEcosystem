@@ -158,7 +158,7 @@ pub fn dir_allowed(canon: &Path, raw: &str, policy: &DirPolicy) -> Result<(), St
             }
             if !roots.iter().any(|r| within(canon, r)) {
                 return Err(
-                    "该文件夹不在已授权的存储目录内：请在飞牛应用中心「青柠音乐 → 应用设置 → 可访问文件」授权该文件夹后再试"
+                    "该文件夹不在已授权的存储目录内：请在飞牛应用中心「青柠音乐 → 应用设置 → 可访问文件」授权该文件夹（刚修改过授权可重启一次应用使其生效）后再试"
                         .into(),
                 );
             }

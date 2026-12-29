@@ -315,6 +315,12 @@ async fn cast_play(ctx: State<'_, Arc<AppCtx>>, track_id: String) -> Result<Valu
 }
 
 #[tauri::command]
+async fn cast_queue(ctx: State<'_, Arc<AppCtx>>, track_ids: Vec<String>, index: usize, current_track_id: String, mode: String, play_now: bool) -> Result<Value, String> {
+    let c = ctx.inner().clone();
+    run(move || c.cast_queue(track_ids, index, &current_track_id, &mode, play_now)).await?
+}
+
+#[tauri::command]
 async fn cast_stop(ctx: State<'_, Arc<AppCtx>>) -> Result<Value, String> {
     let c = ctx.inner().clone();
     run(move || c.cast_stop()).await?
@@ -667,6 +673,7 @@ fn main() {
             cast_devices,
             cast_select_device,
             cast_play,
+            cast_queue,
             cast_stop,
             cast_live,
             cast_pause,

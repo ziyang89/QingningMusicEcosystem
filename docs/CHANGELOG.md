@@ -5,6 +5,23 @@
 
 ## 服务端（`server/` / 内置 Web 端）
 
+### 1.0.11（2026-12-29 发布）
+
+- **服务端托管流转队列（方案 A：息屏 / 杀后台 / 关网页也能自动连播）**
+  - 新增接口 `POST /api/v1/cast/queue`（`trackIds` / `index` / `currentTrackId` / `mode("list"|"one"|"shuffle")` / `playNow` 默认 `true`，上限 10000 首）：`playNow=true` 立即推 `trackIds[index]` 并开始服务端自动连播；`playNow=false` 只同步队列 / 下标 / 循环模式（按 `currentTrackId` 对齐下标）不推流。另有 `GET /api/v1/cast/queue`、`DELETE /api/v1/cast/queue`（只停服务端自动切歌，不清音箱当前曲）。
+  - 队列结构 `{ trackIds, index, mode, userId, userName, active, updatedAt }`，原子持久化到 `data_dir/cast-queue.json`（0600）；服务端重启后若 `active=true` 会自动恢复监督。`/cast/live`、`/cast/status` 新增 `queue` 字段。
+  - 后台监督循环 `spawn_cast_queue_supervisor`：无活跃队列每 2s 仅查本地内存（不访问小米云）；有活跃队列每 1.2s 一轮串行持 `CAST_OP` 探测音箱并用可冻结歌曲时钟判定曲尾后推下一首（同时刷新占用者心跳 `last_seen_ms`）。`Ended` 按 token 20s 去重且动作间隔 ≥3s；普通推流失败退避 15s；**音箱被其它音频占用只置 `queue.active=false` 落盘停自动连播，绝不抢音箱**；`last_cast` 为空且音箱空闲 ≥30s 时重推当前曲恢复会话。`POST /cast/stop` 与释放占用会一并清空托管队列。
+  - **非流转（本机播放）的队列 / 切歌 / 循环模式仍完全由客户端本地管理**；服务端托管队列只在流转期间存在。
+  - **四端接入**：Web（随服务端）、Windows **1.0.6**、Android 手机 **2.0.9（27）** / 平板 **2.0.9（23）** 手动点歌 / 切歌上传完整队列；检测到 `queue.active=true` 时关闭本地自动切歌（托管态 `castDoEnded` 只更新 UI 不推流）、跟随服务端 `lastCast.token` 变化自动对齐曲目与进度；`playNow=false` 同步循环模式。Android 托管生效即释放手机端 `PARTIAL_WAKE_LOCK` + Wi-Fi 锁（「息屏流转保护」提示托管模式无需开启），且冷启动 / 回前台发现服务端有本账号正在进行的活跃托管队列会自动接回显示与控制（不重复推流，手动取消后 10s 内不自动接回）。
+  - **兼容旧服务端与误回退收紧**：客户端调 `/cast/queue` 遇 404（旧版服务端）时，仅 `playNow=true` 回退 `/cast/play` 并退回本地自动切歌 + 本机唤醒锁旧模式；`playNow=false` 只返回 `{ ok:true, queue:null }` 不重推当前曲。
+- 版本：服务端 **1.0.11**、Android 手机 **2.0.9（27）**、平板 **2.0.9（23）**、Windows **1.0.6**（Web 随服务端；TV 2.0.5 / TV 兼容版 2.0.6 / 车机 2.0.5 沿用）。
+- **修复近尾位置卡顿在 4s 冻结阈值生效前的墙上时钟误切**：位置在接近曲尾处卡住（如 5042ms 曲卡在 4600ms）时，墙上时钟最多领先实测位置 1.5s（`pos_base <= cur_pos + 1500`），避免冻结判定 4s 宽限内提前越过 `dur+1500ms` 误判播完。服务端与 Web / Windows / Android 五处同构逻辑同步修正，新增回归单测。
+
+### 1.0.10（2026-12-29 单独打包内部验证，未发 Release，内容已并入 1.0.11）
+
+- **飞牛「可访问文件」修改后无需手动重启即可生效**：`fnos/qingningmusic/cmd/config_callback` 原为空白脚本，用户在应用中心改完授权保存后，运行中的后端进程仍持有启动时的旧 `TRIM_DATA_ACCESSIBLE_PATHS` 快照，导致添加已授权目录提示「不在已授权的存储目录内」。现改为：若应用原本处于运行状态，自动调用 `cmd/main` 停止并以最新环境变量重新启动（原本停止的保持停止），并写入 `${TRIM_PKGVAR}/info.log`；`fspolicy` 授权拒绝提示补充「刚修改过授权可重启一次应用使其生效」兜底说明。
+- **修复引导「小米账号已登录」卡片音箱图标样式异常**：原 `i-speaker` 图形（顶部横杠 + 底部小圆）在 18px 下形似小锁，且 `.setup-cast__ok span` 覆盖了图标容器的 `display:grid` 与主题色导致图标缩小偏移到左上角；现将 `i-speaker` 改为上下双喇叭圆造型（Web 流转按钮、设置页同步更新；Web 与 Windows 的 `index.html` 同步），选择器收窄为 `.setup-cast__ok > div > span`，图标调为 20px 居中。
+
 ### 1.0.9（2026-12-29 发布）
 
 - **流转播完判定重做：可冻结歌曲时钟（修复「播到一半就切歌」）**

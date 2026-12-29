@@ -86,6 +86,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/cast/device", post(cast_device))
         .route("/api/v1/cast/config", post(cast_config))
         .route("/api/v1/cast/play", post(cast_play))
+        .route("/api/v1/cast/queue", post(cast_queue_set).get(cast_queue_get).delete(cast_queue_clear))
         .route("/api/v1/cast/pause", post(cast_pause))
         .route("/api/v1/cast/resume", post(cast_resume))
         .route("/api/v1/cast/stop", post(cast_stop))
@@ -2249,6 +2250,55 @@ async fn cast_play(State(st): State<AppState>, user: AuthUser, Json(req): Json<C
         "lastCast": out.last_cast,
         "status": out.status,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CastQueueReq {
+    track_ids: Vec<String>,
+    #[serde(default)]
+    index: usize,
+    #[serde(default)]
+    current_track_id: String,
+    #[serde(default)]
+    mode: String,
+    #[serde(default = "cast_queue_play_now_default")]
+    play_now: bool,
+}
+
+fn cast_queue_play_now_default() -> bool {
+    true
+}
+
+/// 服务端托管流转队列：上传/同步队列与播放模式，playNow=true 时立即推当前曲并开始服务端自动连播
+async fn cast_queue_set(State(st): State<AppState>, user: AuthUser, Json(req): Json<CastQueueReq>) -> AppResult<Json<JsonValue>> {
+    require_cast_allowed(&st, &user)?;
+    let owner_name = cast_owner_name(&st, &user);
+    xiaomi::set_cast_queue(
+        &st,
+        &user.user_id,
+        &owner_name,
+        req.track_ids,
+        req.index,
+        &req.current_track_id,
+        &req.mode,
+        req.play_now,
+    )
+    .await
+    .map(ok)
+    .map_err(cast_play_err)
+}
+
+async fn cast_queue_get(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    require_cast_allowed(&st, &user)?;
+    let g = st.xiaomi.lock().await;
+    Ok(ok(json!({ "queue": g.queue })))
+}
+
+async fn cast_queue_clear(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {
+    require_cast_allowed(&st, &user)?;
+    xiaomi::clear_cast_queue_api(&st, &user.user_id, user.is_admin).await.map_err(cast_play_err)?;
+    Ok(ok(json!({ "ok": true })))
 }
 
 async fn cast_pause(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<JsonValue>> {

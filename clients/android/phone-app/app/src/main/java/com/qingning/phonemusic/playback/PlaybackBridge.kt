@@ -31,6 +31,8 @@ data class CastShadow(
     val positionMs: Long,
     val durationMs: Long,
     val item: MediaItem,
+    /** 服务端托管连播中（服务端负责切歌）：手机无需持有唤醒锁，息屏也不影响音箱连播 */
+    val serverManaged: Boolean = false,
 )
 
 /**

@@ -227,6 +227,10 @@ object LibraryRepository {
     /** 把某首推给小爱音箱（被其他用户占用时抛 Conflict 异常，消息可直接展示） */
     suspend fun castPlay(trackId: String): CastPushResult = qn.castPlay(trackId)
 
+    /** 上传/同步服务端托管队列；playNow=true 推当前曲并开启服务端自动切歌（旧服务端自动回退单机推流） */
+    suspend fun castQueue(trackIds: List<String>, index: Int, currentTrackId: String, mode: String, playNow: Boolean): CastPushResult =
+        qn.castQueue(trackIds, index, currentTrackId, mode, playNow)
+
     suspend fun castPause(): CastStatusInfo = qn.castPause()
     suspend fun castResume(): CastStatusInfo = qn.castResume()
     suspend fun castStop(): CastStatusInfo = qn.castStop()

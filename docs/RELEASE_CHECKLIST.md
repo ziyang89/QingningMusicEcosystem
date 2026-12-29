@@ -2,7 +2,7 @@
 
 > 本文件是 **1.0.0 发布执行单**（M6.4）。状态：**✅ 已于 2026-12-25 执行完毕**（Release `v2026.12.25-2`；执行结果见文末「发布记录」）。
 > 发版通用流程见 [`DEVELOPMENT.md §6`](DEVELOPMENT.md)；用户说明见 [`USER_GUIDE.md`](USER_GUIDE.md)。
-> 1.0.0 之后的各次发布记录见文末 §10–§13（最新 §19：服务端 1.0.9 / Android 手机·平板 2.0.8 / Windows 1.0.5，Release `v2026.12.29-3`）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
+> 1.0.0 之后的各次发布记录见文末 §10–§13 及后续小节（最新已发布 **§21**：服务端 1.0.11 / Android 手机·平板 2.0.9 / Windows 1.0.6，Release `v2026.12.29-4`；§20 为其发布前预检记录）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
 
 ## 1. 版本矩阵
 
@@ -274,7 +274,7 @@
 
 ## 20. 未发布迭代预检记录（服务端 1.0.11 / 手机·平板 2.0.9 / Windows 1.0.6 · 待用户指令打包发布）
 
-> 状态：**代码与验证已完成，未打包（1.0.10 fpk 除外）、未 commit、未发 Release、未同步 NAS**。发布时需用户明确「提交 / 打包 / 发布 / 同步」指令后执行。
+> 状态（已更新）：**已于 2026-12-29 按用户「打包发布」指令完成打包、提交推送与 Release 发布（`v2026.12.29-4`，执行结果见 §21）；未传 NAS 共享目录**（用户指令未含「同步」）。以下保留发布前预检快照。
 > 注：服务端 **1.0.10**（授权回调自动重启 + 引导音箱图标）曾单独打过签名包 `dist/QingNingMusic_1.0.10_x86.fpk`（sha256 `735629bb…c3f6`）且用户 NAS 已安装 1.0.10；其代码现已包含在 1.0.11 中。正式发布下一版应直接从 **1.0.11** 起打（跳过 1.0.10 发布）。
 
 | 预检项 | 状态与结果 |
@@ -289,3 +289,16 @@
 | 真机验证（平板 `fa705e3e`） | **19 PASS / 0 FAIL**（2.0.9 debuggable 同签名覆盖包连 dev 1.0.11 + mock 小米云）：移出电池优化白名单（非「无限制」）→ UI 发起托管上传完整队列 → 释放 `PARTIAL_WAKE_LOCK` → 息屏 `mWakefulness=Asleep` + `force-idle` Doze 下服务端自动连切 ≥2 首且全程零唤醒锁 → `am force-stop` 杀后台后服务端继续自动切歌 → 重开 App 自动接回（`castOn=true`、左栏显示当前服务端曲目、无唤醒锁）→ UI 点「切回本机播放」清空服务端队列且音箱停止。测后已恢复真实 NAS 会话与电池白名单，并用最新正式 `assembleRelease` 包覆盖掉 debug 测试包 |
 | 未测项 | 手机 `fe1de91a` 因测试时正由用户用于真实音箱流转听歌而**全程未动**（手机 2.0.9 Release APK 已构建待用，逻辑与平板同步）；Windows MSI 实机安装与 Web 实机连真实音箱未做发布前回归 |
 | 发布后待办（执行发布时） | 打签名 fpk 1.0.11 + Windows MSI 1.0.6 → 按 Release 规范上传 8 附件 + 更新 `versions.json`（phone 27/2.0.9、hd 23/2.0.9、windows 10006/1.0.6、server 1.0.11）→ 同步 NAS 共享目录并把旧版移入「旧版归档」→ 提示用户在飞牛应用中心升级服务端（升级后旧客户端无需更新即可自动回退兼容，四端更新后开启托管） |
+
+## 21. 服务端 1.0.11 / 手机·平板 2.0.9 / Windows 1.0.6 发布记录（2026-12-29 · 服务端托管流转队列）
+
+| 项 | 结果 |
+| --- | --- |
+| 变更 | ① **服务端托管流转队列（方案 A）**：新增 `POST/GET/DELETE /api/v1/cast/queue`（`playNow=false` 仅同步队列/模式不推流），队列持久化 `data_dir/cast-queue.json` 重启恢复；1.2s 后台监督循环接管自动切歌（占用者心跳自动续期、失败退避 15s、音箱被其它音频占用只置 `active=false` 绝不抢音箱、`/cast/stop` 清空队列）；**非流转本机队列仍归客户端本地**。四端接入（Web 随服务端、Windows 1.0.6、手机/平板 2.0.9）：托管时关本地切歌、Android 释放唤醒锁（电池优化非「无限制」也可息屏连播）、重开 App 自动接回；旧服务端 404 仅 `playNow=true` 回退 `/cast/play`。② **近尾防误切**：墙上时钟最多领先实测位置 1.5s（5 处同构 + 回归单测）。③ **1.0.10 内部包内容并入**：`config_callback` 修改「可访问文件」后自动重启后端 + `i-speaker` 双喇叭图标与居中 CSS 修复 |
+| 提交 | 代码与发布文档提交 `28bb53a`（`28bb53a1e27a4ea557189493250214bc46886c48`，tag `v2026.12.29-4` 指向它）+ 发布记录文档提交（紧随本行之后） |
+| 产物 | `QingNingMusic_1.0.11_x86.fpk` **7,621,099B** sha256 `45f8df80ded3a63ceaed1cea993e1aec0fe4a10bc65bfe94ea6ad0b2184ea82e`（开发者证书签名，包内 manifest `version = 1.0.11`、`config_callback` 纯 LF、内嵌二进制 16,589,080B sha256 `846787b301c85e4cf1b4041ef4d4278d8e681b24d35ffa54ee4fe643c3614a63`）；`QingNingMusic-Windows-1.0.6-x64.msi` **5,169,152B** sha256 `d22ddfbb3bbc213344e34d56fed57385a7f8ca18dc84afcb914fcfd03b7d11a3`（WiX `<Condition>1</Condition>` 重链，`msiexec /a` 解包 exe sha256 `b2771e8b…` 与构建产物一致，FileVersion / ProductVersion 1.0.6）；`QingNingMusic-Phone-2.0.9-release.apk` **17,621,211B** sha256 `96d116808d7b3c352a1763432eecf86ff0ce8bc5ce52c278e3729f4d4116631f`（versionCode 27 / 2.0.9）；`QingNingMusic-HD-2.0.9-release.apk` **16,156,918B** sha256 `e545d0f8bcbfe97292bad15b5d955625d01f65eee45b1ef5f90e2280787c3c89`（versionCode 23 / 2.0.9） |
+| 验证 | 发布前：`cargo test --offline` 53+1、`accounts_test.py` 71/0、服务端托管 E2E 27/0、Web/Win 源码仿真 16/0、`CastQueueTest` 4/4、平板真机 19/0（非电池白名单息屏 Doze 连播、杀后台连播、重开自动接回、UI 取消清空队列停音箱）；发布后：`releases/latest` 指向 `v2026.12.29-4`、tag 指向 `28bb53a`，公网 latest 8 个附件全部 HTTP 200 且下载 sha256 与本地完全一致 |
+| 其余组件 | Android TV 2.0.5、TV 兼容版 2.0.6、车机 2.0.5 与 `v2026.12.29-3` 相同，附件沿用（sha256 与 `versions.json` 一致） |
+| versions.json | `phone` 2.0.9 / 27 / sha256 `96d11680…6631f` / 17,621,211；`hd` 2.0.9 / 23 / sha256 `e545d0f8…7c3c89` / 16,156,918；`windows` 1.0.6 / 10006 / sha256 `d22ddfbb…11a3` / 5,169,152；`server` 1.0.11 / `QingNingMusic_1.0.11_x86.fpk` / 7,621,099；其余条目不变 |
+| Release | `v2026.12.29-4`（Latest）「青柠音乐 · 服务端 1.0.11 / 手机·平板 2.0.9 / Windows 1.0.6（2026-12-29 · 服务端托管流转队列：息屏/杀后台自动连播）」；附件 8 个（5 APK + MSI 1.0.6 + fpk 1.0.11 + `versions.json`） |
+| CI / Docker / NAS | 提交 `28bb53a` 的 **CI**（run `52546288685`，3m2s）与 **Docker 镜像（服务端）**（run `52546288099`，5m27s）均 `completed / success`；ghcr.io `ziyang89/qingning-music` 标签 `latest` 与 `1.0.11`（linux/amd64 + linux/arm64）manifest 匿名查询均 HTTP 200。**NAS 共享目录未同步**（本次指令「打包发布」不含「同步」；NAS 上当前运行服务端仍为 1.0.10，待用户手动安装 1.0.11 fpk 或另行下令「同步」） |

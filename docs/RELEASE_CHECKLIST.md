@@ -2,7 +2,7 @@
 
 > 本文件是 **1.0.0 发布执行单**（M6.4）。状态：**✅ 已于 2026-12-25 执行完毕**（Release `v2026.12.25-2`；执行结果见文末「发布记录」）。
 > 发版通用流程见 [`DEVELOPMENT.md §6`](DEVELOPMENT.md)；用户说明见 [`USER_GUIDE.md`](USER_GUIDE.md)。
-> 1.0.0 之后的各次发布记录见文末 §10–§13 及后续小节（最新已发布 **§21**：服务端 1.0.11 / Android 手机·平板 2.0.9 / Windows 1.0.6，Release `v2026.12.29-4`；§20 为其发布前预检记录）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
+> 1.0.0 之后的各次发布记录见文末 §10–§13 及后续小节（最新已发布 **§21**：服务端 1.0.11 / Android 手机·平板 2.0.9 / Windows 1.0.6，Release `v2026.12.29-4`；当前修复批次预检记录见 §22）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
 
 ## 1. 版本矩阵
 
@@ -279,7 +279,7 @@
 
 | 预检项 | 状态与结果 |
 | --- | --- |
-| 版本号 | `server/Cargo.toml` 与 `fnos/qingningmusic/manifest` 已为 **1.0.11**；`pad-app` **2.0.9（23）**、`phone-app` **2.0.9（27）**；Windows `Cargo.toml` / `tauri.conf.json` **1.0.6**。TV 2.0.5 / TV 兼容版 2.0.6 / 车机 2.0.5 不变 |
+| 版本号 | 修复版已提升为：服务端 **1.0.12**、手机 **2.1.0（28）**、平板 **2.1.0（24）**、Windows **1.0.7**；TV 2.0.5 / TV 兼容版 2.0.6 / 车机 2.0.5 不变 |
 | 文档同步 | `CHANGELOG.md`（1.0.11 未发布段 + 1.0.10 打包未发布段）、`API.md`（§5.1 `/cast/queue` 三接口与 `queue` 字段）、`README.md`（下载表保持已发布版本，功能说明补 1.0.11/2.0.9/1.0.6 未发布特性）、`fnos/README.md`、`ROADMAP.md` 已更新；正式发布时需再核对版本号、日期、下载表与附件名 |
 | 服务端单测 | `cargo test --offline`：**53 + 1 通过**（含新增近尾卡顿墙上时钟防误切 `queue_clock_never_false_ends_when_position_stalls_near_end`） |
 | 服务端 E2E | dev 服务端 + mock 小米云（最终 lead-cap 代码复跑）：**27 PASS / 0 FAIL**（完整队列推流、服务端自动连切、列表循环回绕、单曲循环、`playNow=false` 不推流、冻结 8s 不切、显式暂停不切、恢复后切歌、音箱被占 `active=false` 不抢音箱、手动重推恢复、`DELETE` 只停切歌不停音箱、服务端重启恢复、随机模式、`/cast/stop` 清队列） |

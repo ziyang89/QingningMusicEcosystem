@@ -2036,22 +2036,24 @@ async fn stats(State(st): State<AppState>, _user: AuthUser) -> AppResult<Json<Js
 // ---------------------------------------------------------------- 小爱音箱流转（Mina UBus 适配，见 xiaomi.rs）
 
 /// 账号当前是否允许使用小爱流转：最高权限管理员始终允许；其余看 users.cast_enabled（默认允许）
-fn user_cast_allowed(st: &AppState, user_id: &str) -> bool {
-    st.db
-        .call(|c| {
-            c.query_row("SELECT is_owner, cast_enabled FROM users WHERE id = ?1", [user_id], |r| {
-                Ok(r.get::<_, i64>(0)? != 0 || r.get::<_, i64>(1)? != 0)
-            })
-            .optional()
-        })
-        .ok()
-        .flatten()
-        .unwrap_or(true)
+fn user_cast_allowed(st: &AppState, user_id: &str) -> AppResult<bool> {
+    let row: Option<(i64, i64)> = st.db.call(|c| {
+        c.query_row(
+            "SELECT is_owner, cast_enabled FROM users WHERE id = ?1",
+            [user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+    })?;
+    let Some((is_owner, cast_enabled)) = row else {
+        return Err(AppError::unauthorized("账号不存在或已失效"));
+    };
+    Ok(is_owner != 0 || cast_enabled != 0)
 }
 
-/// 未开启流转权限的账号调用流转接口 → 403
+/// 未开启流转权限的账号调用流转接口 → 403；数据库异常默认拒绝
 fn require_cast_allowed(st: &AppState, user: &AuthUser) -> AppResult<()> {
-    if user_cast_allowed(st, &user.user_id) {
+    if user_cast_allowed(st, &user.user_id)? {
         Ok(())
     } else {
         Err(AppError::forbidden("当前账号未开启小爱流转，请联系管理员"))
@@ -2074,7 +2076,7 @@ async fn cast_status(State(st): State<AppState>, user: AuthUser) -> AppResult<Js
     let mut snap = xiaomi::snapshot(&st, &user.user_id, user.is_admin).await;
     if let Some(o) = snap.as_object_mut() {
         o.insert("castBase".into(), json!(base));
-        o.insert("castAllowed".into(), json!(user_cast_allowed(&st, &user.user_id)));
+        o.insert("castAllowed".into(), json!(user_cast_allowed(&st, &user.user_id)?));
     }
     Ok(ok(snap))
 }
@@ -2240,6 +2242,8 @@ async fn cast_play(State(st): State<AppState>, user: AuthUser, Json(req): Json<C
         return Ok(ok(json!({ "dryRun": true, "url": url, "token": media.token, "format": media.format, "transcode": media.transcode })));
     }
     let owner_name = cast_owner_name(&st, &user);
+    // push_cast 在 CAST_OP 内原子清理旧托管队列后推送，避免 supervisor 与手动点歌交错。
+    // dryRun 在上方提前返回，不会清队列。
     let out = xiaomi::push_cast(&st, &media, &url, &user.user_id, &owner_name).await.map_err(cast_play_err)?;
     Ok(ok(json!({
         "ok": true,

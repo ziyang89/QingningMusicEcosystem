@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `1.0.11`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `1.0.12`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
@@ -69,7 +69,7 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 
 ## 部署到飞牛（手动安装）
 
-1. 把 `QingNingMusic_<版本>_x86.fpk`（当前 `QingNingMusic_1.0.11_x86.fpk`）放到 NAS 能访问的位置（已同步到共享目录 `软件/青柠音乐/`）。
+1. 把 `QingNingMusic_<版本>_x86.fpk`（当前 `QingNingMusic_1.0.12_x86.fpk`）放到 NAS 能访问的位置（已同步到共享目录 `软件/青柠音乐/`）。
 2. 打开「应用中心」→ 手动安装，选这个 fpk。
    - 手动安装入口默认关闭；如界面没有入口，SSH 登录 NAS 执行一次：`appcenter-cli manual-install enable`
    - 或者命令行直接装：`appcenter-cli install-fpk /vol1/.../QingNingMusic_1.0.6_x86.fpk`
@@ -79,6 +79,10 @@ bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新�
 4. 启动应用（或在应用设置里保存后重启），打开桌面「青柠音乐」图标（或直接访问 `http://<NAS IP>:58300`）。
 5. 首次打开网页按引导设置管理员账号密码（小爱音箱可跳过），之后用该账号登录；进「设置 → 曲库」确认音乐目录已列出，点「扫描曲库」。
 6. 排查：启动日志在 `/vol1/@appdata/com.qingning.music/info.log`（`${TRIM_PKGVAR}/info.log`，含每次启动的账号/架构/二进制版本/data/music/ffmpeg 路径与实际 TRIM 变量值）；也可 `appcenter-cli list` / `appcenter-cli status com.qingning.music`。
+
+### 1.0.12 更新记录（2026-12-29）
+
+- 修复服务端托管流转队列的权限 fail-closed、普通点播清理旧队列、队列写盘错误处理与 revision 竞态；Android 手机/平板网络不确定时保持静音、停止成功后才切回本机。
 
 ### 1.0.11 更新记录（2026-12-29）
 

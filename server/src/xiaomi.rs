@@ -2095,7 +2095,7 @@ pub async fn check_cast_available(st: &AppState, user_id: &str) -> Result<(), St
 pub async fn release_cast_owner(st: &AppState, user_id: &str) {
     let mut g = st.xiaomi.lock().await;
     if g.queue.as_ref().map(|q| q.user_id == user_id).unwrap_or(false) {
-        clear_cast_queue_locked(&mut g);
+        if let Err(e) = clear_cast_queue_locked(&mut g) { tracing::error!("清理托管队列失败：{e}"); }
     }
     if g.cast_owner.as_ref().map(|o| o.user_id == user_id).unwrap_or(false) {
         g.cast_owner = None;
@@ -2106,6 +2106,18 @@ pub async fn release_cast_owner(st: &AppState, user_id: &str) {
 /// 把一首已备好的媒体推给音箱：别人占用时拒绝；成功后 `user_id / user_name` 成为占用者（连续推送沿用原 since）
 pub async fn push_cast(st: &AppState, media: &CastMedia, url: &str, user_id: &str, user_name: &str) -> Result<PushOutcome, String> {
     let _op = CAST_OP.lock().await;
+    // 普通手动点播必须在同一流转操作锁内先清旧队列，再推新曲，避免 supervisor 夹在中间自动推回旧队列。
+    {
+        let mut g = st.xiaomi.lock().await;
+        if let Some(o) = g.active_owner() {
+            if o.user_id != user_id {
+                return Err(format!("小爱音箱正由「{}」推送中，等对方结束推送后再试", o.name));
+            }
+        }
+        if g.queue.is_some() {
+            clear_cast_queue_locked(&mut g)?;
+        }
+    }
     push_cast_inner(st, media, url, user_id, user_name).await
 }
 
@@ -2583,7 +2595,7 @@ pub async fn stop_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<C
     }
     // 无论音箱是否全部应答，调用者（占用者/管理员）明确要求结束：释放占用，避免锁死
     let mut g = st.xiaomi.lock().await;
-    clear_cast_queue_locked(&mut g);
+    if let Err(e) = clear_cast_queue_locked(&mut g) { tracing::error!("清理托管队列失败：{e}"); }
     g.last_cast = None;
     g.cast_owner = None;
     if !any_ok && !last_err.is_empty() {
@@ -2664,6 +2676,8 @@ pub struct CastQueue {
     pub user_name: String,
     pub active: bool,
     pub updated_at: i64,
+    #[serde(default)]
+    pub revision: u64,
 }
 
 /// 托管循环用的可冻结歌曲时钟（字段含义与四端 `castSync` 完全对应）
@@ -2832,24 +2846,31 @@ fn queue_clock_step(cs: &mut QueueClock, stt: &CastStatusInfo, dur_hint: i64, no
     QueueClockStep::Continue
 }
 
-fn save_queue_to_disk(g: &XiaomiState) {
+fn save_queue_to_disk(g: &XiaomiState) -> Result<(), String> {
     match &g.queue {
         Some(q) => {
-            if let Ok(text) = serde_json::to_string_pretty(q) {
-                let _ = g.save_json("cast-queue.json", &text);
-            }
+            let text = serde_json::to_string_pretty(q).map_err(|e| format!("序列化托管队列失败：{e}"))?;
+            g.save_json("cast-queue.json", &text)
         }
-        None => {
-            let _ = std::fs::remove_file(g.data_dir.join("cast-queue.json"));
-        }
+        None => match std::fs::remove_file(g.data_dir.join("cast-queue.json")) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("删除托管队列失败：{e}")),
+        },
     }
 }
 
-fn clear_cast_queue_locked(g: &mut XiaomiState) {
+fn clear_cast_queue_locked(g: &mut XiaomiState) -> Result<(), String> {
+    // 先删除持久化记录，再修改内存状态；删除失败时保留原队列，避免“内存已清、重启又恢复”。
+    if let Err(e) = std::fs::remove_file(g.data_dir.join("cast-queue.json")) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!("删除托管队列失败：{e}"));
+        }
+    }
     g.queue = None;
     g.queue_clock = QueueClock::default();
     g.queue_net_fails = 0;
-    save_queue_to_disk(g);
+    Ok(())
 }
 
 fn queue_user_cast_allowed(st: &AppState, user_id: &str) -> bool {
@@ -2863,7 +2884,7 @@ fn queue_user_cast_allowed(st: &AppState, user_id: &str) -> bool {
         })
         .ok()
         .flatten()
-        .unwrap_or(true)
+        .unwrap_or(false)
 }
 
 /// 设置/同步服务端托管队列（`POST /api/v1/cast/queue`）。
@@ -2905,6 +2926,7 @@ pub async fn set_cast_queue(
     check_cast_available(st, user_id).await?;
 
     if !play_now {
+        let _op = CAST_OP.lock().await;
         let mut g = st.xiaomi.lock().await;
         if let Some(o) = g.active_owner() {
             if o.user_id != user_id {
@@ -2920,9 +2942,13 @@ pub async fn set_cast_queue(
             user_name: user_name.to_string(),
             active,
             updated_at: now_ms(),
+            revision: g.queue.as_ref().map(|q| q.revision.wrapping_add(1)).unwrap_or(1),
         };
-        g.queue = Some(q.clone());
-        save_queue_to_disk(&g);
+        let previous = g.queue.replace(q.clone());
+        if let Err(e) = save_queue_to_disk(&g) {
+            g.queue = previous;
+            return Err(e);
+        }
         return Ok(json!({ "ok": true, "queue": q }));
     }
 
@@ -2934,7 +2960,7 @@ pub async fn set_cast_queue(
     let base = public_base(st).await;
     let url = format!("{base}/api/v1/cast/audio/{}", media.token);
     let out = push_cast(st, &media, &url, user_id, user_name).await?;
-    let q = CastQueue {
+    let mut q = CastQueue {
         track_ids,
         index,
         mode,
@@ -2942,14 +2968,19 @@ pub async fn set_cast_queue(
         user_name: user_name.to_string(),
         active: true,
         updated_at: now_ms(),
+        revision: 1,
     };
     {
         let mut g = st.xiaomi.lock().await;
+        q.revision = g.queue.as_ref().map(|old| old.revision.wrapping_add(1)).unwrap_or(1);
+        let previous = g.queue.replace(q.clone());
+        if let Err(e) = save_queue_to_disk(&g) {
+            g.queue = previous;
+            return Err(e);
+        }
         reset_queue_clock(&mut g.queue_clock, &out.last_cast.token, 0, out.last_cast.duration_ms, out.last_cast.offset_ms, now_ms());
-        g.queue = Some(q.clone());
         g.queue_net_fails = 0;
         g.queue_last_action_ms = now_ms();
-        save_queue_to_disk(&g);
     }
     Ok(json!({
         "ok": true,
@@ -2971,7 +3002,7 @@ pub async fn clear_cast_queue_api(st: &AppState, user_id: &str, is_admin: bool) 
             return Err(format!("小爱音箱正由「{}」推送中", o.name));
         }
     }
-    clear_cast_queue_locked(&mut g);
+    clear_cast_queue_locked(&mut g)?;
     Ok(())
 }
 
@@ -2995,6 +3026,7 @@ struct QueuePushJob {
     index: usize,
     user_id: String,
     user_name: String,
+    revision: u64,
     /// true = 服务重启后 last_cast 丢失时恢复当前曲（不改队列下标）
     resume_current: bool,
 }
@@ -3039,6 +3071,7 @@ async fn queue_supervisor_tick(st: &AppState) {
                     index: idx,
                     user_id: q.user_id.clone(),
                     user_name: q.user_name.clone(),
+                    revision: q.revision,
                     resume_current: true,
                 });
             }
@@ -3065,8 +3098,11 @@ async fn queue_supervisor_tick(st: &AppState) {
                     let mut ng = q.clone();
                     ng.index = p;
                     ng.updated_at = now;
-                    g.queue = Some(ng);
-                    save_queue_to_disk(&g);
+                    let prev = g.queue.replace(ng);
+                    if let Err(e) = save_queue_to_disk(&g) {
+                        g.queue = prev;
+                        tracing::error!("托管队列持久化失败，恢复旧队列：{e}");
+                    }
                 }
             }
         }
@@ -3082,9 +3118,13 @@ async fn queue_supervisor_tick(st: &AppState) {
                 if let Some(mut cur) = g.queue.clone() {
                     cur.active = false;
                     cur.updated_at = now;
-                    g.queue = Some(cur);
-                    save_queue_to_disk(&g);
-                    tracing::info!("小爱队列托管：音箱开始播放其它内容，已停止自动连播（不抢占音箱）");
+                    let prev = g.queue.replace(cur);
+                    if let Err(e) = save_queue_to_disk(&g) {
+                        g.queue = prev;
+                        tracing::error!("托管队列停用状态持久化失败，恢复旧队列：{e}");
+                    } else {
+                        tracing::info!("小爱队列托管：音箱开始播放其它内容，已停止自动连播（不抢占音箱）");
+                    }
                 }
             }
             QueueClockStep::Ended => {
@@ -3102,6 +3142,7 @@ async fn queue_supervisor_tick(st: &AppState) {
                                 index: idx,
                                 user_id: q.user_id.clone(),
                                 user_name: q.user_name.clone(),
+                                revision: q.revision,
                                 resume_current: false,
                             });
                         }
@@ -3118,8 +3159,11 @@ async fn queue_supervisor_tick(st: &AppState) {
         if let Some(mut cur) = g.queue.clone() {
             cur.active = false;
             cur.updated_at = now_ms();
-            g.queue = Some(cur);
-            save_queue_to_disk(&g);
+            let prev = g.queue.replace(cur);
+            if let Err(e) = save_queue_to_disk(&g) {
+                g.queue = prev;
+                tracing::error!("托管队列停用状态持久化失败，恢复旧队列：{e}");
+            }
         }
         return;
     }
@@ -3138,7 +3182,7 @@ async fn queue_supervisor_tick(st: &AppState) {
             tracing::info!("小爱队列托管：{} → 推下一首「{}」", if job.resume_current { "恢复会话" } else { "自动切歌" }, out.last_cast.title);
             let mut g = st.xiaomi.lock().await;
             // 推流期间队列可能被 clear（不会，因为 CAST_OP 全程持有）；防御性再确认属主一致
-            if g.queue.as_ref().map(|q| q.user_id == job.user_id).unwrap_or(false) {
+            if g.queue.as_ref().map(|q| q.user_id == job.user_id && q.revision == job.revision).unwrap_or(false) {
                 reset_queue_clock(&mut g.queue_clock, &out.last_cast.token, 0, out.last_cast.duration_ms, out.last_cast.offset_ms, now_ms());
                 if let Some(mut cur) = g.queue.clone() {
                     if !job.resume_current {
@@ -3146,7 +3190,9 @@ async fn queue_supervisor_tick(st: &AppState) {
                     }
                     cur.updated_at = now_ms();
                     g.queue = Some(cur);
-                    save_queue_to_disk(&g);
+                    if let Err(e) = save_queue_to_disk(&g) {
+                        tracing::error!("托管队列持久化失败：{e}");
+                    }
                 }
             }
         }
@@ -3158,7 +3204,9 @@ async fn queue_supervisor_tick(st: &AppState) {
                     cur.active = false;
                     cur.updated_at = now_ms();
                     g.queue = Some(cur);
-                    save_queue_to_disk(&g);
+                    if let Err(e) = save_queue_to_disk(&g) {
+                        tracing::error!("托管队列持久化失败：{e}");
+                    }
                 }
             } else {
                 // 失败退避：把上次动作时间往后推 15 秒，避免立即反复重试

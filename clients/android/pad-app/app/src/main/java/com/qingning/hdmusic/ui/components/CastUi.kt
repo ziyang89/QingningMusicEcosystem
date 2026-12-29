@@ -353,7 +353,11 @@ private fun CastOutputList(vm: HdViewModel) {
         OutputItem(
             selected = localOn,
             title = "本机",
-            subtitle = if (localOn) "正在本机播放" else "切回本机播放",
+            subtitle = when {
+                localOn -> "正在本机播放"
+                vm.castMessage.contains("无法确认") || vm.castMessage.contains("保持静音") -> vm.castMessage
+                else -> "切回本机播放"
+            },
             icon = {
                 Icon(
                     Icons.Rounded.Smartphone,

@@ -286,6 +286,7 @@ class PhoneViewModel : ViewModel() {
     private var castSyncJob: Job? = null
     private var castVolumeSeq = 0
     private var castVolumeSending = false
+    private var castStatusGeneration = 0
 
     /** 是否已「忽略电池优化 / 后台无限制」：息屏流转要持续轮询切歌，深度休眠会冻结网络与定时器 */
     var batteryExempt by mutableStateOf(true)
@@ -486,8 +487,10 @@ class PhoneViewModel : ViewModel() {
     /** 刷新「当前账号是否允许流转」（/cast/status 的 castAllowed）；拉取失败保留上次值 */
     fun refreshCastAllowed() {
         if (!LibraryRepository.hasSession) return
+        val generation = ++castStatusGeneration
         viewModelScope.launch {
             val st = runCatching { LibraryRepository.castStatus() }.getOrNull() ?: return@launch
+            if (generation != castStatusGeneration) return@launch
             castAllowed = st.castAllowed
             if (!st.castAllowed && castOn) {
                 // 管理员刚关闭了本账号的流转权限：退出流转接回本机（服务端已自动停掉音箱并释放占用）
@@ -1772,6 +1775,9 @@ class PhoneViewModel : ViewModel() {
             r.onSuccess { res ->
                 castToken = res.lastCast?.token.orEmpty()
                 castQueueManaged = res.queue?.active == true
+                if (!castQueueManaged) {
+                    castMessage = "当前服务端不支持托管流转，循环模式由本机控制"
+                }
                 if (res.deviceName.isNotBlank()) castDeviceName = res.deviceName
                 castDurationMs = res.lastCast?.durationMs?.takeIf { it > 0L } ?: t.durationMs
                 castPosBase = 0L
@@ -1848,6 +1854,9 @@ class PhoneViewModel : ViewModel() {
             r.onSuccess { res ->
                 castToken = res.lastCast?.token.orEmpty()
                 castQueueManaged = res.queue?.active == true
+                if (!castQueueManaged) {
+                    castMessage = "当前服务端不支持托管流转，循环模式由本机控制"
+                }
                 if (res.deviceName.isNotBlank()) castDeviceName = res.deviceName
                 castDurationMs = res.lastCast?.durationMs?.takeIf { it > 0L } ?: t.durationMs
                 castPosBase = 0L
@@ -1959,7 +1968,12 @@ class PhoneViewModel : ViewModel() {
                     }
                     castFails++
                     if (castFails >= 4) {
-                        castFallbackToLocal("连接小爱音箱失败，已切回本机播放", castPosMs(), autoPlay = true)
+                        // 网络失败不能证明音箱已停止；继续保持本机静音，避免音箱仍播时双播。
+                        castPlaying = false
+                        playing = false
+                        castMessage = "无法确认小爱音箱状态，本机保持静音以避免双播；可手动切回本机"
+                        PlaybackBridge.notifyCastChanged()
+                        appContext?.let { Toast.makeText(it, castMessage, Toast.LENGTH_LONG).show() }
                         break
                     }
                     wait = 1500L
@@ -2208,8 +2222,15 @@ class PhoneViewModel : ViewModel() {
     fun castCancel() {
         if (!castOn) return
         val pos = castPosMs()
-        viewModelScope.launch { runCatching { LibraryRepository.castStop() } }
-        castFallbackToLocal("已取消推送，切回本机播放", pos, autoPlay = true)
+        viewModelScope.launch {
+            val stopped = runCatching { LibraryRepository.castStop() }.isSuccess
+            if (stopped) {
+                castFallbackToLocal("已取消推送，切回本机播放", pos, autoPlay = true)
+            } else {
+                castMessage = "暂时无法确认音箱已停止，本机保持静音；请重试取消"
+                appContext?.let { Toast.makeText(it, castMessage, Toast.LENGTH_LONG).show() }
+            }
+        }
     }
 
     /** 退出流转并把本机播放接回来（取消推送 / 推送失败 / 音箱被占用 / 连接失败共用） */

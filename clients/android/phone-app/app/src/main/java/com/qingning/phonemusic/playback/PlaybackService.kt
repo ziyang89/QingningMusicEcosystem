@@ -67,7 +67,13 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        session = MediaSession.Builder(this, player)
+        // 流转（小爱音箱）期间本机 ExoPlayer 被暂停静音：用 CastAwarePlayer 把会话状态改报为音箱的真实状态，
+        // 状态栏 / 锁屏才有播放中与实时进度，播放中时服务保持前台，后台轮询不被冻结（播完才能自动续播）
+        val castAwarePlayer = CastAwarePlayer(player)
+        PlaybackBridge.setCastNotifier { castAwarePlayer.notifyCastStateChanged() }
+        PlaybackBridge.setLocalPause { castAwarePlayer.pauseDelegate() }
+        PlaybackBridge.setMetadataNotifier { castAwarePlayer.notifyMetadataChanged() }
+        session = MediaSession.Builder(this, castAwarePlayer)
             .setSessionActivity(openApp)
             .build()
     }
@@ -85,6 +91,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        PlaybackBridge.setCastNotifier(null)
+        PlaybackBridge.setLocalPause(null)
+        PlaybackBridge.setMetadataNotifier(null)
+        PlaybackBridge.setCastAwake(false)
         session?.run {
             player.release()
             release()

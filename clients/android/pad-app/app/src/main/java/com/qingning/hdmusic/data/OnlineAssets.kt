@@ -145,23 +145,25 @@ object OnlineAssets {
         return localCover(track)
     }
 
-    /** 非 Compose 场景（如 MediaSession 封面）取封面，不触发请求 */
-    fun peekCover(track: Track): String? = track.coverUri?.takeIf { it.isNotBlank() } ?: covers[track.id]
-
     /** 本机已落盘封面的地址（先查内存索引）；没有返回 null，不碰磁盘 */
     private fun cachedCoverUri(id: String): String? =
         covers[id] ?: coverFiles[safeName(id)]
+
+    /** 按曲目 id 取已落盘封面的 file:// 地址（系统媒体通知 / 媒体卡片用）；没有返回 null */
+    fun localArtworkUri(id: String): String? {
+        if (id.isBlank()) return null
+        return cachedCoverUri(id)?.takeIf { it.startsWith("file://") }
+    }
 
     /**
      * 给系统媒体通知 / 媒体卡片用的封面地址：优先本机已落盘的封面（file:// 谁都能读），
      * 远程地址只作兜底（系统取图不带鉴权头，也不信任自签证书）。
      */
-    fun mediaArtworkUri(track: Track): String? {
-        if (track.id.isNotBlank()) {
-            cachedCoverUri(track.id)?.let { if (it.startsWith("file://")) return it }
-        }
-        return peekCover(track)?.let { if (it.startsWith("file://")) it else null }
-    }
+    fun mediaArtworkUri(track: Track): String? = localArtworkUri(track.id)
+
+    /** 某首歌的封面落盘后回调（主线程，参数为曲目 id）：系统媒体卡片需要重取封面 */
+    @Volatile
+    var onCoverReady: ((trackId: String) -> Unit)? = null
 
     private fun localCover(track: Track): String? {
         if (track.id.isBlank()) return null
@@ -170,46 +172,63 @@ object OnlineAssets {
         return null
     }
 
-    /** 后台请服务端补全封面（同一首只发一次；服务端确认没有的本次会话不再重试） */
+    /** 界面路径：缺封面时请服务端补全并落盘（曲目自带服务端封面地址的由 [ensureLocalCover] 负责下载） */
     fun ensureCover(track: Track) {
         if (!track.coverUri.isNullOrBlank() || track.id.isBlank()) return
-        if (track.id in coverMissed || !coverRequested.add(track.id)) return
+        ensureLocalCover(track)
+    }
+
+    /**
+     * 确保某首歌的封面落盘到 cover_cache（系统媒体通知 / 媒体卡片只认本地文件）：
+     *  - 已有本地文件：直接返回 file:// 地址；
+     *  - 曲目自带服务端封面地址（coverUri）：后台下载并落盘；
+     *  - 没有封面地址：先请服务端在线补全（enrich）再下载；
+     *  - 落盘成功后主线程回调 [onCoverReady]，界面与系统媒体卡片据此刷新。
+     * 返回当前已有的 file:// 地址；还没落盘时返回 null（下载完成后回调通知）。
+     */
+    fun ensureLocalCover(track: Track): String? {
+        if (track.id.isBlank()) return null
+        localArtworkUri(track.id)?.let { return it }
+        if (track.id in coverMissed) return null
+        if (!coverRequested.add(track.id)) return null
         scope.launch {
             try {
                 coverGate.acquire()
                 try {
-                    // 封面由服务端在线匹配（服务端关闭在线补全时直接返回空状态）
-                    val r = LibraryRepository.enrichTrack(track.id)
-                    if (r == null) {
-                        Log.w(TAG, "cover enrich failed: ${track.title}")
-                        return@launch // 网络 / 服务异常：不记 miss，下次还能重试
-                    }
-                    val uri = r.coverUri?.takeIf { it.isNotBlank() }
-                    if (uri != null) {
-                        val bytes = downloadServerBytes(uri)
-                        val f = coverFile(track.id)
-                        if (bytes != null && bytes.size > 512 && f != null) {
-                            val part = File(f.parentFile, f.name + ".part")
-                            part.writeBytes(bytes)
-                            if (f.exists()) f.delete()
-                            if (part.renameTo(f)) {
-                                val fileUri = Uri.fromFile(f).toString()
-                                main.post {
-                                    covers[track.id] = fileUri
-                                    coverFiles[safeName(track.id)] = fileUri
-                                }
-                                Log.i(TAG, "cover server ok: ${track.title} (${bytes.size}B)")
-                                return@launch
-                            }
-                            part.delete()
+                    val url = track.coverUri?.takeIf { it.isNotBlank() } ?: run {
+                        // 封面由服务端在线匹配（服务端关闭在线补全时直接返回空状态）
+                        val r = LibraryRepository.enrichTrack(track.id)
+                        if (r == null) {
+                            Log.w(TAG, "cover enrich failed: ${track.title}")
+                            return@launch // 网络 / 服务异常：不记 miss，下次还能重试
                         }
-                        // 落盘失败也给界面一个可加载的服务端地址（Coil 走 Net 鉴权客户端）
-                        main.post { covers[track.id] = uri }
-                        Log.i(TAG, "cover server uri: ${track.title}")
-                        return@launch
+                        r.coverUri?.takeIf { it.isNotBlank() } ?: run {
+                            coverMissed.add(track.id)
+                            Log.i(TAG, "cover server miss: ${track.title} / ${track.artist}")
+                            return@launch
+                        }
                     }
-                    coverMissed.add(track.id)
-                    Log.i(TAG, "cover server miss: ${track.title} / ${track.artist}")
+                    val bytes = downloadServerBytes(url)
+                    val f = coverFile(track.id)
+                    if (bytes != null && bytes.size > 512 && f != null) {
+                        val part = File(f.parentFile, f.name + ".part")
+                        part.writeBytes(bytes)
+                        if (f.exists()) f.delete()
+                        if (part.renameTo(f)) {
+                            val fileUri = Uri.fromFile(f).toString()
+                            main.post {
+                                covers[track.id] = fileUri
+                                coverFiles[safeName(track.id)] = fileUri
+                                onCoverReady?.invoke(track.id)
+                            }
+                            Log.i(TAG, "cover local ok: ${track.title} (${bytes.size}B)")
+                            return@launch
+                        }
+                        part.delete()
+                    }
+                    // 落盘失败也给界面一个可加载的服务端地址（Coil 走 Net 鉴权客户端），下次播放再试落盘
+                    main.post { covers[track.id] = url }
+                    Log.i(TAG, "cover server uri: ${track.title}")
                 } finally {
                     coverGate.release()
                 }
@@ -219,6 +238,7 @@ object OnlineAssets {
                 coverRequested.remove(track.id)
             }
         }
+        return null
     }
 
     /** 下载服务端封面（虚拟媒体地址 → Net 拦截器改写端点并附带 Bearer） */

@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
 import com.qingning.phonemusic.data.AudioCache
 import com.qingning.phonemusic.data.LibraryCache
 import com.qingning.phonemusic.data.LibraryRepository
@@ -28,6 +29,8 @@ import com.qingning.eco.client.stopCastWithTimeout
 import com.qingning.phonemusic.data.model.LinkState
 import com.qingning.phonemusic.data.model.groupByArtist
 import com.qingning.phonemusic.data.model.Track
+import com.qingning.phonemusic.playback.CastControl
+import com.qingning.phonemusic.playback.CastShadow
 import com.qingning.phonemusic.playback.PlayMode
 import com.qingning.phonemusic.playback.PlaybackBridge
 import com.qingning.phonemusic.ui.components.formatBytes
@@ -270,6 +273,18 @@ class PhoneViewModel : ViewModel() {
     private var castSyncJob: Job? = null
     private var castVolumeSeq = 0
     private var castVolumeSending = false
+
+    /** 系统媒体会话（状态栏 / 锁屏 / 蓝牙媒体键）的流转影子状态与指令回调：挂到 [PlaybackBridge]，VM 清理时解绑 */
+    private val castShadowHook: () -> CastShadow? = { castShadow() }
+    private val castControlHook: (CastControl) -> Unit = { handleCastControl(it) }
+
+    /** 当前曲目封面落盘后的回调：通知栏 / 锁屏媒体卡片按本地封面重取图 */
+    private val coverReadyHook: (String) -> Unit = { id ->
+        if (current.id == id) PlaybackBridge.notifyArtworkChanged()
+    }
+
+    /** 已经在确保本地封面的曲目 id（轮询里曲目变了才触发一次下载） */
+    private var coverEnsuredId = ""
 
     /** 曲库是否已经装上播放器（冷启动自动随机播放的开关） */
     private var libraryLoaded = false
@@ -980,6 +995,10 @@ class PhoneViewModel : ViewModel() {
     fun attachPlayer() {
         if (playerHooked) return
         playerHooked = true
+        // 系统媒体会话（状态栏 / 锁屏 / 通知卡片 / 蓝牙媒体键）：流转影子状态 + 流转控制指令
+        PlaybackBridge.castShadow = castShadowHook
+        PlaybackBridge.onCastControl = castControlHook
+        OnlineAssets.onCoverReady = coverReadyHook
         viewModelScope.launch {
             var waited = 0
             while (!PlaybackBridge.ready && waited < 80) {
@@ -1002,6 +1021,12 @@ class PhoneViewModel : ViewModel() {
                 }
             }
             while (true) {
+                // 当前曲目（本机 / 流转）的封面确保落盘：系统媒体卡片只认本地文件，落盘后经 onCoverReady 刷新通知封面
+                val curTrack = current
+                if (curTrack.id.isNotBlank() && curTrack.id != coverEnsuredId) {
+                    coverEnsuredId = curTrack.id
+                    OnlineAssets.ensureLocalCover(curTrack)
+                }
                 if (castOn) {
                     // 流转模式：进度按音箱时钟平滑推进（轮询每秒校准一次），播放状态跟着音箱走
                     positionMs = castPosMs()
@@ -1033,6 +1058,18 @@ class PhoneViewModel : ViewModel() {
     private fun onLibraryReady() {
         if (!PlaybackBridge.ready || queue.isEmpty()) return
         if (PlaybackBridge.setQueue(queue, forceHlsIds)) startAt(index, rebuildQueue = false)
+    }
+
+    override fun onCleared() {
+        // 只解绑自己挂上去的回调（Activity 重建时新 VM 可能已经重新挂过）
+        if (PlaybackBridge.castShadow === castShadowHook) {
+            PlaybackBridge.castShadow = null
+            // 让会话回到本机状态并释放流转唤醒锁
+            PlaybackBridge.notifyCastChanged()
+        }
+        if (PlaybackBridge.onCastControl === castControlHook) PlaybackBridge.onCastControl = null
+        if (OnlineAssets.onCoverReady === coverReadyHook) OnlineAssets.onCoverReady = null
+        super.onCleared()
     }
 
     // ---- 自动降级：服务端转码 ----
@@ -1514,6 +1551,49 @@ class PhoneViewModel : ViewModel() {
         return if (forward) (index + 1) % size else (index - 1 + size) % size
     }
 
+    /**
+     * 给系统媒体会话（状态栏 / 锁屏 / 通知卡片）看的流转影子状态；未流转返回 null（会话走本机 ExoPlayer 真实状态）。
+     * 流转时本机 ExoPlayer 已暂停静音，不这样做系统媒体卡片只会显示「已暂停、没有进度」。
+     */
+    private fun castShadow(): CastShadow? {
+        if (!castOn) return null
+        val t = queue.getOrNull(index) ?: return null
+        val dur = castDurationMs.takeIf { it > 0L } ?: t.durationMs
+        return CastShadow(
+            playing = castPlaying,
+            index = index,
+            positionMs = castPosMs(),
+            durationMs = dur,
+            item = castItemFor(t),
+        )
+    }
+
+    /** 流转曲目的媒体项（标题 / 歌手 / 封面，系统媒体卡片显示用）；同一首的元数据没变就复用 */
+    private var castItemCache: Pair<String, MediaItem>? = null
+    private fun castItemFor(t: Track): MediaItem {
+        val key = t.id + "|" + OnlineAssets.mediaArtworkUri(t).orEmpty()
+        castItemCache?.let { if (it.first == key) return it.second }
+        val item = PlaybackBridge.mediaItemFor(t)
+        castItemCache = key to item
+        return item
+    }
+
+    /** 系统媒体控件（通知卡片 / 锁屏 / 蓝牙媒体键）在流转期间下发的指令：转给流转控制，不碰本机静音中的播放器 */
+    private fun handleCastControl(control: CastControl) {
+        if (!castOn) return
+        when (control) {
+            CastControl.Play -> if (!castPlaying) castTogglePlay()
+            CastControl.Pause -> if (castPlaying) castTogglePlay()
+            CastControl.Next -> next()
+            CastControl.Previous -> previous()
+            // 停止键（含划掉通知）：与桌面端一致，播放中则暂停流转（不误停占用、也不把声音接回本机）
+            CastControl.Stop -> if (castPlaying) castTogglePlay()
+            CastControl.SeekBlocked -> appContext?.let {
+                Toast.makeText(it, "小爱音箱播放时暂不支持拖动进度", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     /** 弹层里点「推送到小爱音箱」：把当前曲推给音箱，进入流转模式（本机静音） */
     fun castPushCurrent() {
         if (castBusy) return
@@ -1560,13 +1640,14 @@ class PhoneViewModel : ViewModel() {
         if (!already) {
             // 进入流转模式：本机静音（暂停本地播放器，不出声），界面进度/播放状态改由音箱驱动
             castOn = true
-            if (PlaybackBridge.ready) PlaybackBridge.pause()
+            if (PlaybackBridge.ready) PlaybackBridge.pauseLocal()
         }
         castPlaying = true
         playing = true
         positionMs = 0L
         playerDurationMs = 0L
         markCommand()
+        PlaybackBridge.notifyCastChanged()
 
         viewModelScope.launch {
             val r = runCatching { LibraryRepository.castPlay(t.id) }
@@ -1591,6 +1672,7 @@ class PhoneViewModel : ViewModel() {
                     Toast.makeText(it, "已推送到「${castDeviceName.ifBlank { "小爱音箱" }}」：${t.title}$extra", Toast.LENGTH_SHORT).show()
                 }
                 startCastSync()
+                PlaybackBridge.notifyCastChanged()
             }.onFailure { e ->
                 val msg = e.message ?: "推送失败"
                 if (!already) {
@@ -1600,6 +1682,7 @@ class PhoneViewModel : ViewModel() {
                     castPlaying = false
                     castToken = ""
                     castMessage = "推送到小爱失败：$msg"
+                    PlaybackBridge.notifyCastChanged()
                     appContext?.let { Toast.makeText(it, "推送到小爱失败：$msg", Toast.LENGTH_SHORT).show() }
                 }
             }
@@ -1629,6 +1712,7 @@ class PhoneViewModel : ViewModel() {
         castAt = System.currentTimeMillis()
         castPlaying = true
         castBusy = true
+        PlaybackBridge.notifyCastChanged()
         viewModelScope.launch {
             val r = runCatching { LibraryRepository.castPlay(t.id) }
             if (gen != castGen || seq != castPushSeq) {
@@ -1649,9 +1733,11 @@ class PhoneViewModel : ViewModel() {
                     appContext?.let { Toast.makeText(it, "已转为 ${res.format.uppercase()} 并推送到小爱音箱", Toast.LENGTH_SHORT).show() }
                 }
                 startCastSync()
+                PlaybackBridge.notifyCastChanged()
             }.onFailure { e ->
                 castPlaying = false
                 castToken = ""
+                PlaybackBridge.notifyCastChanged()
                 appContext?.let { Toast.makeText(it, "推送到小爱失败：${e.message ?: "未知错误"}", Toast.LENGTH_SHORT).show() }
                 // 失败可能是被其他用户占用：刷新一次占用状态，弹层里给出占用者
                 viewModelScope.launch {
@@ -1678,6 +1764,7 @@ class PhoneViewModel : ViewModel() {
         positionMs = castPosMs()
         markCommand()
         persistSession()
+        PlaybackBridge.notifyCastChanged()
         viewModelScope.launch {
             val r = runCatching { if (wasPlaying) LibraryRepository.castPause() else LibraryRepository.castResume() }
             if (!castOn) return@launch
@@ -1688,10 +1775,12 @@ class PhoneViewModel : ViewModel() {
                 castLastRepPos = st.positionMs
                 playing = target
                 positionMs = castPosMs()
+                PlaybackBridge.notifyCastChanged()
             }.onFailure { e ->
                 castPlaying = wasPlaying
                 playing = wasPlaying
                 castAt = System.currentTimeMillis()
+                PlaybackBridge.notifyCastChanged()
                 appContext?.let { Toast.makeText(it, "控制小爱音箱失败：${e.message ?: "未知错误"}", Toast.LENGTH_SHORT).show() }
             }
         }
@@ -1763,6 +1852,8 @@ class PhoneViewModel : ViewModel() {
         val reportedPos = stt.positionMs.coerceAtLeast(0L)
         val atEndByPos = dur > 0L && reportedPos >= dur - 1500L
         val pastEnd = dur > 0L && startedAt > 0L && now >= startedAt + dur - 2000L
+        val wasPlaying = castPlaying
+        var reanchor = false
 
         if (ours) {
             val stalled = dur > 0L && startedAt > 0L && now - startedAt > dur + 6000L
@@ -1780,6 +1871,7 @@ class PhoneViewModel : ViewModel() {
                     castLastRepPos = reportedPos
                 }
             }
+            if (kotlin.math.abs(anchor - est) > 1500L) reanchor = true
             castPosBase = anchor
             castAt = now
             castPlaying = true
@@ -1809,6 +1901,8 @@ class PhoneViewModel : ViewModel() {
         playing = castPlaying
         positionMs = castPosMs()
         if (dur > 0L) playerDurationMs = dur
+        // 播放状态变化或位置被大幅校准：让系统媒体卡片（进度 / 播放暂停）立即跟上
+        if (wasPlaying != castPlaying || reanchor) PlaybackBridge.notifyCastChanged()
         // 音箱回报的实际音量：拖动中 / 提交在途时不覆盖本地值（等提交结果与下一轮回报校准）
         if (stt.volume >= 0 && !castVolumeDragging && !castVolumeSending) castVolume = stt.volume
     }
@@ -1827,6 +1921,7 @@ class PhoneViewModel : ViewModel() {
         if (queue.isEmpty()) {
             castPlaying = false
             playing = false
+            PlaybackBridge.notifyCastChanged()
             return
         }
         val nextIdx = when {
@@ -1855,6 +1950,8 @@ class PhoneViewModel : ViewModel() {
         castVolumeSending = false
         castVolumeDragging = false
         castVolume = null
+        // 退出流转：系统媒体会话改回显示本机 ExoPlayer 的真实状态
+        PlaybackBridge.notifyCastChanged()
     }
 
     /** 弹层里点「取消推送（回到本机）」：停止音箱播放、释放占用，本机从当前进度接着放 */
@@ -2122,10 +2219,12 @@ class PhoneViewModel : ViewModel() {
             }
             // 内存索引必须在主线程清（covers 是 SnapshotStateMap，界面靠它刷新）
             OnlineAssets.forgetIndex()
+            coverEnsuredId = ""
             lyricCache.clear()
             loadLyric() // 当前这首的歌词重新取一次，歌词区不会空着
             // 播放器队列里可能还挂着刚删掉的本地文件地址：重建媒体源，当前曲从断点接着放
-            if (queue.isNotEmpty()) {
+            // （流转中本机播放器静音不动，退出流转时 setQueue 会按缓存变化自动重建）
+            if (!castOn && queue.isNotEmpty()) {
                 val pos = positionMs
                 val wasPlaying = PlaybackBridge.playWhenReady
                 suppressSyncUntil = System.currentTimeMillis() + 1_200L

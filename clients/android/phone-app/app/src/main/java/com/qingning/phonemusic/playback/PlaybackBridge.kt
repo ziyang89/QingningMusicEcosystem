@@ -18,6 +18,21 @@ import com.qingning.phonemusic.data.AudioCache
 import com.qingning.phonemusic.data.LibraryRepository
 import com.qingning.phonemusic.data.model.Track
 
+/** 系统媒体控件（通知卡片 / 锁屏 / 蓝牙媒体键）在流转期间下发的控制指令 */
+enum class CastControl { Play, Pause, Next, Previous, Stop, SeekBlocked }
+
+/**
+ * 流转（小爱音箱）影子状态：本机 ExoPlayer 暂停静音期间，系统媒体会话（状态栏 / 锁屏 / 通知卡片）
+ * 改按这份状态显示播放中 / 进度 / 当前曲目。由 VM 的 [PlaybackBridge.castShadow] 提供，未流转时为 null。
+ */
+data class CastShadow(
+    val playing: Boolean,
+    val index: Int,
+    val positionMs: Long,
+    val durationMs: Long,
+    val item: MediaItem,
+)
+
 /**
  * UI 与播放服务之间的唯一桥。所有播放动作最终落到 PlaybackService 的 ExoPlayer，
  * 因此屏幕、后台、息屏、标准媒体键走的是同一条链路。
@@ -36,6 +51,91 @@ object PlaybackBridge {
 
     private var controller: MediaController? = null
     private var appContext: Context? = null
+
+    /**
+     * 流转影子状态提供者（VM 设置，主线程调用）：返回 null 表示未流转，系统媒体会话走本机 ExoPlayer 的真实状态。
+     * 见 [CastAwarePlayer]：流转时状态栏进度 / 播放中状态 / 后台保持前台服务都靠它。
+     */
+    @Volatile
+    var castShadow: (() -> CastShadow?)? = null
+
+    /** 系统媒体控件在流转期间下发的控制指令（VM 设置） */
+    @Volatile
+    var onCastControl: ((CastControl) -> Unit)? = null
+
+    /** 由 [PlaybackService] 注册：把系统媒体会话的状态立即按当前流转/本机状态刷新 */
+    @Volatile
+    private var castNotifier: (() -> Unit)? = null
+
+    /** 由 [PlaybackService] 注册：直接暂停本机 ExoPlayer（绕过流转影子拦截） */
+    @Volatile
+    private var localPauseAction: (() -> Unit)? = null
+
+    /** 由 [PlaybackService] 注册：当前曲目封面落盘后让系统媒体卡片重取封面 */
+    @Volatile
+    private var metadataNotifier: (() -> Unit)? = null
+
+    fun setCastNotifier(notifier: (() -> Unit)?) {
+        castNotifier = notifier
+    }
+
+    fun setLocalPause(action: (() -> Unit)?) {
+        localPauseAction = action
+    }
+
+    fun setMetadataNotifier(notifier: (() -> Unit)?) {
+        metadataNotifier = notifier
+    }
+
+    /** 流转状态变化后调用（主线程）：通知栏 / 锁屏 / 系统媒体卡片立即刷新 */
+    fun notifyCastChanged() {
+        castNotifier?.invoke()
+    }
+
+    /** 当前曲目封面落盘后调用（主线程）：通知栏 / 锁屏媒体卡片立即重取封面，不用重建队列 */
+    fun notifyArtworkChanged() {
+        metadataNotifier?.invoke()
+    }
+
+    /** 系统媒体控件指令转发（主线程） */
+    fun dispatchCastControl(control: CastControl) {
+        onCastControl?.invoke(control)
+    }
+
+    /**
+     * 只暂停本机播放器（进入流转时把本机静音用）：绕过流转影子，否则流转中会被当成「暂停音箱」指令。
+     * 未流转时与 [pause] 等价。
+     */
+    fun pauseLocal() {
+        val action = localPauseAction
+        if (action != null) action() else controller?.pause()
+    }
+
+    /** 流转播放中持有的 CPU 唤醒锁（息屏后轮询不能停，否则播完不会自动续播下一首） */
+    private var castWakeLock: android.os.PowerManager.WakeLock? = null
+
+    /**
+     * 流转播放中保持 CPU 唤醒：流转时本机不出声（没有音频硬件持有的唤醒锁），
+     * 息屏 / 后台后 CPU 休眠会让流转状态轮询停摆，一首放完就不会自动切下一首。
+     * 由 [CastAwarePlayer.notifyCastStateChanged] 按影子播放状态切换。
+     */
+    fun setCastAwake(on: Boolean) {
+        val ctx = appContext ?: return
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return
+        if (on) {
+            val wl = castWakeLock ?: pm.newWakeLock(
+                android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                "QingningMusic:cast",
+            ).also {
+                it.setReferenceCounted(false)
+                castWakeLock = it
+            }
+            // 非引用计数：重复 acquire 只刷新超时（12 小时上限兜底，退出流转 / 服务销毁时释放）
+            wl.acquire(12 * 60 * 60 * 1000L)
+        } else {
+            castWakeLock?.let { if (it.isHeld) it.release() }
+        }
+    }
 
     /** 当前已装进播放器的队列签名（曲目顺序 + 走转码集合） */
     private var queueSignature: Int? = null
@@ -168,21 +268,7 @@ object PlaybackBridge {
                     local != null -> local
                     else -> t.streamUri ?: fallback
                 }
-                MediaItem.Builder()
-                    .setUri(uri)
-                    .setMediaId(t.id)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(t.title)
-                            .setArtist(t.artist)
-                            .setSubtitle(t.artist)
-                            .setAlbumArtist(t.artist)
-                            .setAlbumTitle(t.album)
-                            // 封面优先本地缓存（系统通知取图不认自签证书，也带不上鉴权头）
-                            .setArtworkUri(OnlineAssets.mediaArtworkUri(t)?.let { android.net.Uri.parse(it) })
-                            .build()
-                    )
-                    .build()
+                mediaItemFor(t, uri)
             }
         )
         ctl.prepare()
@@ -190,6 +276,26 @@ object PlaybackBridge {
         lastQueueIds = tracks.map { it.id }
         return true
     }
+
+    /**
+     * 构造媒体项（队列媒体源与流转影子项共用）：[uri] 为空时只带元数据不挂媒体源。
+     * 封面优先本地缓存（系统通知取图不认自签证书，也带不上鉴权头）。
+     */
+    fun mediaItemFor(t: Track, uri: String? = null): MediaItem =
+        MediaItem.Builder()
+            .apply { if (uri != null) setUri(uri) }
+            .setMediaId(t.id)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(t.title)
+                    .setArtist(t.artist)
+                    .setSubtitle(t.artist)
+                    .setAlbumArtist(t.artist)
+                    .setAlbumTitle(t.album)
+                    .setArtworkUri(OnlineAssets.mediaArtworkUri(t)?.let { android.net.Uri.parse(it) })
+                    .build()
+            )
+            .build()
 
     /**
      * 断开连接：停播并清空播放器队列（token 已失效，旧队列的媒体源再放只会报 401；
@@ -255,11 +361,6 @@ object PlaybackBridge {
 
     fun toggle() {
         controller?.let { if (it.isPlaying) it.pause() else it.play() }
-    }
-
-    /** 仅暂停（进入小爱流转模式时本机静音用；不改变 playWhenReady 之外的状态） */
-    fun pause() {
-        controller?.pause()
     }
 
     /**

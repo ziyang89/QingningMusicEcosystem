@@ -410,8 +410,9 @@ fn dir_cover(p: &Path, cache: &Mutex<HashMap<PathBuf, Option<(Vec<u8>, String)>>
         }
         for want in DIR_COVER_NAMES {
             if let Some(path) = names.get(*want) {
-                if let Ok(md) = fs::metadata(path) {
-                    if md.is_file() && md.len() > 0 && md.len() <= MAX_COVER_BYTES as u64 {
+                // 用 symlink_metadata：目录封面只认真实文件，拒绝符号链接指向音乐目录之外的文件
+                if let Ok(md) = fs::symlink_metadata(path) {
+                    if md.file_type().is_file() && md.len() > 0 && md.len() <= MAX_COVER_BYTES as u64 {
                         if let Ok(bytes) = fs::read(path) {
                             let mime = mime_guess::from_path(path).first_raw().unwrap_or("image/jpeg").to_string();
                             found = Some((bytes, mime));
@@ -1025,26 +1026,19 @@ fn dir_key(p: &Path) -> String {
     path_string(p).trim_end_matches(['/', '\\']).to_string()
 }
 
-/// 设置页「添加文件夹」：校验目录存在、可读、不重复后写入 settings.json 并立即生效（不重启）
+/// 设置页「添加文件夹」：先过统一路径安全策略（规范化 + 飞牛仅授权存储目录 / 其他部署拒绝系统目录），
+/// 再校验可读、不重复后写入 settings.json 并立即生效（不重启）
 pub fn add_music_dir(state: &AppState, raw: &str) -> Result<Vec<String>, String> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Err("请输入文件夹路径".into());
     }
-    let path = PathBuf::from(raw);
-    if !path.is_absolute() {
-        return Err("请填写完整的绝对路径，例如 /vol1/1000/音乐".into());
-    }
-    let canon = fs::canonicalize(&path).map_err(|_| format!("目录不存在或无法访问：{raw}"))?;
-    if !canon.is_dir() {
-        return Err(format!("这不是文件夹：{raw}"));
-    }
+    // 不信任请求参数：canonicalize（解析 `..` 与符号链接）后按目录边界校验；拒绝 /etc、/tmp、/proc、/var/log 等系统路径
+    let policy = crate::fspolicy::from_env();
+    let canon = crate::fspolicy::validate_music_dir(raw, &policy)?;
     let key = dir_key(&canon);
     if key.is_empty() || key == "/" {
         return Err("不能把根目录当作音乐目录".into());
-    }
-    if let Err(e) = fs::read_dir(&canon) {
-        return Err(format!("应用没有权限读取这个目录：{raw}（{e}）"));
     }
     let cur = state.current_dirs();
     if cur.iter().any(|p| dir_key(p) == key) {
@@ -1130,6 +1124,25 @@ pub fn remove_music_dir(state: &AppState, raw: &str) -> Result<Vec<String>, Stri
 
 /// 供 API 使用的简单统计
 /// 曲库统计：曲目/专辑/歌手数、总时长、总占用，以及按格式汇总 [(格式, 首数, 字节数)]（按首数降序）
+/// 文件是否位于当前生效的音乐目录内（规范化解析 `..` 与符号链接后按目录边界判断）。
+/// 用于播放 / 转码 / 本地歌词等读取曲目文件前的统一校验（防止越过音乐目录读取宿主文件）。
+pub fn file_in_music_dirs(state: &AppState, path: &str) -> bool {
+    !path.is_empty() && crate::fspolicy::file_within_dirs(Path::new(path), &state.current_dirs())
+}
+
+/// 音频文件读取（/stream、/transcode、流转推流）前的统一校验：位于音乐目录内，或位于服务端自己的
+/// 流转缓存目录（`data_dir/cast_cache`）内；其他路径一律拒绝。
+pub fn file_allowed_for_audio(state: &AppState, path: &Path) -> bool {
+    if crate::fspolicy::file_within_dirs(path, &state.current_dirs()) {
+        return true;
+    }
+    let cache = state.data_dir.join("cast_cache");
+    match fs::canonicalize(&cache) {
+        Ok(c) => crate::fspolicy::file_within_dirs(path, &[c]),
+        Err(_) => false,
+    }
+}
+
 pub fn library_stats(conn: &Connection) -> rusqlite::Result<(i64, i64, i64, i64, i64, Vec<(String, i64, i64)>)> {
     // 单次扫描 tracks 同时算曲目数 / 总时长 / 总占用 / 专辑数 / 艺术家数（不再对 albums、artists 逐行 EXISTS 探测）
     let (tracks, duration_ms, size_bytes, albums): (i64, i64, i64, i64) = conn.query_row(

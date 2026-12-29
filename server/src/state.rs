@@ -93,21 +93,43 @@ fn resolve_one(raw: &str) -> PathBuf {
     std::fs::canonicalize(&p).unwrap_or(p)
 }
 
-/// 计算生效目录列表：初始目录 + 手动添加 − 手动移除，按规范路径去重
+/// 计算生效目录列表：初始目录 + 手动添加 − 手动移除，按规范路径去重。
+/// 所有目录都经过统一的路径安全策略（[`crate::fspolicy`]）：飞牛环境只允许平台授权目录
+/// （`TRIM_DATA_ACCESSIBLE_PATHS`）内的路径，其他部署拒绝系统目录；设置页添加（extra）在任何
+/// 环境都要过策略校验，防止旧配置或被手改的 settings.json 带入 `/etc`、`/tmp`、`/var/log` 等目录。
 pub fn resolve_dirs(base: &[PathBuf], prefs: &DirPrefs) -> Vec<PathBuf> {
+    let policy = crate::fspolicy::from_env();
     let disabled: HashSet<String> = prefs.disabled.iter().map(|d| dir_key(&resolve_one(d))).collect();
     let mut out: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let extras: Vec<PathBuf> = prefs.extra.iter().map(|e| resolve_one(e)).collect();
-    for raw in base.iter().chain(extras.iter()) {
-        let p = resolve_one(&library::path_string(raw));
+    // 初始目录（启动参数 / 飞牛授权目录）：飞牛环境要求位于平台授权目录内（非飞牛由部署管理员显式指定）
+    for raw in base {
+        let text = library::path_string(raw);
+        let p = resolve_one(&text);
+        if policy.fnos_roots.is_some() {
+            if let Err(e) = crate::fspolicy::dir_allowed(&p, &text, &policy) {
+                tracing::warn!("忽略不在授权范围内的初始音乐目录「{text}」：{e}");
+                continue;
+            }
+        }
         let k = dir_key(&p);
-        if k.is_empty() || disabled.contains(&k) {
+        if k.is_empty() || disabled.contains(&k) || !seen.insert(k) {
             continue;
         }
-        if seen.insert(k) {
-            out.push(p);
+        out.push(p);
+    }
+    // 设置页手动添加的目录：任何环境都走统一策略校验
+    for raw in &prefs.extra {
+        let p = resolve_one(raw);
+        if let Err(e) = crate::fspolicy::dir_allowed(&p, raw, &policy) {
+            tracing::warn!("忽略不可用的音乐目录「{raw}」：{e}");
+            continue;
         }
+        let k = dir_key(&p);
+        if k.is_empty() || disabled.contains(&k) || !seen.insert(k) {
+            continue;
+        }
+        out.push(p);
     }
     out
 }

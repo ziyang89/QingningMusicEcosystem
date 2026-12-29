@@ -4439,7 +4439,7 @@
       + '</div></section>'
 
       + '<section class="set-card" aria-labelledby="setHLib"><div class="set-h"><h2 id="setHLib">曲库</h2><span class="s">只读扫描，不会改动或删除原文件</span></div><div class="set-list">'
-      + '<div class="set-row set-row--col"><div class="k"><b>音乐目录</b><span>只读扫描，不会改动原文件；添加或移除后立即自动重新扫描，无需重启</span></div>'
+      + '<div class="set-row set-row--col"><div class="k"><b>音乐目录</b><span>只读扫描，不会改动原文件；添加或移除后立即自动重新扫描，无需重启。只能添加服务器允许的音乐目录（飞牛应用需先在应用中心「青柠音乐 → 应用设置 → 可访问文件」授权该文件夹）</span></div>'
       + '<div class="set-dirs" id="setDirs">' + dirHtml + '</div>'
       + '<div class="set-dir-add"><input id="setDirInput" class="set-input" type="text" placeholder="例如 /vol1/1000/音乐" autocomplete="off" spellcheck="false" aria-label="要添加的文件夹路径">'
       + '<button type="button" class="set-btn" id="setDirAdd"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span>添加文件夹</span></button></div>'

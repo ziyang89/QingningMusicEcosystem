@@ -1813,7 +1813,8 @@ pub async fn ensure_media_ready(st: &AppState, media: &CastMedia) -> Result<(), 
         })
         .map_err(|e| e.to_string())?;
     let Some(src) = src else { return Err("曲目文件不存在".into()) };
-    if !Path::new(&src).is_file() {
+    // 统一校验：源文件必须位于当前音乐目录内（解析符号链接后判断），否则不交给 ffmpeg
+    if !crate::library::file_in_music_dirs(st, &src) || !Path::new(&src).is_file() {
         return Err("音频文件不存在".into());
     }
     let mut cmd = tokio::process::Command::new(&st.cfg.ffmpeg);
@@ -1865,7 +1866,7 @@ pub async fn audio_path(st: &AppState, media: &CastMedia) -> Result<PathBuf, Str
         })
         .map_err(|e| e.to_string())?;
     let Some(src) = src else { return Err("曲目不存在".into()) };
-    if !Path::new(&src).is_file() {
+    if !crate::library::file_in_music_dirs(st, &src) || !Path::new(&src).is_file() {
         return Err("音频文件不存在".into());
     }
     Ok(PathBuf::from(src))

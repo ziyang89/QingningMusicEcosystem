@@ -519,13 +519,25 @@ pub fn cached_lyric_path(state: &AppState, track_id: &str) -> std::path::PathBuf
     lyrics_dir(state).join(format!("{track_id}.lrc"))
 }
 
-/// 歌曲同目录同名 .lrc（本地歌词）
+/// 歌曲同目录同名 .lrc（本地歌词）。只接受与曲目同目录的真实文件：
+/// 符号链接（可能指向音乐目录之外）与其它目录一律忽略。
 pub fn local_lyric_text(path: &str) -> Option<String> {
     let p = std::path::Path::new(path);
     let parent = p.parent()?;
+    let parent_real = std::fs::canonicalize(parent).ok()?;
     let stem = p.file_stem()?.to_string_lossy();
     for ext in ["lrc", "LRC"] {
         let lrc = parent.join(format!("{stem}.{ext}"));
+        let Ok(md) = std::fs::symlink_metadata(&lrc) else {
+            continue;
+        };
+        if !md.file_type().is_file() {
+            continue;
+        }
+        match std::fs::canonicalize(&lrc) {
+            Ok(real) if real.parent() == Some(parent_real.as_path()) => {}
+            _ => continue,
+        }
         if let Ok(bytes) = std::fs::read(&lrc) {
             let text = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string();
             if !text.trim().is_empty() {
@@ -539,6 +551,22 @@ pub fn local_lyric_text(path: &str) -> Option<String> {
 /// 本地同名 .lrc 如果是可用的时间轴歌词则返回其内容（空文件、无时间标签的说明文字不算）
 pub fn local_lyric_ok(path: &str) -> Option<String> {
     local_lyric_text(path).filter(|t| valid_lyric(t))
+}
+
+/// 业务入口：曲目文件必须位于当前音乐目录内（规范化后判断），才读取同目录的本地歌词
+pub fn local_lyric_ok_in_music(state: &AppState, path: &str) -> Option<String> {
+    if !crate::library::file_in_music_dirs(state, path) {
+        return None;
+    }
+    local_lyric_ok(path)
+}
+
+/// 业务入口：曲目文件位于当前音乐目录内时才判定本地歌词状态，否则视为没有本地歌词
+fn local_lyric_state_in_music(state: &AppState, path: &str) -> (bool, bool) {
+    if !crate::library::file_in_music_dirs(state, path) {
+        return (false, false);
+    }
+    local_lyric_state(path)
 }
 
 /// 本地歌词状态：(有可用的时间轴歌词, 有同名 .lrc 但不是时间轴歌词)
@@ -675,7 +703,7 @@ pub async fn enrich_track(state: &AppState, track_id: &str, force_lyric: bool, f
     let _guard = lock_track(track_id).await;
     let Some(t) = load_track(state, track_id) else { return EnrichOutcome::default() };
     let flags = meta_flags(state, track_id);
-    let (local_ok, local_bad) = local_lyric_state(&t.path);
+    let (local_ok, local_bad) = local_lyric_state_in_music(state, &t.path);
     let lyric_cached = cached_lyric_path(state, track_id).is_file();
     // 曲库里的 cover_id 必须对应到真实的封面文件；文件丢失时按缺封面处理，重新联网补
     let covers_dir = state.covers_dir();
@@ -743,7 +771,7 @@ pub async fn fetch_lyric_now(state: &AppState, track_id: &str) -> Option<String>
         return None;
     }
     let Some(t) = load_track(state, track_id) else { return None };
-    if local_lyric_ok(&t.path).is_some() {
+    if local_lyric_ok_in_music(state, &t.path).is_some() {
         return None;
     }
     let out = enrich_track(state, track_id, false, false).await;
@@ -1123,7 +1151,7 @@ async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64, i64), Strin
                 .as_deref()
                 .map(|c| !c.is_empty() && crate::cover::find_cover_file(&covers_dir, c).is_some())
                 .unwrap_or(false);
-            let (local_ok, local_bad) = local_lyric_state(&path);
+            let (local_ok, local_bad) = local_lyric_state_in_music(state, &path);
             let flags = MetaFlags { cover_done: cover_done != 0, lyric_done: lyric_done != 0, source };
             let need_cover = !has_cover && cover_done == 0;
             let need_lyric = lyric_pending(&flags, local_ok, local_bad, cached, false);
@@ -1151,7 +1179,7 @@ async fn run_enrich(state: &AppState) -> Result<(i64, i64, i64, i64, i64), Strin
         }
         let flags = meta_flags(state, &id);
         let t = load_track(state, &id);
-        let (local_ok, local_bad) = t.as_ref().map(|x| local_lyric_state(&x.path)).unwrap_or((false, false));
+        let (local_ok, local_bad) = t.as_ref().map(|x| local_lyric_state_in_music(state, &x.path)).unwrap_or((false, false));
         let lyric_cached = cached_lyric_path(state, &id).is_file();
         let covers_dir = state.covers_dir();
         let has_cover = t.as_ref().map(|x| x.cover_id.as_deref().map(|c| !c.is_empty() && crate::cover::find_cover_file(&covers_dir, c).is_some()).unwrap_or(false)).unwrap_or(false);

@@ -1755,6 +1755,10 @@ async fn stream_audio(
     let Some(path) = row else {
         return Err(AppError::not_found("曲目不存在"));
     };
+    // 统一校验：实际文件（解析符号链接后）必须位于当前音乐目录内，否则按不存在处理
+    if !library::file_in_music_dirs(&st, &path) {
+        return Err(AppError::not_found("音频文件不存在"));
+    }
     let ctype = mime_guess::from_path(&path).first_raw().unwrap_or("application/octet-stream").to_string();
     serve_file_range(&path, &ctype, &headers).await
 }
@@ -1779,6 +1783,10 @@ async fn transcode_audio(
     let Some(path) = row else {
         return Err(AppError::not_found("曲目不存在"));
     };
+    // 统一校验：只允许转码当前音乐目录内的文件（解析符号链接后判断），防止越过音乐目录让 ffmpeg 读宿主文件
+    if !library::file_in_music_dirs(&st, &path) {
+        return Err(AppError::not_found("音频文件不存在"));
+    }
     if !std::path::Path::new(&path).is_file() {
         return Err(AppError::not_found("音频文件不存在"));
     }
@@ -1880,7 +1888,7 @@ struct CoverQuery {
 async fn get_lyrics(State(st): State<AppState>, _user: AuthUser, Path(id): Path<String>) -> AppResult<Json<JsonValue>> {
     // 1) 歌曲同目录同名 .lrc（只认带时间轴的有效歌词；无时间标签的说明文字不算）
     if let Some(t) = online::load_track(&st, &id) {
-        if let Some(text) = online::local_lyric_ok(&t.path) {
+        if let Some(text) = online::local_lyric_ok_in_music(&st, &t.path) {
             return Ok(ok(json!({ "content": text, "source": "local" })));
         }
     }
@@ -2290,8 +2298,15 @@ async fn cast_audio(State(st): State<AppState>, Path(token): Path<String>, Query
     };
     if let Some(from) = q.from.filter(|v| *v >= 800) {
         let (path, ct) = xiaomi::resume_clip_for(&st, &media, from).await.map_err(AppError::bad_request)?;
+        // 统一校验：只允许音乐目录内或服务端流转缓存（data_dir/cast_cache）内的文件
+        if !library::file_allowed_for_audio(&st, &path) {
+            return Err(AppError::not_found("音频文件不存在"));
+        }
         return serve_file_range(&library::path_string(&path), &ct, &headers).await;
     }
     let path = xiaomi::audio_path(&st, &media).await.map_err(AppError::not_found)?;
+    if !library::file_allowed_for_audio(&st, &path) {
+        return Err(AppError::not_found("音频文件不存在"));
+    }
     serve_file_range(&library::path_string(&path), &media.content_type, &headers).await
 }

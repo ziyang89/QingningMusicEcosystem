@@ -4,6 +4,7 @@ mod config;
 mod cover;
 mod db;
 mod error;
+mod fspolicy;
 mod library;
 mod models;
 mod network;

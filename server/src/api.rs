@@ -2296,6 +2296,8 @@ async fn cast_audio(State(st): State<AppState>, Path(token): Path<String>, Query
     let Some(media) = xiaomi::get_media(&st, &token).await else {
         return Err(AppError::not_found("流转链接不存在或已过期"));
     };
+    // 记下音箱首次取流时刻（推流 / 重推后只记一次）
+    xiaomi::mark_fetched(&st, &token).await;
     if let Some(from) = q.from.filter(|v| *v >= 800) {
         let (path, ct) = xiaomi::resume_clip_for(&st, &media, from).await.map_err(AppError::bad_request)?;
         // 统一校验：只允许音乐目录内或服务端流转缓存（data_dir/cast_cache）内的文件

@@ -111,30 +111,77 @@ object PlaybackBridge {
         if (action != null) action() else controller?.pause()
     }
 
-    /** 流转播放中持有的 CPU 唤醒锁（息屏后轮询不能停，否则播完不会自动续播下一首） */
+    /** 流转期间持有的 CPU 唤醒锁 + Wi-Fi 锁（息屏后轮询 / 网络都不能停，否则播完不会自动续播下一首） */
     private var castWakeLock: android.os.PowerManager.WakeLock? = null
+    private var castWifiLock: android.net.wifi.WifiManager.WifiLock? = null
 
     /**
-     * 流转播放中保持 CPU 唤醒：流转时本机不出声（没有音频硬件持有的唤醒锁），
-     * 息屏 / 后台后 CPU 休眠会让流转状态轮询停摆，一首放完就不会自动切下一首。
-     * 由 [CastAwarePlayer.notifyCastStateChanged] 按影子播放状态切换。
+     * 流转期间保持 CPU 唤醒 + Wi-Fi 不休眠：流转时本机不出声（没有音频硬件持有唤醒锁），
+     * 息屏 / 后台后 CPU 休眠或 Wi-Fi 休眠会让流转状态轮询停摆，一首放完就不会自动切下一首。
+     * 由 [CastAwarePlayer.notifyCastStateChanged] 在整个流转期间切换（暂停态也保持，等音箱恢复）。
      */
     fun setCastAwake(on: Boolean) {
         val ctx = appContext ?: return
-        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return
         if (on) {
-            val wl = castWakeLock ?: pm.newWakeLock(
-                android.os.PowerManager.PARTIAL_WAKE_LOCK,
-                "QingningMusic:cast",
-            ).also {
-                it.setReferenceCounted(false)
-                castWakeLock = it
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            if (pm != null) {
+                val wl = castWakeLock ?: pm.newWakeLock(
+                    android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                    "QingningMusic:cast",
+                ).also {
+                    it.setReferenceCounted(false)
+                    castWakeLock = it
+                }
+                // 非引用计数：重复 acquire 只刷新超时（12 小时上限兜底，退出流转 / 服务销毁时释放）
+                wl.acquire(12 * 60 * 60 * 1000L)
             }
-            // 非引用计数：重复 acquire 只刷新超时（12 小时上限兜底，退出流转 / 服务销毁时释放）
-            wl.acquire(12 * 60 * 60 * 1000L)
+            try {
+                val wm = ctx.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                if (wm != null) {
+                    val wifi = castWifiLock ?: wm.createWifiLock(
+                        android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                        "QingningMusic:cast",
+                    ).also {
+                        it.setReferenceCounted(false)
+                        castWifiLock = it
+                    }
+                    wifi.acquire()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "获取 WifiLock 失败: ${e.message}")
+            }
         } else {
-            castWakeLock?.let { if (it.isHeld) it.release() }
+            runCatching { castWakeLock?.let { if (it.isHeld) it.release() } }
+            runCatching { castWifiLock?.let { if (it.isHeld) it.release() } }
         }
+    }
+
+    /** 当前是否已「忽略电池优化 / 后台无限制」：息屏后要持续轮询切歌，深度休眠会冻结网络与定时器 */
+    fun isIgnoringBatteryOptimizations(ctx: Context): Boolean {
+        val pm = ctx.applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return true
+        return runCatching { pm.isIgnoringBatteryOptimizations(ctx.applicationContext.packageName) }.getOrDefault(true)
+    }
+
+    /** 打开系统的「忽略电池优化 / 后台无限制」授权页（优先直接弹本应用的授权确认） */
+    fun openBatterySettings(context: Context) {
+        val app = context.applicationContext
+        val pm = app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val ignored = runCatching { pm?.isIgnoringBatteryOptimizations(app.packageName) ?: true }.getOrDefault(true)
+        if (!ignored) {
+            try {
+                val it = android.content.Intent(
+                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:${app.packageName}"),
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(it)
+                return
+            } catch (_: Exception) { /* 落到系统列表页 */ }
+        }
+        try {
+            val it = android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(it)
+        } catch (_: Exception) { /* ignore */ }
     }
 
     /** 当前已装进播放器的队列签名（曲目顺序 + 走转码集合） */

@@ -185,6 +185,9 @@ class PhoneViewModel : ViewModel() {
         /** 会话快照：进程被杀后回到 App 能接着上次那首、那个位置播，而不是重新洗牌 */
         const val PREF_SESSION = "fncar_session"
         const val KEY_SESSION_TRACK = "track"
+        const val KEY_CAST_BG_ASK = "castBgAskAt"
+        /** 位置读数连续多久不前进就判为「冻结 = 已暂停」（有的型号按键 / 语音暂停后仍回报播放中）；按时间计 */
+        const val CAST_FROZEN_MS = 4000L
         const val KEY_SESSION_POS = "pos"
         const val KEY_SESSION_PLAYING = "playing"
         const val KEY_SESSION_REC = "rec"
@@ -262,9 +265,14 @@ class PhoneViewModel : ViewModel() {
     // 流转同步基线：token 防串台（上一条推流的探测结果不套到新曲上）；位置 = posBase + (now - at)，
     // 音箱回报的位置有变化才重新对齐（回报滞后/冻结时沿本地时钟推进）
     private var castToken = ""
-    private var castPosBase = 0L
-    private var castAt = 0L
-    private var castLastRepPos = 0L
+    private var castPosBase = 0L          // 已播位置（可冻结歌曲时钟的当前位置）
+    private var castAt = 0L               // 对应 castPosBase 的本机时间（只用于界面平滑显示）
+    private var castSrvAt = 0L            // 对应 castPosBase 的服务端时间戳（推进时钟用，避免设备时钟偏差）
+    private var castAnchored = false      // 是否已经确认起播（确认前时钟不走）
+    private var castLastRepPos = 0L       // 上一次音箱回报的位置读数
+    private var castPosMoved = false      // 是否观察到位置前进过（判「位置冻结 = 按键暂停」用）
+    private var castLastRepAt = 0L        // 位置读数上一次变化的时刻（本机时间；按时间判位置冻结，不看轮询次数）
+    private var castFrozen = false        // 位置冻结判定为暂停（有的型号按键暂停后仍回报播放中）
     private var castDurationMs = 0L
     private var castFails = 0
     private var castGen = 0
@@ -273,6 +281,36 @@ class PhoneViewModel : ViewModel() {
     private var castSyncJob: Job? = null
     private var castVolumeSeq = 0
     private var castVolumeSending = false
+
+    /** 是否已「忽略电池优化 / 后台无限制」：息屏流转要持续轮询切歌，深度休眠会冻结网络与定时器 */
+    var batteryExempt by mutableStateOf(true)
+        private set
+
+    /** 进入流转时若未允许后台运行，自增一次让 AppRoot 拉起系统授权弹窗 */
+    var castBgAskTick by mutableStateOf(0)
+        private set
+
+    /** 刷新电池优化状态（回前台 / 连接后刷新设置页显示） */
+    fun refreshBatteryExempt() {
+        appContext?.let { batteryExempt = PlaybackBridge.isIgnoringBatteryOptimizations(it) }
+    }
+
+    /** 进入流转时提醒一次：未允许后台运行（忽略电池优化）时，息屏后系统可能冻结轮询导致播完不切歌 */
+    private fun maybePromptCastBackground() {
+        val ctx = appContext ?: return
+        refreshBatteryExempt()
+        if (batteryExempt) return
+        val sp = ctx.getSharedPreferences(PREF_SESSION, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - sp.getLong(KEY_CAST_BG_ASK, 0L) < 12 * 60 * 60 * 1000L) return
+        sp.edit().putLong(KEY_CAST_BG_ASK, now).apply()
+        castBgAskTick++
+    }
+
+    /** 用户点设置页「去设置」：打开系统后台运行 / 忽略电池优化授权页 */
+    fun openBatteryGuardSettings() {
+        appContext?.let { PlaybackBridge.openBatterySettings(it) }
+    }
 
     /** 系统媒体会话（状态栏 / 锁屏 / 蓝牙媒体键）的流转影子状态与指令回调：挂到 [PlaybackBridge]，VM 清理时解绑 */
     private val castShadowHook: () -> CastShadow? = { castShadow() }
@@ -429,7 +467,15 @@ class PhoneViewModel : ViewModel() {
 
     fun setAppForeground(on: Boolean) {
         appInForeground = on
-        if (on) refreshCastAllowed()
+        if (on) {
+            refreshCastAllowed()
+            refreshBatteryExempt()
+            // 从系统「省电策略 / 后台配置」页返回时，白名单写入可能略有延迟：稍后再读一次，设置页状态及时更新
+            viewModelScope.launch {
+                delay(800)
+                refreshBatteryExempt()
+            }
+        }
     }
 
     /** 刷新「当前账号是否允许流转」（/cast/status 的 castAllowed）；拉取失败保留上次值 */
@@ -1531,10 +1577,10 @@ class PhoneViewModel : ViewModel() {
         }
     }
 
-    /** 流转模式下当前播放位置（按音箱时钟推算，夹在 [0, 时长] 内） */
+    /** 流转模式下当前播放位置（按可冻结歌曲时钟推算，夹在 [0, 时长] 内；仅用于界面显示与接回本机） */
     private fun castPosMs(): Long {
         val base = castPosBase
-        val pos = if (castPlaying) base + (System.currentTimeMillis() - castAt) else base
+        val pos = if (castPlaying && castAnchored && castSrvAt > 0L) base + (System.currentTimeMillis() - castAt) else base
         val dur = castDurationMs.takeIf { it > 0L } ?: current.durationMs
         return pos.coerceAtLeast(0L).let { if (dur > 0L) it.coerceAtMost(dur) else it }
     }
@@ -1634,6 +1680,11 @@ class PhoneViewModel : ViewModel() {
         castToken = ""
         castFails = 0
         castLastRepPos = 0L
+        castPosMoved = false
+        castLastRepAt = 0L
+        castFrozen = false
+        castAnchored = false
+        castSrvAt = 0L
         castDurationMs = t.durationMs
         castPosBase = 0L
         castAt = System.currentTimeMillis()
@@ -1662,11 +1713,17 @@ class PhoneViewModel : ViewModel() {
                 castDurationMs = res.lastCast?.durationMs?.takeIf { it > 0L } ?: t.durationMs
                 castPosBase = 0L
                 castAt = System.currentTimeMillis()
+                castSrvAt = 0L
+                castAnchored = false // 等轮询确认音箱真的在播我们的流后，时钟才开始走
                 castPlaying = true
                 castFails = 0
                 castLastRepPos = 0L
+                castPosMoved = false
+                castLastRepAt = 0L
+                castFrozen = false
                 castSheetOpen = false
                 Log.i("FnCast", "push ok: ${t.title} device=$castDeviceName token=${castToken.take(6)} transcode=${res.transcode} format=${res.format}")
+                if (!already) maybePromptCastBackground()
                 val extra = if (res.transcode) "（已转为 ${res.format.uppercase()}）" else ""
                 appContext?.let {
                     Toast.makeText(it, "已推送到「${castDeviceName.ifBlank { "小爱音箱" }}」：${t.title}$extra", Toast.LENGTH_SHORT).show()
@@ -1707,6 +1764,11 @@ class PhoneViewModel : ViewModel() {
         castToken = ""
         castFails = 0
         castLastRepPos = 0L
+        castPosMoved = false
+        castLastRepAt = 0L
+        castFrozen = false
+        castAnchored = false
+        castSrvAt = 0L
         castDurationMs = t.durationMs
         castPosBase = 0L
         castAt = System.currentTimeMillis()
@@ -1726,9 +1788,14 @@ class PhoneViewModel : ViewModel() {
                 castDurationMs = res.lastCast?.durationMs?.takeIf { it > 0L } ?: t.durationMs
                 castPosBase = 0L
                 castAt = System.currentTimeMillis()
+                castSrvAt = 0L
+                castAnchored = false // 等轮询确认音箱真的在播我们的流后，时钟才开始走
                 castPlaying = true
                 castFails = 0
                 castLastRepPos = 0L
+                castPosMoved = false
+                castLastRepAt = 0L
+                castFrozen = false
                 if (res.transcode) {
                     appContext?.let { Toast.makeText(it, "已转为 ${res.format.uppercase()} 并推送到小爱音箱", Toast.LENGTH_SHORT).show() }
                 }
@@ -1758,8 +1825,14 @@ class PhoneViewModel : ViewModel() {
         val wasPlaying = castPlaying
         val target = !wasPlaying
         if (wasPlaying) castPosBase = castPosMs()
-        castAt = System.currentTimeMillis()
         castPlaying = target
+        castAnchored = true
+        castSrvAt = 0L // 以接下来第一次 live 的服务端时间为新锚点，不补算指令在途 / 暂停期间
+        castAt = System.currentTimeMillis()
+        castLastRepPos = 0L
+        castPosMoved = false
+        castLastRepAt = 0L
+        castFrozen = false
         playing = target
         positionMs = castPosMs()
         markCommand()
@@ -1770,16 +1843,22 @@ class PhoneViewModel : ViewModel() {
             if (!castOn) return@launch
             r.onSuccess { st ->
                 castPlaying = target
+                castAnchored = true
+                castSrvAt = 0L
                 castAt = System.currentTimeMillis()
                 if (st.positionMs > 0L) castPosBase = st.positionMs
-                castLastRepPos = st.positionMs
+                castLastRepPos = 0L
+                castPosMoved = false
+                castLastRepAt = 0L
+                castFrozen = false
                 playing = target
                 positionMs = castPosMs()
                 PlaybackBridge.notifyCastChanged()
             }.onFailure { e ->
                 castPlaying = wasPlaying
-                playing = wasPlaying
+                castSrvAt = 0L
                 castAt = System.currentTimeMillis()
+                playing = wasPlaying
                 PlaybackBridge.notifyCastChanged()
                 appContext?.let { Toast.makeText(it, "控制小爱音箱失败：${e.message ?: "未知错误"}", Toast.LENGTH_SHORT).show() }
             }
@@ -1833,69 +1912,139 @@ class PhoneViewModel : ViewModel() {
                     castFallbackToLocal("小爱推送已被结束，已切回本机播放", castPosMs(), autoPlay = true)
                     break
                 }
+                if (lc.token.isNotBlank() && lc.token != token) {
+                    // 另一边（网页 / 平板）重新推了别的歌：这一轮结果不属于本端当前曲，等下一轮
+                    wait = 500L
+                    continue
+                }
                 castFails = 0
-                applyCastLive(live.status, lc)
+                applyCastLive(live.status, lc, live.serverNow)
                 wait = if (castPlaying) 900L else 1800L
             }
         }
     }
 
-    /** 把一次实时探测结果套到流转状态与界面 */
-    private fun applyCastLive(stt: CastStatusInfo, lc: CastLast) {
+    /**
+     * 把一次实时探测结果套到流转状态与界面。
+     *
+     * 判定核心是「可冻结的歌曲时钟」：
+     *  - 时钟只在确认音箱在播我们推的流时走；暂停 / 小爱语音打断 / 按键暂停 / 位置冻结 / 尚未起播时停住；
+     *  - 推进用服务端时间戳 serverNow 的差值，不看本机时钟与服务端时钟的偏差；
+     *  - 只有时钟走到曲尾（或停止时已在曲尾附近）才算自然播完；中途停下只当暂停，绝不切歌。
+     */
+    private fun applyCastLive(stt: CastStatusInfo, lc: CastLast, serverNow: Long) {
         if (!castOn) return
         val now = System.currentTimeMillis()
+        // 旧服务端没有 serverNow 时退回本机时间，保证时钟仍能推进（新服务端用服务端时间，不受设备时钟影响）
+        val T = if (serverNow > 0L) serverNow else now
+        // 1) 用服务端时间推进时钟：只有上一轮确实在播（running）且已有锚点时
+        if (castPlaying && castAnchored && castSrvAt > 0L && T >= castSrvAt) {
+            // 不夹到 dur：播完判定要看时钟是否越过曲尾（界面显示由 castPosMs 夹取）
+            castPosBase += T - castSrvAt
+        }
+        if (T > 0L) castSrvAt = T
+        // 2) 总时长校准：优先用音箱回报的实际流时长（5 秒~3 小时合理范围；续播片段时服务端已换算为整首绝对时长）
+        if (stt.durationMs in 5000L..10_800_000L) castDurationMs = stt.durationMs
         val dur = castDurationMs.takeIf { it > 0L } ?: current.durationMs
-        val ours = stt.playing && stt.isOurs
-        val pausedByUser = stt.status == 2
-        val startedAt = lc.startedAt
-        val grace = startedAt > 0L && now - startedAt < 4500L
         val reportedPos = stt.positionMs.coerceAtLeast(0L)
-        val atEndByPos = dur > 0L && reportedPos >= dur - 1500L
-        val pastEnd = dur > 0L && startedAt > 0L && now >= startedAt + dur - 2000L
+        val ours = stt.playing && stt.isOurs
+        val clamp = { v: Long -> if (dur > 0L) v.coerceIn(0L, dur) else v.coerceAtLeast(0L) }
         val wasPlaying = castPlaying
         var reanchor = false
-
-        if (ours) {
-            val stalled = dur > 0L && startedAt > 0L && now - startedAt > dur + 6000L
-            if (stalled) {
+        // 3) 位置读数：音箱实测位置是权威进度——只要（播放中、是我们的流）且读数在合理范围内（≤ 时长 + 5s），
+        //    一变就对齐过去；读数连续 CAST_FROZEN_MS 不前进则判为冻结（= 已暂停）。不直接拿位置判播完。
+        val posUsable = reportedPos > 0L && (dur <= 0L || reportedPos <= dur + 5000L)
+        val curPos = if (posUsable) reportedPos else 0L // 经过合理性校验的位置（异常读数按 0 处理，不拿来锚定时钟）
+        if (ours && posUsable) {
+            if (reportedPos != castLastRepPos) {
+                if (castLastRepPos > 0L) castPosMoved = true
+                castFrozen = false // 位置又动了：解除冻结
+                castLastRepPos = reportedPos
+                castLastRepAt = now
+                if (castAnchored && castPlaying) {
+                    if (kotlin.math.abs(reportedPos - castPosBase) > 1500L) reanchor = true
+                    // 不夹到 dur：音箱放到曲尾后位置读数会越过时长，这里要据此判播完（界面显示由 castPosMs 夹取）
+                    castPosBase = reportedPos
+                }
+            } else if (castLastRepPos > 0L && castPosMoved && !castFrozen && castLastRepAt > 0L && now - castLastRepAt >= CAST_FROZEN_MS) {
+                castFrozen = true
+            }
+        }
+        val frozen = castFrozen && ours
+        if (ours && !frozen) {
+            if (!castAnchored) {
+                // 第一次确认音箱在播我们的流：时钟从这里起步（不补算推流 / 缓冲时间）
+                castAnchored = true
+                castPlaying = true
+                castPosBase = curPos
+                castLastRepPos = curPos
+                castPosMoved = false
+                castLastRepAt = if (curPos > 0L) now else 0L
+            } else if (!castPlaying) {
+                // 暂停 / 语音打断 / 冻结之后恢复：从停下的位置续走，不补算停顿期间的时间
+                castPlaying = true
+                castFrozen = false
+                castLastRepPos = curPos
+                castPosMoved = false
+                castLastRepAt = if (curPos > 0L) now else 0L
+                if (curPos > 0L) castPosBase = clamp(curPos)
+            }
+            castAt = now
+            // 4) 播完：只有时钟走到曲尾才算（暂停 / 未起播 / 冻结时时钟不走）
+            if (dur > 0L && castPosBase >= dur + 1500L) {
                 castDoEnded(lc)
                 return
             }
-            // 位置锚定：音箱回报的位置有变化才重新对齐；读数与上一轮相同（回报滞后/冻结）时沿本地时钟推进，
-            // 只忽略 2~10 秒内的小幅回退（回报抖动）
-            val est = castPosMs()
-            var anchor = est
-            if (reportedPos > 0L) {
-                if (reportedPos != castLastRepPos) {
-                    if (reportedPos >= est - 2000L || reportedPos < est - 10000L) anchor = reportedPos
-                    castLastRepPos = reportedPos
-                }
+        } else if (frozen) {
+            // 位置冻结在曲尾（已放到结尾仍报播放但位置不再动）：按自然播完处理
+            if (dur > 0L && castPosBase >= dur + 1500L) {
+                castDoEnded(lc)
+                return
             }
-            if (kotlin.math.abs(anchor - est) > 1500L) reanchor = true
-            castPosBase = anchor
-            castAt = now
-            castPlaying = true
-        } else if (pausedByUser) {
-            castPosBase = if (reportedPos > 0L) reportedPos else castPosMs()
-            castAt = now
+            // 位置连续 CAST_FROZEN_MS 不动：当作被按键 / 语音暂停（有的型号仍回报播放中），时钟停住
             castPlaying = false
+            castAnchored = true
+            castAt = now
+            if (curPos > 0L) castPosBase = clamp(curPos)
+        } else if (stt.status == 2) {
+            // 显式暂停（含音箱侧暂停）：停在当前位置
+            castPlaying = false
+            castAnchored = true
+            castAt = now
+            if (curPos > 0L) castPosBase = clamp(curPos)
             castLastRepPos = 0L
+            castPosMoved = false
+            castLastRepAt = 0L
+            castFrozen = false
         } else if (stt.playing && !stt.isOurs) {
             // 音箱开始播其它内容（语音点播 / 其它 App）：退出流转，本机接着放
             castFallbackToLocal("小爱音箱开始播放其它内容，已切回本机播放", castPosMs(), autoPlay = true)
             return
         } else {
-            if (grace && castPlaying) {
-                // 刚推流：音箱起播有缓冲
-            } else if (pastEnd || atEndByPos) {
-                castDoEnded(lc)
-                return
-            } else {
-                // 被语音或音箱按键提前停掉：停在流转模式里的「已暂停」，等用户按播放或取消推送
-                castPosBase = if (reportedPos > 0L) reportedPos else castPosMs()
+            // 空闲 / 已停止
+            if (!castAnchored) {
+                // 刚推流、音箱还没开始：保持乐观播放态，时钟不走，不判播完
                 castAt = now
+            } else if (castPlaying) {
+                // 正在播 → 停了：只有已到曲尾附近才算自然播完
+                val ended = dur > 0L && (castPosBase >= dur - 1500L || (reportedPos > 0L && reportedPos >= dur - 1500L))
+                if (ended) {
+                    castDoEnded(lc)
+                    return
+                }
+                // 中途停止（语音打断 / 按键 / 被停流）：停在流转暂停态，不切歌，等恢复
                 castPlaying = false
+                castAt = now
                 castLastRepPos = 0L
+                castPosMoved = false
+                castLastRepAt = 0L
+                castFrozen = false
+            } else {
+                castAt = now
+                castLastRepPos = 0L
+                castPosMoved = false
+                castLastRepAt = 0L
+                castFrozen = false
             }
         }
         playing = castPlaying
@@ -1945,6 +2094,11 @@ class PhoneViewModel : ViewModel() {
         castEndedToken = ""
         castFails = 0
         castLastRepPos = 0L
+        castPosMoved = false
+        castLastRepAt = 0L
+        castFrozen = false
+        castAnchored = false
+        castSrvAt = 0L
         castSheetOpen = false
         castVolumeSeq++
         castVolumeSending = false

@@ -167,6 +167,8 @@ data class CastLast(
     val softPaused: Boolean = false,
     val pausedMs: Long = 0L,
     val offsetMs: Long = 0L,
+    /** 音箱第一次来拉本次流的时刻（毫秒时间戳；推流 / 重推后只记第一次） */
+    val fetchedAt: Long = 0L,
 )
 
 /** 音箱实时播放状态（status 0 停 / 1 播 / 2 暂停 / 3 空闲） */
@@ -206,6 +208,8 @@ data class CastState(
 data class CastLive(
     val status: CastStatusInfo = CastStatusInfo(),
     val lastCast: CastLast? = null,
+    /** 服务端当前毫秒时间戳：客户端用它做时间基准推进流转歌曲时钟，避免依赖本机时钟 */
+    val serverNow: Long = 0L,
 )
 
 /** `POST /api/v1/cast/play` 的返回 */

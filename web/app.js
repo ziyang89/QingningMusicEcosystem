@@ -954,17 +954,28 @@
     clearTimeout(state.castLockPoll);
     state.castLockPoll = null;
   }
+  /** 位置读数连续多久不前进就判为「冻结 = 已暂停」（有的型号按键 / 语音暂停后仍回报播放中）。
+   *  按时间而不是轮询次数计：不受轮询间隔变化影响，也不会因为型号回报位置的粒度较粗而误判。 */
+  const CAST_FROZEN_MS = 4000;
+  /** 新建一条流转同步状态：可冻结歌曲时钟（posBase 已播位置 + srvAt 服务端时间戳锚点），起播确认前 anchored=false 时钟不走 */
+  function castNewSync(token, trackId, dur, playing) {
+    return {
+      token: token || '', trackId: trackId || '', posBase: 0, at: Date.now(), srvAt: 0, anchored: false,
+      playing: playing !== false, dur: Number(dur) || 0, fails: 0, lastRepPos: 0, lastRepAt: 0, posMoved: false, frozen: false,
+    };
+  }
   function castTrackDurMs() {
     const cs = state.castSync || {};
     const lc = (state.cast && state.cast.lastCast) || {};
     const t = currentTrack();
-    return Number(cs.durationMs) || Number(lc.durationMs) || Number(t && t.durationMs) || 0;
+    return Number(cs.dur) || Number(lc.durationMs) || Number(t && t.durationMs) || 0;
   }
   function castPosMs() {
     const cs = state.castSync;
     if (!cs) return 0;
     let p = Number(cs.posBase) || 0;
-    if (cs.playing) p += Math.max(0, Date.now() - (cs.at || Date.now()));
+    // 只做界面平滑显示：时钟在走（已确认播放且未冻结）才按本机流逝时间推进；判定播完一律用服务端时间
+    if (cs.playing && cs.anchored && cs.srvAt > 0) p += Math.max(0, Date.now() - (cs.at || Date.now()));
     const dur = castTrackDurMs();
     if (dur > 0) p = Math.min(p, dur);
     return Math.max(0, p);
@@ -1044,7 +1055,28 @@
     clearTimeout(state.castVolTimer); state.castVolTimer = null;
     state.castTickSeq = (state.castTickSeq || 0) + 1;
   }
+  /** 流转期间本机不出声，后台标签页会被浏览器节流（隐藏几分钟后定时器降到每分钟一次 → 播完很久才切歌）。
+   *  用一段几乎听不见（低频 + 音量 0.01）的循环音频让页面保持「正在播放音频」，浏览器就不会深度节流流转轮询；
+   *  自动播放被拒时忽略，最坏情况退回普通节流。离开流转即停。 */
+  const CAST_KEEPALIVE_SRC = 'data:audio/wav;base64,UklGRgwEAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YegDAACAgYKDhIWGh4iJiYqLjIyNjo6Oj4+PkJCQkJCQkI+Pj46Ojo2MjIuKiYmIh4aFhIOCgYB/fn18e3p5eHd3dnV0dHNycnJxcXFwcHBwcHBwcXFxcnJyc3R0dXZ3d3h5ent8fX5/gIGCg4SFhoeIiYmKi4yMjY6Ojo+Pj5CQkJCQkJCPj4+Ojo6NjIyLiomJiIeGhYSDgoGAf359fHt6eXh3d3Z1dHRzcnJycXFxcHBwcHBwcHFxcXJycnN0dHV2d3d4eXp7fH1+f4CBgoOEhYaHiImJiouMjI2Ojo6Pj4+QkJCQkJCQj4+Pjo6OjYyMi4qJiYiHhoWEg4KBgH9+fXx7enl4d3d2dXR0c3JycnFxcXBwcHBwcHBxcXFycnJzdHR1dnd3eHl6e3x9fn+AgYKDhIWGh4iJiYqLjIyNjo6Oj4+PkJCQkJCQkI+Pj46Ojo2MjIuKiYmIh4aFhIOCgYB/fn18e3p5eHd3dnV0dHNycnJxcXFwcHBwcHBwcXFxcnJyc3R0dXZ3d3h5ent8fX5/gIGCg4SFhoeIiYmKi4yMjY6Ojo+Pj5CQkJCQkJCPj4+Ojo6NjIyLiomJiIeGhYSDgoGAf359fHt6eXh3d3Z1dHRzcnJycXFxcHBwcHBwcHFxcXJycnN0dHV2d3d4eXp7fH1+f4CBgoOEhYaHiImJiouMjI2Ojo6Pj4+QkJCQkJCQj4+Pjo6OjYyMi4qJiYiHhoWEg4KBgH9+fXx7enl4d3d2dXR0c3JycnFxcXBwcHBwcHBxcXFycnJzdHR1dnd3eHl6e3x9fn+AgYKDhIWGh4iJiYqLjIyNjo6Oj4+PkJCQkJCQkI+Pj46Ojo2MjIuKiYmIh4aFhIOCgYB/fn18e3p5eHd3dnV0dHNycnJxcXFwcHBwcHBwcXFxcnJyc3R0dXZ3d3h5ent8fX5/gIGCg4SFhoeIiYmKi4yMjY6Ojo+Pj5CQkJCQkJCPj4+Ojo6NjIyLiomJiIeGhYSDgoGAf359fHt6eXh3d3Z1dHRzcnJycXFxcHBwcHBwcHFxcXJycnN0dHV2d3d4eXp7fH1+f4CBgoOEhYaHiImJiouMjI2Ojo6Pj4+QkJCQkJCQj4+Pjo6OjYyMi4qJiYiHhoWEg4KBgH9+fXx7enl4d3d2dXR0c3JycnFxcXBwcHBwcHBxcXFycnJzdHR1dnd3eHl6e3x9fn+AgYKDhIWGh4iJiYqLjIyNjo6Oj4+PkJCQkJCQkI+Pj46Ojo2MjIuKiYmIh4aFhIOCgYB/fn18e3p5eHd3dnV0dHNycnJxcXFwcHBwcHBwcXFxcnJyc3R0dXZ3d3h5ent8fX5/';
+  let castKeepAliveEl = null;
+  function castKeepAliveOn() {
+    try {
+      if (!castKeepAliveEl) {
+        castKeepAliveEl = new Audio(CAST_KEEPALIVE_SRC);
+        castKeepAliveEl.loop = true;
+        castKeepAliveEl.volume = 0.01;
+        castKeepAliveEl.setAttribute('aria-hidden', 'true');
+      }
+      const p = castKeepAliveEl.play();
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) { /* ignore */ }
+  }
+  function castKeepAliveOff() {
+    try { if (castKeepAliveEl) { castKeepAliveEl.pause(); castKeepAliveEl.currentTime = 0; } } catch (e) { /* ignore */ }
+  }
   function castEnterMode() {
+    castKeepAliveOn();
     state.castOn = true;
     state.castGen = (state.castGen || 0) + 1;
     state.castEndedToken = '';
@@ -1058,6 +1090,7 @@
     state.castProgressTimer = setInterval(() => { if (state.castOn) castPaintProgress(); }, 250);
   }
   function castLeaveMode() {
+    castKeepAliveOff();
     state.castOn = false;
     state.castSync = null;
     state.castGen = (state.castGen || 0) + 1;
@@ -1079,10 +1112,8 @@
     if (lc.token) state.cast.lastCast = lc;
     const t = currentTrack();
     const dur = Number(lc.durationMs) || Number(t && t.durationMs) || 0;
-    state.castSync = {
-      token: lc.token || '', trackId: lc.trackId || trackId, posBase: 0, at: Date.now(), playing: true,
-      durationMs: dur, fails: 0, ended: false, pushSeq: seq,
-    };
+    state.castSync = castNewSync(lc.token, lc.trackId || trackId, dur, true);
+    state.castSync.pushSeq = seq;
     if (d && d.status && typeof d.status.volume === 'number' && d.status.volume >= 0 && state.speakerVol == null) {
       state.speakerVol = d.status.volume;
       syncVolumeUi();
@@ -1130,70 +1161,111 @@
       if (d.lastCast && d.lastCast.token && d.lastCast.token !== token) { schedule(500); return; }
       cur.fails = 0;
       if (state.cast) { state.cast.status = d.status || state.cast.status; if (d.lastCast) state.cast.lastCast = d.lastCast; }
-      const keep = castApplyLive(d.status || {}, lc);
+      const keep = castApplyLive(d.status || {}, lc, d.serverNow);
       if (!alive() || !keep) return;
       schedule((state.castSync && state.castSync.playing) ? 900 : 1800);
     };
     state.castTimer = setTimeout(tick, delayMs == null ? 700 : delayMs);
   }
-  /** 把一次实时探测结果套到同步状态与播放器 UI；返回 false 表示已触发自动续播/退出流转，当前轮询应让位 */
-  function castApplyLive(stt, lc) {
+  /** 把一次实时探测结果套到同步状态与播放器 UI；返回 false 表示已触发自动续播/退出流转，当前轮询应让位
+   *  判定核心：可冻结的歌曲时钟。
+   *  - 时钟只在「确认音箱在播我们推的流」时走；暂停 / 小爱语音打断 / 按键暂停 / 位置冻结 / 尚未起播时时钟停住；
+   *  - 推进用服务端时间戳 serverNow 的差值，不看本机时钟与服务端时钟的偏差；
+   *  - 只有时钟走到曲尾（或停止时已在曲尾附近）才算自然播完；中途停下只当暂停，绝不切歌。 */
+  function castApplyLive(stt, lc, serverNow) {
     const cs = state.castSync;
     if (!cs || !state.castOn) return false;
     if (state.castOpPending > 0) return true; // 暂停/继续指令在途：保持乐观状态，轮询稍后再校准
     const now = Date.now();
-    const dur = castTrackDurMs();
+    // 旧服务端没有 serverNow 字段时退回本机时间，保证时钟仍能推进（新服务端用 serverNow，不受设备时钟影响）
+    const T = Number(serverNow) || Date.now();
     const playState = Number(stt.status);
     if (typeof stt.volume === 'number' && stt.volume >= 0 && !state.castVolTimer && now - (state.castVolAt || 0) > 1200 && state.speakerVol !== stt.volume) {
       state.speakerVol = stt.volume;
       syncVolumeUi();
       syncMute();
     }
-    const ours = !!(stt.playing && stt.isOurs);
-    const pausedByUser = playState === 2;
-    const startedAt = Number(lc.startedAt) || 0;
-    const grace = startedAt > 0 && now - startedAt < 4500; // 刚推流：音箱起播有缓冲
+    // 1) 用服务端时间推进时钟：只有上一轮确实在播（running）且已有锚点时才走
+    if (cs.playing && cs.anchored && cs.srvAt > 0 && T >= cs.srvAt) {
+      const adv = T - cs.srvAt;
+      // 不夹到 dur：播完判定要看时钟是否越过曲尾（界面显示由 castPosMs 夹取）
+      cs.posBase += adv;
+    }
+    if (T > 0) cs.srvAt = T;
+    // 2) 总时长校准：优先用音箱回报的实际流时长（5 秒~3 小时合理范围；续播片段时服务端已换算成整首绝对时长）
+    const spkDur = Number(stt.durationMs) || 0;
+    if (spkDur > 5000 && spkDur < 10800000) cs.dur = spkDur;
+    const dur = castTrackDurMs();
     const reportedPos = Number(stt.positionMs) > 0 ? Number(stt.positionMs) : 0;
-    const atEndByPos = dur > 0 && reportedPos >= dur - 1500;
-    const pastEnd = dur > 0 && startedAt > 0 && now >= startedAt + dur - 2000;
-
-    if (ours) {
-      const stalled = dur > 0 && startedAt > 0 && now - startedAt > dur + 6000;
-      if (stalled) return castDoEnded(lc);
-      // 位置锚定：音箱回报的位置有变化才重新对齐；读数与上一轮相同（回报滞后 / 假暂停后其实没继续）时
-      // 沿本地时钟继续推进，避免进度条和歌词每轮都被拉回暂停点；只忽略 2~10 秒内的小幅回退（回报抖动）
-      const est = castPosMs();
-      let anchor = est;
-      if (reportedPos > 0) {
-        if (cs.lastRepPos !== reportedPos) {
-          if (reportedPos >= est - 2000 || reportedPos < est - 10000) anchor = reportedPos;
-          cs.lastRepPos = reportedPos;
+    const ours = !!(stt.playing && stt.isOurs);
+    const clamp = (v) => (dur > 0 ? Math.min(Math.max(0, v), dur) : Math.max(0, v));
+    let reanchor = false;
+    // 3) 位置读数：音箱实测位置是权威进度——只要（播放中、是我们的流）且读数在合理范围内（≤ 时长 + 5s），
+    //    一变就对齐过去；读数连续 CAST_FROZEN_MS 不前进则判为冻结（= 已暂停）。不直接拿位置判播完。
+    const posUsable = reportedPos > 0 && (dur <= 0 || reportedPos <= dur + 5000);
+    const curPos = posUsable ? reportedPos : 0; // 经过合理性校验的位置（异常读数一律按 0 处理，不拿来锚定时钟）
+    if (ours && posUsable) {
+      if (reportedPos !== cs.lastRepPos) {
+        if (cs.lastRepPos > 0) cs.posMoved = true;
+        cs.frozen = false; // 位置又动了：解除冻结
+        cs.lastRepPos = reportedPos;
+        cs.lastRepAt = now;
+        if (cs.anchored && cs.playing) {
+          if (Math.abs(reportedPos - cs.posBase) > 1500) reanchor = true;
+          // 不夹到 dur：音箱放到曲尾后位置读数会越过时长，这里要据此判播完（界面显示由 castPosMs 夹取）
+          cs.posBase = reportedPos;
         }
+      } else if (cs.lastRepPos > 0 && cs.posMoved && !cs.frozen && cs.lastRepAt > 0 && now - cs.lastRepAt >= CAST_FROZEN_MS) {
+        cs.frozen = true;
       }
-      cs.posBase = anchor;
+    }
+    const wasPlaying = !!cs.playing;
+    const frozen = !!(cs.frozen && ours);
+    if (ours && !frozen) {
+      if (!cs.anchored) {
+        // 第一次确认音箱在播我们的流：时钟从这里起步（不补算推流 / 缓冲时间）
+        cs.anchored = true; cs.playing = true;
+        cs.posBase = curPos;
+        cs.lastRepPos = curPos; cs.posMoved = false; cs.lastRepAt = curPos > 0 ? now : 0;
+      } else if (!cs.playing) {
+        // 暂停 / 语音打断 / 冻结之后恢复：从停下的位置续走，不补算停顿期间的时间
+        cs.playing = true; cs.frozen = false;
+        cs.lastRepPos = curPos; cs.posMoved = false; cs.lastRepAt = curPos > 0 ? now : 0;
+        if (curPos > 0) cs.posBase = clamp(curPos);
+      }
       cs.at = now;
-      cs.playing = true;
-    } else if (pausedByUser) {
-      cs.posBase = reportedPos > 0 ? reportedPos : castPosMs();
-      cs.at = now;
-      cs.playing = false;
-      cs.lastRepPos = 0;
+      // 4) 播完：只有时钟走到曲尾才算（暂停 / 未起播 / 冻结时时钟不走，墙上时间超时不再触发切歌）
+      if (dur > 0 && cs.posBase >= dur + 1500) return castDoEnded(lc);
+    } else if (frozen) {
+      // 位置冻结在曲尾（已放到结尾仍报播放但位置不再动）：按自然播完处理
+      if (dur > 0 && cs.posBase >= dur + 1500) return castDoEnded(lc);
+      // 位置连续 CAST_FROZEN_MS 不动：当作被按键 / 语音暂停（有的型号仍回报播放中），时钟停住
+      cs.playing = false; cs.anchored = true; cs.at = now;
+      if (curPos > 0) cs.posBase = clamp(curPos);
+    } else if (playState === 2) {
+      // 显式暂停（含音箱侧暂停）：停在当前位置
+      cs.playing = false; cs.anchored = true; cs.at = now;
+      if (curPos > 0) cs.posBase = clamp(curPos);
+      cs.lastRepPos = 0; cs.posMoved = false; cs.lastRepAt = 0; cs.frozen = false;
     } else if (stt.playing && !stt.isOurs) {
       // 音箱开始播其它内容（语音点播 / 其它 App）：退出流转，本机接着放
       castFallbackToLocal('小爱音箱开始播放其它内容，已切回本机播放', null, { autoplay: true });
       return false;
     } else {
       // 空闲 / 已停止
-      if (grace && cs.playing) {
-        // 还在起播缓冲
-      } else if (pastEnd || atEndByPos) {
-        return castDoEnded(lc);
-      } else {
-        // 被语音或音箱按键提前停掉：停在流转模式里的「已暂停」，等用户按播放或取消推送
-        cs.posBase = reportedPos > 0 ? reportedPos : castPosMs();
+      if (!cs.anchored) {
+        // 刚推流、音箱还没开始：保持乐观播放态，时钟不走，不判播完
         cs.at = now;
-        cs.playing = false;
-        cs.lastRepPos = 0;
+      } else if (cs.playing) {
+        // 正在播 → 停了：只有已到曲尾附近才算自然播完
+        const ended = dur > 0 && (cs.posBase >= dur - 1500 || (reportedPos > 0 && reportedPos >= dur - 1500));
+        if (ended) return castDoEnded(lc);
+        // 中途停止（语音打断 / 按键 / 被停流）：停在流转暂停态，不切歌，等恢复
+        cs.playing = false; cs.at = now;
+        cs.lastRepPos = 0; cs.posMoved = false; cs.lastRepAt = 0; cs.frozen = false;
+      } else {
+        cs.at = now;
+        cs.lastRepPos = 0; cs.posMoved = false; cs.lastRepAt = 0; cs.frozen = false;
       }
     }
     castSetPlayingUi(!!cs.playing);
@@ -1239,7 +1311,8 @@
     const seq = ++state.castPushSeq;
     const gen = state.castGen;
     state.castEndedToken = '';
-    state.castSync = { token: '', trackId: t.id, posBase: 0, at: Date.now(), playing: true, durationMs: Number(t.durationMs) || 0, fails: 0, ended: false, pushSeq: seq };
+    state.castSync = castNewSync('', t.id, t.durationMs, true);
+    state.castSync.pushSeq = seq;
     castSetPlayingUi(true);
     castPaintProgress();
     try {
@@ -1277,7 +1350,8 @@
     const seq = ++state.castPushSeq;
     const gen = ++state.castGen;
     state.castEndedToken = '';
-    state.castSync = { token: '', trackId: t.id, posBase: 0, at: Date.now(), playing: true, durationMs: Number(t.durationMs) || 0, fails: 0, ended: false, pushSeq: seq };
+    state.castSync = castNewSync('', t.id, t.durationMs, true);
+    state.castSync.pushSeq = seq;
     setProgress(0);
     $('plCur').textContent = '00:00';
     $('npcCur').textContent = '00:00';
@@ -1324,9 +1398,10 @@
     const wasPlaying = !!cs.playing;
     const seq = (state.castOpSeq = (state.castOpSeq || 0) + 1);
     state.castOpPending = (state.castOpPending || 0) + 1;
-    if (wasPlaying) { cs.posBase = castPosMs(); cs.at = Date.now(); }
-    else { cs.at = Date.now(); }
+    if (wasPlaying) cs.posBase = castPosMs();
     cs.playing = target;
+    cs.anchored = true; cs.srvAt = 0; cs.at = Date.now();
+    cs.lastRepPos = 0; cs.posMoved = false; cs.lastRepAt = 0; cs.frozen = false;
     castSetPlayingUi(target);
     castPaintProgress();
     try {
@@ -1336,17 +1411,17 @@
         if (state.cast) state.cast.status = stt;
         // 指令已被云端受理即视为生效（部分型号探测有延迟/不回位置），真实状态由随后的轮询校准
         cs.playing = target;
-        cs.at = Date.now();
+        cs.anchored = true; cs.srvAt = 0; cs.at = Date.now();
         const respPos = Number(stt.positionMs) > 0 ? Number(stt.positionMs) : 0;
         if (respPos > 0) cs.posBase = respPos;
-        cs.lastRepPos = respPos;
+        cs.lastRepPos = 0; cs.posMoved = false; cs.lastRepAt = 0; cs.frozen = false;
         castSetPlayingUi(cs.playing);
         castPaintProgress();
       }
     } catch (e) {
       if (state.castOn && state.castSync === cs && seq === state.castOpSeq) {
         cs.playing = wasPlaying;
-        cs.at = Date.now();
+        cs.srvAt = 0; cs.at = Date.now();
         castSetPlayingUi(wasPlaying);
         toast('控制小爱音箱失败：' + e.message);
       }
@@ -1433,21 +1508,31 @@
     const stt = (live && live.status) || {};
     const lc = (live && live.lastCast) || c.lastCast;
     const now = Date.now();
-    const dur = Number(lc.durationMs) || 0;
+    const dur = (Number(stt.durationMs) > 5000 ? Number(stt.durationMs) : 0) || Number(lc.durationMs) || 0;
     const ours = !!(stt.playing && stt.isOurs);
     const pausedOurs = Number(stt.status) === 2;
-    const nearEnd = dur > 0 && Number(lc.startedAt) > 0 && now < Number(lc.startedAt) + dur + 8000;
+    const reportedPos = Number(stt.positionMs) > 0 ? Number(stt.positionMs) : 0;
+    // 服务端时间基准估算已播位置（lc.startedAt 与 serverNow 同为服务端时钟）：只有音箱还在播我们的流或刚播完时才接管
+    const estPos = reportedPos > 0 ? reportedPos : (() => {
+      const started = Number(lc.startedAt) || 0;
+      const anchor = Number(live && live.serverNow) || Date.now();
+      if (!started) return 0;
+      return Math.max(0, Math.min(dur || 1e12, anchor - started));
+    })();
+    const nearEnd = dur > 0 && estPos >= dur - 8000;
     if (!(ours || pausedOurs || nearEnd)) { castFlagClear(); return; }
     if (!audio.paused) audio.pause();
     castEnterMode();
     state.cast.status = stt;
     state.cast.lastCast = lc;
-    const playing = ours || (stt.status !== 2 && nearEnd && Number(stt.status) !== 0);
-    state.castSync = {
-      token: lc.token, trackId: cur.id,
-      posBase: Number(stt.positionMs) > 0 ? Number(stt.positionMs) : Math.max(0, Math.min(dur || 1e12, now - (Number(lc.startedAt) || now))),
-      at: now, playing, durationMs: dur, fails: 0, ended: false,
-    };
+    const playing = ours;
+    state.castSync = castNewSync(lc.token, cur.id, dur, playing);
+    state.castSync.anchored = true;
+    state.castSync.srvAt = Number(live && live.serverNow) || 0;
+    state.castSync.at = now;
+    state.castSync.posBase = Math.min(Math.max(0, estPos), dur > 0 ? dur : 1e12);
+    state.castSync.lastRepPos = reportedPos;
+    state.castSync.lastRepAt = reportedPos > 0 ? now : 0;
     castSetPlayingUi(playing);
     castStartSync(500);
     castPaintProgress();
@@ -3590,6 +3675,8 @@
       if (document.hidden) { stopRecTimer(); if (state.queue.length) savePlaybackPos(); } else startRecTimer();
       // 切回前台立即刷新一次小爱音箱占用状态（别人是否正在推送）
       if (!document.hidden && state.token && state.user) startCastPresencePoll(0);
+      // 流转中切回前台：立刻补一次音箱状态探测（后台期间可能被节流，回来后马上对齐进度 / 补上播完切歌）
+      if (!document.hidden && state.castOn && state.castSync && state.castSync.token) castStartSync(120);
     });
     window.addEventListener('focus', () => { if (state.token && state.user && !document.hidden) startCastPresencePoll(0); });
 

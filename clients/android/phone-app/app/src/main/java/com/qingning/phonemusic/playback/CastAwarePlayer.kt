@@ -302,7 +302,7 @@ class CastAwarePlayer(delegate: Player) : ForwardingPlayer(delegate) {
     fun notifyCastStateChanged() {
         val s = shadow()
         // 流转播放中保持 CPU 唤醒：息屏 / 后台时流转轮询不能停（播完才能自动续播）
-        PlaybackBridge.setCastAwake(s != null && s.playing)
+        PlaybackBridge.setCastAwake(s != null)
         val item = getCurrentMediaItem()
         val meta = getMediaMetadata()
         val state = if (s != null) Player.STATE_READY else super.getPlaybackState()

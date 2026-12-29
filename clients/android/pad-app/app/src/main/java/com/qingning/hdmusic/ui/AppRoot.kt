@@ -1,6 +1,7 @@
 package com.qingning.hdmusic.ui
 
 import androidx.activity.compose.BackHandler
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.AnimatedVisibility
@@ -93,6 +94,14 @@ fun AppRoot(vm: HdViewModel = viewModel()) {
         }
     }
 
+    // 进入流转时若系统未允许「后台运行 / 忽略电池优化」：拉起授权页（息屏后要持续轮询，唱完才能自动切下一首）
+    LaunchedEffect(vm.castBgAskTick) {
+        if (vm.castBgAskTick > 0) {
+            Toast.makeText(ctx, "息屏流转需允许青柠音乐后台运行，请选择「始终允许」或「无限制」", Toast.LENGTH_LONG).show()
+            PlaybackBridge.openBatterySettings(ctx)
+        }
+    }
+
     // 切歌就跟一次歌词（有缓存时同步命中，不会闪）
     LaunchedEffect(vm.current.id) { vm.loadLyric() }
 
@@ -103,6 +112,7 @@ fun AppRoot(vm: HdViewModel = viewModel()) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> vm.setAppForeground(true)
+                Lifecycle.Event.ON_RESUME -> vm.refreshBatteryExempt()
                 Lifecycle.Event.ON_STOP -> {
                     vm.setAppForeground(false)
                     vm.persistSession()

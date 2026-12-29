@@ -267,6 +267,21 @@ fun MineScreen(vm: PhoneViewModel, onScan: () -> Unit = {}) {
                         onClick = { if (!vm.clearingCache) showClearConfirm = true },
                     )
                 }
+                MineHairline()
+                MineRow(
+                    icon = Icons.Rounded.Wifi,
+                    title = "息屏流转保护",
+                    subtitle = if (vm.batteryExempt) "已允许后台运行 · 流转小爱音箱时息屏也会自动切歌"
+                    else "未允许后台运行 · 息屏后系统可能冻结网络，唱完不会自动切歌",
+                ) {
+                    FnChip(
+                        if (vm.batteryExempt) "已允许" else "去设置",
+                        tone = if (vm.batteryExempt) ChipTone.Neutral else ChipTone.White,
+                        height = 32.dp,
+                        fontSize = 12.sp,
+                        onClick = { if (!vm.batteryExempt) vm.openBatteryGuardSettings() },
+                    )
+                }
             }
         }
 

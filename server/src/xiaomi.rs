@@ -301,6 +301,10 @@ pub struct CastMedia {
     pub duration_ms: i64,
     pub created_at: i64,
     pub expires_at: i64,
+    /// 音箱第一次来拉这次流的时刻（毫秒时间戳，0 = 还没来取过）；按 token 记，
+    /// 这样推流过程中音箱抢在 `last_cast` 写入之前来取流也不会漏记（见 `mark_fetched`）
+    #[serde(default)]
+    pub fetched_at: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -326,6 +330,9 @@ pub struct LastCast {
     /// 当前推给音箱的流是从整首歌的第几毫秒开始的（断点续播时 > 0；音箱回报的位置要加上它才是绝对位置）
     #[serde(default)]
     pub offset_ms: i64,
+    /// 音箱第一次来拉本次流的时刻（毫秒时间戳；推流 / 重推时清零，`/cast/audio/{token}` 首次请求时写入）
+    #[serde(default)]
+    pub fetched_at: i64,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -1588,6 +1595,20 @@ async fn play_url_remote(st: &AppState, url: &str) -> Result<(), String> {
         .map(|_| ())
 }
 
+/// 判断音箱当前播的是不是我们推的流：
+/// - 哨兵 audio_id 恒算我们的；
+/// - URL 推流型号（非 Music API）不按 audio_id 判（有的型号会回报自己的 audio_id）：推过流且状态是播放/暂停即算我们的；
+/// - Music API 型号：audio_id 为空时，推过流且状态是播放/暂停也算我们的（部分型号不回 audio_id）。
+fn status_is_ours(audio_id: &str, status: i64, has_last_cast: bool, music_api: bool) -> bool {
+    if audio_id == OUR_AUDIO_ID {
+        return true;
+    }
+    if !music_api {
+        return has_last_cast && (status == 1 || status == 2);
+    }
+    audio_id.is_empty() && (status == 1 || status == 2) && has_last_cast
+}
+
 async fn status_remote(st: &AppState) -> Result<CastStatusInfo, String> {
     let data = ubus_remote(st, "player_get_play_status", "mediaplayer", json!({})).await?;
     let info: Value = match data.get("info") {
@@ -1601,13 +1622,13 @@ async fn status_remote(st: &AppState) -> Result<CastStatusInfo, String> {
     let audio_id = detail.get("audio_id").map(value_to_string).unwrap_or_default();
     let position_ms = detail["position"].as_i64().unwrap_or(0);
     let duration_ms = detail["duration"].as_i64().unwrap_or(0);
-    let has_last_cast = {
+    // 识别「音箱在播我们的流」（见 status_is_ours）：
+    // 需要同时知道是否推过流、以及是否 Music API 型号
+    let (has_last_cast, music_api) = {
         let g = st.xiaomi.lock().await;
-        g.last_cast.is_some()
+        (g.last_cast.is_some(), uses_music_api(&g.cfg.device_model))
     };
-    // 识别「音箱在播我们的流」：触屏型号会回报哨兵 audio_id；部分型号走 player_play_url 时 audio_id 为空，
-    // 这时只要正在播放/暂停且我们刚推过流，也算我们的（避免把其它来源误判成我们的；暂停态也要认出来，播放器才能同步显示「已暂停」）
-    let is_ours = audio_id == OUR_AUDIO_ID || (audio_id.is_empty() && (status == 1 || status == 2) && has_last_cast);
+    let is_ours = status_is_ours(&audio_id, status, has_last_cast, music_api);
     Ok(CastStatusInfo { status, playing: status == 1, volume, audio_id, is_ours, position_ms, duration_ms })
 }
 
@@ -1736,6 +1757,7 @@ pub async fn issue_media(st: &AppState, track_id: &str) -> Result<CastMedia, Str
         duration_ms,
         created_at: now_secs(),
         expires_at: now_secs() + CAST_TOKEN_TTL,
+        fetched_at: 0,
     };
     let mut g = st.xiaomi.lock().await;
     let now = now_secs();
@@ -1755,6 +1777,24 @@ pub async fn issue_media(st: &AppState, track_id: &str) -> Result<CastMedia, Str
 pub async fn get_media(st: &AppState, token: &str) -> Option<CastMedia> {
     let g = st.xiaomi.lock().await;
     g.media.get(token).filter(|m| m.expires_at > now_secs()).cloned()
+}
+
+/// 音箱来拉流时记下「本次流第一次被取走的时刻」（推流 / 重推后只记第一次）。
+/// 同时记在媒体表（按 token）与 last_cast 上：音箱可能在 `play_url_remote` 返回前就来取了
+/// （那时新推流的 last_cast 还没写入），只记在 last_cast 上会漏掉，导致新流一直被视为「尚未起播」。
+pub async fn mark_fetched(st: &AppState, token: &str) {
+    let mut g = st.xiaomi.lock().await;
+    let now = now_ms();
+    if let Some(m) = g.media.get_mut(token) {
+        if m.fetched_at == 0 {
+            m.fetched_at = now;
+        }
+    }
+    if let Some(lc) = g.last_cast.as_mut() {
+        if lc.token == token && lc.fetched_at == 0 {
+            lc.fetched_at = now;
+        }
+    }
 }
 
 fn cast_cache_dir(st: &AppState) -> PathBuf {
@@ -1982,6 +2022,8 @@ pub struct CastOwner {
 const CAST_HEARTBEAT_MS: i64 = 90 * 1000;
 /// 心跳缺失时占用最多保留到「推送时间 + 时长 + 宽限」，之后自动释放
 const CAST_END_GRACE_MS: i64 = 60 * 1000;
+/// 新推的流在多久内还没被音箱来取走（`fetched_at == 0`）就视为起播失败：推流没生效或音箱连不上服务端
+const CAST_START_GRACE_MS: i64 = 15 * 1000;
 
 fn ensure_control(g: &XiaomiState, user_id: &str, is_admin: bool) -> Result<(), String> {
     if is_admin {
@@ -2063,6 +2105,8 @@ pub async fn push_cast(st: &AppState, media: &CastMedia, url: &str, user_id: &st
     let now = now_ms();
     let mut g = st.xiaomi.lock().await;
     let device_name = if g.cfg.device_name.is_empty() { "小爱音箱".to_string() } else { g.cfg.device_name.clone() };
+    // 音箱可能在 play_url_remote 返回前就已经来取过流了（媒体表里按 token 记着），带上这个时刻
+    let fetched_at = g.media.get(&media.token).map(|m| m.fetched_at).unwrap_or(0);
     let last = LastCast {
         track_id: media.track_id.clone(),
         title: media.title.clone(),
@@ -2076,6 +2120,7 @@ pub async fn push_cast(st: &AppState, media: &CastMedia, url: &str, user_id: &st
         soft_paused: false,
         paused_ms: 0,
         offset_ms: 0,
+        fetched_at,
     };
     g.last_cast = Some(last.clone());
     let since = g.cast_owner.as_ref().filter(|o| o.user_id == user_id).map(|o| o.since_ms).unwrap_or(now);
@@ -2126,20 +2171,64 @@ fn abs_pos(lc: &LastCast, raw_pos: i64) -> i64 {
     if raw_pos > 0 { raw_pos + lc.offset_ms.max(0) } else { 0 }
 }
 
+/// 把实测到的本曲进度同步回 `last_cast`：
+/// `paused_ms` 记最新位置；正在播放时再把 `started_at` 换算成「现在 - 实际位置」（供无位置读数时的估算、
+/// 续播偏移换算和占用过期判断使用）。
+/// 这样音箱侧暂停 / 语音打断（直接停流）后，App 里点播放时 `resume_cast` 能按真实位置续播，进度不会跳回旧位置。
+fn sync_last_cast_progress(lc: &mut LastCast, pos_ms: i64, playing: bool, now: i64) {
+    let pos = pos_ms.clamp(0, lc.duration_ms.max(0));
+    lc.paused_ms = pos;
+    if playing {
+        lc.started_at = now - pos;
+    }
+}
+
+/// 新流还没被音箱取走时的占位状态：还没起播（`playing=false / is_ours=false / status=0`），客户端保持「起播中」不开始走时钟。
+fn cast_not_started_status(volume: i64) -> CastStatusInfo {
+    CastStatusInfo { status: 0, playing: false, volume, audio_id: String::new(), is_ours: false, position_ms: 0, duration_ms: 0 }
+}
+
+/// 判定「新推的流是否已被音箱取走」：
+/// - `Ok(())`：已取流，按真实状态走后续归一化；
+/// - `Err(true)`：还没取流、仍在起播宽限期内 → 返回「未起播」占位状态；
+/// - `Err(false)`：超过宽限期仍未取流 → 视为不是我们的流（客户端回退本机）。
+fn cast_fetch_gate(lc: &LastCast, now: i64) -> Result<(), bool> {
+    if lc.fetched_at > 0 {
+        return Ok(());
+    }
+    // started_at 记的是「整首位置 0 对应的时刻」，当前这次流的起推时刻 = started_at + offset_ms（续播片段从 offset 起）
+    let stream_started = lc.started_at + lc.offset_ms.max(0);
+    // true = 还在起播宽限期内（未起播占位）；false = 超时（不是我们的流）
+    Err(now - stream_started <= CAST_START_GRACE_MS)
+}
+
 /// 把音箱原始状态按我们记录的暂停/切断/偏移状态归一化，供前端同步显示：
+/// - fetched_at == 0（新推的流音箱还没来取）：此刻探测到的播放态属于上一首 / 旧流，不能拿来当新曲的进度
+///   （旧曲尾的位置会让客户端误判新曲快播完而提前切歌）；宽限期内回报「未起播」，超时则不算我们的流；
 /// - halted（暂停时音箱不听话，已把流停掉）：只要音箱没在播别的内容，就回报「已暂停在 paused_ms」；
 /// - soft_paused（假暂停：仍报播放但位置不动）：位置没动 → 回报「已暂停」；位置动了说明它自己又放起来了 → 当作播放；
 /// - offset_ms > 0（断点续播的片段流）：把音箱回报的片段内位置换算成整首歌的绝对位置，时长用整首时长。
-fn normalize_status(g: &mut XiaomiState, raw: CastStatusInfo) -> CastStatusInfo {
+fn normalize_status(g: &mut XiaomiState, raw: CastStatusInfo, music_api: bool) -> CastStatusInfo {
     let Some(lc) = g.last_cast.clone() else { return raw };
-    // 音箱在播别的内容（语音点播 / 其它 App，带别的 audio_id）：原样交给前端按「被占用」处理
-    if raw.playing && !raw.audio_id.is_empty() && raw.audio_id != OUR_AUDIO_ID {
+    // 音箱在播别的内容（语音点播 / 其它 App，带别的 audio_id）：原样交给前端按「被占用」处理。
+    // 只在 Music API 型号上按 audio_id 判（URL 推流型号有些会回报自己的 audio_id，不据此判「别的」）。
+    if music_api && raw.playing && !raw.audio_id.is_empty() && raw.audio_id != OUR_AUDIO_ID {
         return raw;
+    }
+    if let Err(in_grace) = cast_fetch_gate(&lc, now_ms()) {
+        if in_grace {
+            return cast_not_started_status(raw.volume);
+        }
+        // 超过宽限期音箱还没来取新流：把当前播放态标成「不是我们的」，让客户端回退本机
+        let mut s = raw;
+        s.playing = true;
+        s.is_ours = false;
+        return s;
     }
     if lc.halted {
         let mut s = raw;
-        if s.playing && s.audio_id.is_empty() {
-            // 停流之后又有 audio_id 为空的音频在播：不是我们的流（我们已停），交给前端当「其它内容」
+        if s.playing {
+            // 停流之后又有音频在播：不是我们的流（我们已停），交给前端当「其它内容」
             s.is_ours = false;
             return s;
         }
@@ -2362,7 +2451,35 @@ pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result
         let base_url = strip_from_param(&lc.url);
         let sep = if base_url.contains('?') { '&' } else { '?' };
         let push_url = format!("{base_url}{sep}from={resume_pos}");
-        play_url_remote(st, &push_url).await?;
+        // 重推新片段前先清掉取流标记（媒体表 + last_cast），等音箱来取新片段时再记 fetched_at；
+        // 推流失败则还原，避免新片段没推出去却把旧流的取流记录抹掉
+        let (prev_lc_fetched, prev_media_fetched) = {
+            let mut g = st.xiaomi.lock().await;
+            let prev_lc = g.last_cast.as_ref().map(|x| x.fetched_at).unwrap_or(0);
+            if let Some(x) = &mut g.last_cast {
+                x.fetched_at = 0;
+            }
+            let prev_media = g
+                .media
+                .get_mut(&lc.token)
+                .map(|m| {
+                    let p = m.fetched_at;
+                    m.fetched_at = 0;
+                    p
+                })
+                .unwrap_or(0);
+            (prev_lc, prev_media)
+        };
+        if let Err(e) = play_url_remote(st, &push_url).await {
+            let mut g = st.xiaomi.lock().await;
+            if let Some(x) = &mut g.last_cast {
+                x.fetched_at = prev_lc_fetched;
+            }
+            if let Some(m) = g.media.get_mut(&lc.token) {
+                m.fetched_at = prev_media_fetched;
+            }
+            return Err(e);
+        }
         play_pos = resume_pos;
         {
             let mut g = st.xiaomi.lock().await;
@@ -2386,7 +2503,8 @@ pub async fn resume_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result
     let mut out = match status_remote(st).await {
         Ok(raw) => {
             let mut g = st.xiaomi.lock().await;
-            normalize_status(&mut g, raw)
+            let music_api = uses_music_api(&g.cfg.device_model);
+            normalize_status(&mut g, raw, music_api)
         }
         Err(_) => CastStatusInfo { status: 1, playing: true, volume: lc_vol, audio_id: String::new(), is_ours: true, position_ms: play_pos, duration_ms: dur },
     };
@@ -2478,11 +2596,24 @@ pub async fn live_status(st: &AppState, viewer_id: &str) -> Result<Value, String
         touch_owner(&mut g, viewer_id);
     }
     let raw = status_remote(st).await?;
+    let now = now_ms();
     let mut g = st.xiaomi.lock().await;
-    let status = normalize_status(&mut g, raw);
+    let music_api = uses_music_api(&g.cfg.device_model);
+    let fetched = g.last_cast.as_ref().map(|x| x.fetched_at > 0).unwrap_or(false);
+    let status = normalize_status(&mut g, raw, music_api);
+    // 把实测进度同步回 last_cast（只在新流确实已开始播放后，避免把起播前的占位状态当真实进度）：
+    //  - 音箱侧自己暂停（语音 / 按键）：暂停位置写入 paused_ms；
+    //  - 播放中：paused_ms 跟着实际进度走、started_at 换算为「现在 - 实际位置」；
+    // 这样之后在 App 里点播放，resume_cast 会按真实位置续播 / 重推续播片段，不会跳回旧位置。
+    if fetched && status.is_ours && status.position_ms > 0 {
+        if let Some(x) = g.last_cast.as_mut() {
+            sync_last_cast_progress(x, status.position_ms, status.playing, now);
+        }
+    }
     g.last_status = Some(status.clone());
     touch_owner(&mut g, viewer_id);
-    Ok(json!({ "status": status, "lastCast": g.last_cast }))
+    // serverNow：客户端用它做时间基准（推进歌曲时钟 / 判播完），不再拿本机时钟直接对比服务端时间戳
+    Ok(json!({ "status": status, "lastCast": g.last_cast, "serverNow": now }))
 }
 
 /// 本地快照（不访问小米云端）：设置页/弹层首屏/各端占用状态轮询用；`castLock` 告诉前端音箱是否被别人占用
@@ -2527,6 +2658,72 @@ mod tests {
         assert_eq!(strip_from_param("http://h:1/api/v1/cast/audio/abc"), "http://h:1/api/v1/cast/audio/abc");
         assert_eq!(strip_from_param("http://h:1/api/v1/cast/audio/abc?from=1234"), "http://h:1/api/v1/cast/audio/abc");
         assert_eq!(strip_from_param("http://h:1/a?x=1&from=22&y=2"), "http://h:1/a?x=1&y=2");
+    }
+
+    #[test]
+    fn ours_detection_by_model() {
+        // Music API 型号：哨兵 audio_id 或空 audio_id + 推过流
+        assert!(status_is_ours(OUR_AUDIO_ID, 1, false, true));
+        assert!(status_is_ours("", 1, true, true));
+        assert!(status_is_ours("", 2, true, true));
+        assert!(!status_is_ours("", 0, true, true));
+        assert!(!status_is_ours("other_audio", 1, true, true));
+        // URL 推流型号：不按 audio_id 判，只看推过流 + 播放/暂停
+        assert!(status_is_ours("", 1, true, false));
+        assert!(status_is_ours("own_audio_id", 1, true, false));
+        assert!(status_is_ours("own_audio_id", 2, true, false));
+        assert!(!status_is_ours("own_audio_id", 0, true, false));
+        assert!(!status_is_ours("", 1, false, false));
+    }
+
+    #[test]
+    fn progress_sync_and_fetch_gate() {
+        let mut lc = LastCast {
+            track_id: "t".into(),
+            title: String::new(),
+            artist: String::new(),
+            format: "mp3".into(),
+            token: "tok".into(),
+            url: String::new(),
+            started_at: 1_000,
+            duration_ms: 200_000,
+            halted: false,
+            soft_paused: false,
+            paused_ms: 0,
+            offset_ms: 0,
+            fetched_at: 0,
+        };
+        // 还没来取流：宽限期内为「未起播」（不是超时）
+        assert_eq!(cast_fetch_gate(&lc, 5_000), Err(true));
+        assert_eq!(cast_fetch_gate(&lc, 1_000 + CAST_START_GRACE_MS), Err(true));
+        assert_eq!(cast_fetch_gate(&lc, 1_000 + CAST_START_GRACE_MS + 1), Err(false));
+        // 续播片段（offset_ms > 0）：宽限期从这次流的实际起推时刻（started_at + offset_ms）起算，
+        // 不能让 offset 把「已过时间」撑大成超时
+        lc.offset_ms = 61_234;
+        lc.started_at = 100_000 - 61_234; // 刚按暂停位置重推：整首位置 0 对应 38766, 片段从 61234 起
+        assert_eq!(cast_fetch_gate(&lc, 100_000 + 5_000), Err(true));
+        assert_eq!(cast_fetch_gate(&lc, 100_000 + CAST_START_GRACE_MS), Err(true));
+        assert_eq!(cast_fetch_gate(&lc, 100_000 + CAST_START_GRACE_MS + 1), Err(false));
+        lc.offset_ms = 0;
+        lc.started_at = 1_000;
+        lc.fetched_at = 2_000;
+        assert_eq!(cast_fetch_gate(&lc, 999_999), Ok(()));
+        // 播放中：paused_ms 跟实际位置走，started_at 换算成「现在 - 位置」
+        sync_last_cast_progress(&mut lc, 42_500, true, 100_000);
+        assert_eq!(lc.paused_ms, 42_500);
+        assert_eq!(lc.started_at, 57_500);
+        // 暂停（音箱侧 / 语音打断）：只更新暂停位置，不动 started_at
+        sync_last_cast_progress(&mut lc, 60_000, false, 200_000);
+        assert_eq!(lc.paused_ms, 60_000);
+        assert_eq!(lc.started_at, 57_500);
+        // 位置越界夹在 [0, 时长]
+        sync_last_cast_progress(&mut lc, 999_999, true, 10_000);
+        assert_eq!(lc.paused_ms, 200_000);
+        sync_last_cast_progress(&mut lc, -5, false, 10_000);
+        assert_eq!(lc.paused_ms, 0);
+        // 未起播占位：不播放、不算我们的、位置 0（客户端保持乐观界面但不开始走时钟）
+        let st = cast_not_started_status(33);
+        assert_eq!((st.status, st.playing, st.is_ours, st.position_ms, st.volume), (0, false, false, 0, 33));
     }
 
     #[test]

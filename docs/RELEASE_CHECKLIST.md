@@ -2,7 +2,7 @@
 
 > 本文件是 **1.0.0 发布执行单**（M6.4）。状态：**✅ 已于 2026-12-25 执行完毕**（Release `v2026.12.25-2`；执行结果见文末「发布记录」）。
 > 发版通用流程见 [`DEVELOPMENT.md §6`](DEVELOPMENT.md)；用户说明见 [`USER_GUIDE.md`](USER_GUIDE.md)。
-> 1.0.0 之后的各次发布记录见文末 §10–§13（最新 §13：服务端 1.0.6 / Android 2.0.5 / Windows 1.0.2，Release `v2026.12.27-4`）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
+> 1.0.0 之后的各次发布记录见文末 §10–§13（最新 §19：服务端 1.0.9 / Android 手机·平板 2.0.8 / Windows 1.0.5，Release `v2026.12.29-3`）；当前版本号以 README 下载表与 `docs/CHANGELOG.md` 为准。
 
 ## 1. 版本矩阵
 
@@ -258,3 +258,16 @@
 | versions.json | `server` 1.0.8 / `QingNingMusic_1.0.8_x86.fpk` / 7,476,075；其余条目不变 |
 | Release | `v2026.12.29-2`（Latest）「青柠音乐 · 服务端 1.0.8（2026-12-29 · 飞牛上架审核安全修复：音乐目录限制在授权存储目录内）」；附件 8 个（fpk 1.0.8 + Phone 2.0.7 / HD 2.0.7 + TV 2.0.5 / TV 兼容版 2.0.6 / Car 2.0.5 + MSI 1.0.4 + `versions.json`）；公网 latest 链接全部 200，远程 versions.json server 1.0.8，远程 fpk sha256 与本地一致 |
 | NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 `QingNingMusic_1.0.8_x86.fpk` 与 `versions.json`（sha256 一致）；旧版 `QingNingMusic_1.0.7_x86.fpk` 移入「旧版归档」 |
+
+## 19. 服务端 1.0.9 / 手机·平板 2.0.8 / Windows 1.0.5 发布记录（2026-12-29 · 小爱流转判定重做与息屏切歌修复）
+
+| 项 | 结果 |
+| --- | --- |
+| 变更 | ① **流转播完判定重做（可冻结歌曲时钟）**：修复「流转到小爱音箱有时播到一半就切歌」。四端（Web / Windows / 手机 / 平板）改用服务端 `serverNow` 推进的歌曲时钟，确认音箱在播我们推的流时钟才走；暂停 / 语音打断 / 按键暂停 / 位置连续 4 秒不动（冻结）/ 未起播（含缓冲）时冻结，恢复后从停下位置续走；以音箱实测位置为权威进度（不夹到时长，越过 `dur+1.5s` 才判播完），总时长用音箱回报值校准；中途停止只停在流转暂停态不切歌。② **进度与服务端同步**：`/cast/live` 新增 `serverNow`，`lastCast` 新增 `fetchedAt`（按 token 记入媒体表，推流指令在途来取也不漏记）；新流已播放后每次 `live` 把实测进度回写 `lastCast`（`pausedMs` 跟随、播放中同步 `startedAt`，暂停 / 停流保留最后位置），`/cast/resume` 按真实位置续播不跳回；`fetchedAt==0` 时 15s 宽限期内回报「未起播」占位（不把上一首播放态 / 旧曲尾位置当新曲进度），超时通知回退本机；`isOurs` 按机型区分（URL 推流型号不按 `audio_id` 误判）。③ **手机 / 平板息屏流转不切歌**：流转期间整段持有 `PARTIAL_WAKE_LOCK` + `Wi-Fi WIFI_MODE_FULL_HIGH_PERF` 锁；首次进入流转未允许后台运行时引导到系统省电策略页（12h 一次）；「我的 → 播放与缓存」/ 平板设置页新增「息屏流转保护 · 已允许 / 去设置」，回前台立即刷新。④ Web 端流转期间播放极低音量循环音频防后台标签页深度节流 + 回前台立即补探测 |
+| 提交 | `1ef9c78`（服务端 1.0.9 / 手机·平板 2.0.8 / Windows 1.0.5：流转播完判定重做（可冻结歌曲时钟）、音箱实测进度回写与服务端同步、息屏流转切歌修复） |
+| 产物 | `QingNingMusic_1.0.9_x86.fpk` 7,488,819B sha256 `46d33d23d131a8f2569cfbbf4b996f92a9a7f4530c4bdcbe8d08c268ae4a6e7b`（解包 manifest version 1.0.9，内嵌二进制 16,277,528B sha256 `2940c1d6…`）；`QingNingMusic-Windows-1.0.5-x64.msi` 5,156,864B sha256 `54274a84a416254298c76e9bd34d86d3575f3638f76639297cf929db7ef2d97c`（解包内置 exe sha256 `ab5783da…8916` 与构建产物一致，FileVersion / ProductVersion 1.0.5）；`QingNingMusic-Phone-2.0.8-release.apk` 17,621,193B sha256 `7356bf83a1f0ea4bdadbef2598bb4c999a2267f0500e68f2607e76e72576d9fd`（versionCode 26 / versionName 2.0.8）；`QingNingMusic-HD-2.0.8-release.apk` 16,156,924B sha256 `a6bf92083a0ad8b559b6da3b2a032c3788686f7fcab66c28ca2196dcc6a2f829`（versionCode 22 / versionName 2.0.8） |
+| 验证 | `cargo test` 48+1；`accounts_test.py` 71/0；服务端流转同步 E2E（mock 小米云）45/0（起播门控、进度回写、暂停/停流位置、`from=61234` 续播、片段位置换算、旧流残留估算、play 生效不重推、URL 型号 S12、15s 超时回退）；Web + Windows `castApplyLive` 源码 Node 仿真各 33 项共 66/0（起播前不锚定、打断 60s 不切、冻结 4s、缓冲 20s、时长校准、本机时钟快 1h、粗粒度位置不误判、越过曲尾即切、暂停/恢复/其它内容回退）；真机 Redmi Note 12 Turbo 2.0.8 与 Xiaomi Pad 5 2.0.8 连 dev 1.0.9 + mock：设置「无限制」白名单、`mWakefulness=Asleep` 下 CPU+Wifi 锁持有、息屏播完自动切歌（偏差 ≤0.9s）、息屏中语音打断 9s 不切、恢复后按实际位置切歌（手机 14.37s vs 13.5s+轮询、平板 16.74s vs 16.7s）；测后两台设备已切回真实 NAS 并保留后台白名单 |
+| 其余组件 | Android TV 2.0.5、TV 兼容版 2.0.6、车机 2.0.5 与 `v2026.12.29-2` 相同，附件沿用 |
+| versions.json | `phone` 2.0.8 / 26 / sha256 `7356bf83…d9fd` / 17,621,193；`hd` 2.0.8 / 22 / sha256 `a6bf9208…f829` / 16,156,924；`windows` 1.0.5 / 10005 / sha256 `54274a84…d97c` / 5,156,864；`server` 1.0.9 / `QingNingMusic_1.0.9_x86.fpk` / 7,488,819；其余条目不变 |
+| Release | `v2026.12.29-3`（Latest）「青柠音乐 · 服务端 1.0.9 / 手机·平板 2.0.8 / Windows 1.0.5（2026-12-29 · 小爱流转判定重做与息屏切歌修复）」；附件 8 个（Phone 2.0.8 / HD 2.0.8 + TV 2.0.5 / TV 兼容版 2.0.6 / Car 2.0.5 + MSI 1.0.5 + fpk 1.0.9 + `versions.json`）；公网 latest 链接全部 200，远程 `versions.json` phone 2.0.8 / 26、hd 2.0.8 / 22、windows 1.0.5 / 10005、server 1.0.9，全部附件 sha256 与本地一致 |
+| NAS | `//192.168.5.6/软件/青柠音乐/` 已同步 `QingNingMusic-Phone-2.0.8-release.apk`、`QingNingMusic-HD-2.0.8-release.apk`、`QingNingMusic-Windows-1.0.5-x64.msi`、`QingNingMusic_1.0.9_x86.fpk`、`versions.json`（sha256 全部一致）；旧版 Phone 2.0.7 / HD 2.0.7 / MSI 1.0.4 / fpk 1.0.8 移入「旧版归档」 |

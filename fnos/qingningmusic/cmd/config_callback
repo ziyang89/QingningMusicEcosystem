@@ -1,25 +1,5 @@
 #!/bin/bash
-# 应用中心「应用设置」保存后调用（含环境变量与「可访问文件」变更）。
-# Linux 进程的环境变量是启动时快照，飞牛改完配置不会更新已运行进程的 environ；
-# 这里在应用处于运行状态时重启一次服务，让后端拿到新的 TRIM_DATA_ACCESSIBLE_PATHS。
 
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
-
-CMD_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
-LOG_FILE="${TRIM_PKGVAR:-/tmp}/info.log"
-
-say() { echo "$(date '+%Y-%m-%d %H:%M:%S') - config_callback: $1" >> "${LOG_FILE}" 2>/dev/null; }
-
-# 用 bash 调用 main：不依赖 cmd/main 的可执行位（fnpack 打出的脚本权限可能为 666）。
-# 只在原本运行中时才重启；已停止的应用保持停止。
-if [ -n "${CMD_DIR}" ] && [ -f "${CMD_DIR}/main" ] && bash "${CMD_DIR}/main" status >/dev/null 2>&1; then
-    say "应用设置已变更（accessible=${TRIM_DATA_ACCESSIBLE_PATHS:-<空>}），自动重启服务以生效"
-    bash "${CMD_DIR}/main" stop >> "${LOG_FILE}" 2>&1 < /dev/null || say "停止旧进程时出现非零返回码"
-    if bash "${CMD_DIR}/main" start >> "${LOG_FILE}" 2>&1 < /dev/null; then
-        say "重启完成，新授权目录已生效"
-    else
-        say "ERROR: 重启失败，请到应用中心手动启动青柠音乐"
-    fi
-fi
+### This script is called after the user change environment variables in application setting page.
 
 exit 0

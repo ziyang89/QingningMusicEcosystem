@@ -184,17 +184,6 @@ data class CastStatusInfo(
 )
 
 /** `GET /api/v1/cast/status`：本地快照（不访问小米云端） */
-/** 服务端托管的流转队列信息（1.0.11+；旧服务端不返回该字段时为 null） */
-@Serializable
-data class CastQueueInfo(
-    val trackIds: List<String> = emptyList(),
-    val index: Int = 0,
-    val mode: String = "list",
-    val userId: String = "",
-    val userName: String = "",
-    val active: Boolean = false,
-)
-
 @Serializable
 data class CastState(
     val configured: Boolean = false,
@@ -212,7 +201,6 @@ data class CastState(
     val castLock: CastLock = CastLock(),
     /** 当前账号是否被允许流转到小爱音箱（管理员可在网页端账号管理按账号关闭；旧服务端没有此字段时默认 true） */
     val castAllowed: Boolean = true,
-    val queue: CastQueueInfo? = null,
 )
 
 /** `GET /api/v1/cast/live`：实时探测音箱 */
@@ -222,7 +210,6 @@ data class CastLive(
     val lastCast: CastLast? = null,
     /** 服务端当前毫秒时间戳：客户端用它做时间基准推进流转歌曲时钟，避免依赖本机时钟 */
     val serverNow: Long = 0L,
-    val queue: CastQueueInfo? = null,
 )
 
 /** `POST /api/v1/cast/play` 的返回 */
@@ -235,7 +222,6 @@ data class CastPushResult(
     val deviceName: String = "",
     val lastCast: CastLast? = null,
     val status: CastStatusInfo? = null,
-    val queue: CastQueueInfo? = null,
 )
 
 // ---------------------------------------------------------------- 扫码登录（服务端 0.3.12）

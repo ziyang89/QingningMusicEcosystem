@@ -411,33 +411,6 @@ class QnBackend(
         return QnJson.decodeFromJsonElement(CastPushResult.serializer(), request("POST", "/api/v1/cast/play", body))
     }
 
-    /**
-     * `POST /api/v1/cast/queue`：上传/同步服务端托管流转队列（1.0.11+）。
-     * playNow=true 立即推 `trackIds[index]` 并开启服务端自动连播；playNow=false 只同步队列与模式。
-     * 旧服务端（无此接口返回 404）自动退回 `/cast/play`，返回结果里 `queue == null` 表示未托管。
-     */
-    suspend fun castQueue(trackIds: List<String>, index: Int, currentTrackId: String, mode: String, playNow: Boolean): CastPushResult {
-        val body = buildJsonObject {
-            putJsonArray("trackIds") { trackIds.forEach { add(it) } }
-            put("index", index)
-            put("currentTrackId", currentTrackId)
-            put("mode", mode)
-            put("playNow", playNow)
-        }
-        try {
-            return QnJson.decodeFromJsonElement(CastPushResult.serializer(), request("POST", "/api/v1/cast/queue", body))
-        } catch (e: QnException) {
-            if (e.httpStatus == 404) {
-                // 仅「立即推流」回退旧接口；playNow=false 的元数据同步绝不能把当前曲重推一遍
-                if (!playNow) return CastPushResult(ok = true, queue = null)
-                val fallback = trackIds.getOrElse(index) { currentTrackId }
-                if (fallback.isBlank()) throw e
-                return castPlay(fallback)
-            }
-            throw e
-        }
-    }
-
     /** `POST /api/v1/cast/pause`：暂停音箱 */
     suspend fun castPause(): CastStatusInfo = castControl("pause")
 

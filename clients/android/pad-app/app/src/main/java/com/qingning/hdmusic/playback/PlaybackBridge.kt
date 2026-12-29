@@ -31,8 +31,6 @@ data class CastShadow(
     val positionMs: Long,
     val durationMs: Long,
     val item: MediaItem,
-    /** 服务端托管连播中（服务端负责切歌）：手机无需持有唤醒锁，息屏也不影响音箱连播 */
-    val serverManaged: Boolean = false,
 )
 
 /**
@@ -116,7 +114,6 @@ object PlaybackBridge {
     /** 流转期间持有的 CPU 唤醒锁 + Wi-Fi 锁（息屏后轮询 / 网络都不能停，否则播完不会自动续播下一首） */
     private var castWakeLock: android.os.PowerManager.WakeLock? = null
     private var castWifiLock: android.net.wifi.WifiManager.WifiLock? = null
-    private var castAwakeHeld = false
 
     /**
      * 流转期间保持 CPU 唤醒 + Wi-Fi 不休眠：流转时本机不出声（没有音频硬件持有唤醒锁），
@@ -125,8 +122,6 @@ object PlaybackBridge {
      */
     fun setCastAwake(on: Boolean) {
         val ctx = appContext ?: return
-        if (on == castAwakeHeld) return
-        castAwakeHeld = on
         if (on) {
             val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
             if (pm != null) {

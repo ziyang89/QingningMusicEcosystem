@@ -1135,34 +1135,6 @@ impl AppCtx {
         Ok(r)
     }
 
-    /// 设置/同步服务端托管流转队列（服务端 1.0.11+）；旧服务端无此接口（404）时退回单机 cast_play
-    pub fn cast_queue(&self, track_ids: Vec<String>, index: usize, current_track_id: &str, mode: &str, play_now: bool) -> Result<Value, String> {
-        let api = { self.inner.lock().unwrap().api.clone() };
-        let body = json!({
-            "trackIds": track_ids,
-            "index": index,
-            "currentTrackId": current_track_id,
-            "mode": mode,
-            "playNow": play_now,
-        });
-        let r = match api.post_long::<Value>("/api/v1/cast/queue", body) {
-            Ok(v) => v,
-            Err(e) if e.msg.contains("404") => {
-                // 仅 playNow=true 回退旧推流接口；playNow=false 只同步模式，旧服务端直接忽略且绝不重推当前曲
-                if !play_now {
-                    return Ok(json!({ "ok": true, "queue": null }));
-                }
-                let fallback = track_ids.get(index).map(|s| s.as_str()).unwrap_or(current_track_id);
-                return self.cast_play(fallback);
-            }
-            Err(e) => return Err(e.msg),
-        };
-        if play_now {
-            self.audio.pause();
-        }
-        Ok(r)
-    }
-
     pub fn cast_stop(&self) -> Result<Value, String> {
         let api = { self.inner.lock().unwrap().api.clone() };
         api.post::<Value>("/api/v1/cast/stop", json!({})).map_err(|e| e.msg)

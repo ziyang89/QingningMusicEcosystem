@@ -271,9 +271,8 @@ fun MineScreen(vm: PhoneViewModel, onScan: () -> Unit = {}) {
                 MineRow(
                     icon = Icons.Rounded.Wifi,
                     title = "息屏流转保护",
-                    subtitle = if (vm.castQueueManaged) "服务端托管连播中 · 息屏自动切歌由服务端负责，无需开启本项"
-                    else if (vm.batteryExempt) "已允许后台运行 · 服务端托管连播时无需开启本项"
-                    else "服务端托管连播无需开启本项 · 仅旧版服务端流转建议开启",
+                    subtitle = if (vm.batteryExempt) "已允许后台运行 · 流转小爱音箱时息屏也会自动切歌"
+                    else "未允许后台运行 · 息屏后系统可能冻结网络，唱完不会自动切歌",
                 ) {
                     FnChip(
                         if (vm.batteryExempt) "已允许" else "去设置",

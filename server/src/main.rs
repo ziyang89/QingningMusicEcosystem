@@ -288,7 +288,6 @@ async fn main() -> anyhow::Result<()> {
         qr_login: Arc::new(Mutex::new(crate::qrlogin::QrState::default())),
     };
     network::spawn_beacon(state.clone());
-    crate::xiaomi::spawn_cast_queue_supervisor(state.clone());
 
     if cfg.scan_on_start {
         library::spawn_scan(state.clone());

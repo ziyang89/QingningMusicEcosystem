@@ -240,10 +240,6 @@ pub struct XiaomiConfig {
     /// 音箱访问本服务的地址覆盖（如 http://192.168.5.6:58300）；留空自动取请求 Host 或本机局域网 IP
     #[serde(default)]
     pub cast_base: String,
-    /// 按设备记忆的健康推流方式（device_id -> "music" | "music_type" | "url"）：
-    /// 首次推流自动探测音箱是否进入正式音乐管线（有歌曲详情），学习成功后下次直接走该方式秒推
-    #[serde(default)]
-    pub play_api_map: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -423,13 +419,6 @@ pub struct XiaomiState {
     pub last_status: Option<CastStatusInfo>,
     /// 当前占用小爱音箱的用户（同一时间只允许一个用户推送/控制，管理员可强制结束）
     pub cast_owner: Option<CastOwner>,
-    /// 服务端托管的流转队列（1.0.11+：由服务端循环自动切歌，手机息屏/杀后台/省电限制均不影响）
-    pub queue: Option<CastQueue>,
-    /// 托管队列运行时歌曲时钟（不持久化，每次推新曲重置）
-    pub queue_clock: QueueClock,
-    pub queue_net_fails: u32,
-    /// 上次托管自动推流/恢复推流的时间（毫秒时间戳，用于失败退避）
-    pub queue_last_action_ms: i64,
     pub data_dir: PathBuf,
 }
 
@@ -440,9 +429,6 @@ impl XiaomiState {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
         let session: Option<MinaSession> = std::fs::read_to_string(data_dir.join("xiaomi-session.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok());
-        let queue: Option<CastQueue> = std::fs::read_to_string(data_dir.join("cast-queue.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok());
         Self {
@@ -456,10 +442,6 @@ impl XiaomiState {
             last_cast: None,
             last_status: None,
             cast_owner: None,
-            queue,
-            queue_clock: QueueClock::default(),
-            queue_net_fails: 0,
-            queue_last_action_ms: 0,
             data_dir: data_dir.to_path_buf(),
         }
     }
@@ -1407,44 +1389,6 @@ fn uses_music_api(hardware: &str) -> bool {
     !h.is_empty() && MUSIC_API_MODELS.iter().any(|m| m.eq_ignore_ascii_case(h))
 }
 
-/// 候选推流方式顺序（不局限特定型号，按音箱自动探测学习）：
-/// - 非 Music API 型号：仅 `url`（`player_play_url`）；
-/// - Music API 型号：优先已学习的健康方式；未学习时按 `music`（`audio_type=""`）→ `music_type`（`audio_type="MUSIC"`）→ `url` 尝试。
-///   真机实测 L17A 在 `music` / `url` 下会落入匿名循环播放态（无 `play_song_detail`），自动探测后切到 `music_type` 并永久记忆。
-fn push_api_candidates(model: &str, learned: Option<&str>) -> Vec<&'static str> {
-    if !uses_music_api(model) {
-        return vec!["url"];
-    }
-    let base = ["music", "music_type", "url"];
-    let mut out: Vec<&'static str> = Vec::new();
-    if let Some(l) = learned {
-        if let Some(b) = base.iter().find(|b| **b == l) {
-            out.push(*b);
-        }
-    }
-    for b in base {
-        if !out.contains(&b) {
-            out.push(b);
-        }
-    }
-    out
-}
-
-/// 判断 `player_get_play_status` 的 info 里是否带有正式歌曲详情（区分正式音乐管线 vs 匿名循环播放态）
-fn info_has_song_detail(info: &Value) -> bool {
-    let detail = &info["play_song_detail"];
-    if !detail.is_object() {
-        return false;
-    }
-    detail.get("position").is_some()
-        || detail.get("duration").is_some()
-        || !detail.get("audio_id").map(value_to_string).unwrap_or_default().is_empty()
-}
-
-fn value_i64(v: &Value) -> i64 {
-    v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok())).unwrap_or(0)
-}
-
 fn value_to_string(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -1617,76 +1561,38 @@ async fn ubus_remote(st: &AppState, method: &str, ubus_path: &str, message: Valu
     Err(last_err)
 }
 
-/// 单一推流方式下发（锁外网络）
-async fn push_one_api_remote(st: &AppState, api: &str, url: &str) -> Result<(), String> {
-    if api == "url" {
-        return ubus_remote(st, "player_play_url", "mediaplayer", json!({ "url": url, "type": 2, "media": "app_ios" })).await.map(|_| ());
-    }
-    let atype = if api == "music_type" { "MUSIC" } else { "" };
-    let music = json!({
-        "payload": {
-            "audio_type": atype,
-            "audio_items": [{
-                "item_id": {
-                    "audio_id": OUR_AUDIO_ID,
-                    "cp": { "album_id": "-1", "episode_index": 0, "id": "355454500", "name": "xiaowei" }
-                },
-                "stream": { "url": url }
-            }],
-            "list_params": { "listId": "-1", "loadmore_offset": 0, "origin": "xiaowei", "type": "MUSIC" }
-        },
-        "play_behavior": "REPLACE_ALL"
-    })
-    .to_string();
-    let msg = json!({ "startaudioid": OUR_AUDIO_ID, "music": music });
-    ubus_remote(st, "player_play_music", "mediaplayer", msg).await.map(|_| ())
-}
-
-/// 推流（锁外网络）：Music API 型号自动探测并记忆能进入正式音乐管线的推流方式；非 Music API 型号走 player_play_url
+/// 推流（锁外网络）：触屏型号走 player_play_music（Music API），失败回退 player_play_url
 async fn play_url_remote(st: &AppState, url: &str) -> Result<(), String> {
     ensure_device(st).await?;
-    let (model, device_id, learned) = {
+    let model = {
         let g = st.xiaomi.lock().await;
-        (g.cfg.device_model.clone(), g.cfg.device_id.clone(), g.cfg.play_api_map.get(&g.cfg.device_id).cloned())
+        g.cfg.device_model.clone()
     };
-    let candidates = push_api_candidates(&model, learned.as_deref());
-    let mut last_err = String::new();
-    let mut last_ok = false;
-    for cand in &candidates {
-        match push_one_api_remote(st, cand, url).await {
-            Ok(()) => {
-                last_ok = true;
-                // 已记忆的方式下发成功即直接返回（零额外探测延迟）；url 兜底或纯 URL 型号同样直接返回
-                if learned.as_deref() == Some(*cand) || *cand == "url" {
-                    return Ok(());
-                }
-                // 未学习的 Music API 方式：等音箱起播约 1.1s 后验证是否进入正式音乐管线（有歌曲详情且播放中）
-                tokio::time::sleep(Duration::from_millis(1100)).await;
-                let healthy = match play_info_remote(st).await {
-                    Ok(info) => info_has_song_detail(&info) && info["status"].as_i64() == Some(1),
-                    Err(_) => false,
-                };
-                if healthy {
-                    tracing::info!("小爱音箱：推流方式 {cand} 验证健康，已记忆到设备 {device_id}");
-                    let mut g = st.xiaomi.lock().await;
-                    if g.cfg.play_api_map.get(&device_id) != Some(&cand.to_string()) {
-                        g.cfg.play_api_map.insert(device_id.clone(), cand.to_string());
-                        if let Err(e) = g.save_cfg() {
-                            tracing::warn!("小爱音箱：保存推流方式记忆失败：{e}");
-                        }
-                    }
-                    return Ok(());
-                }
-                tracing::warn!("小爱音箱：推流方式 {cand} 下发成功但音箱未进入正式音乐管线（匿名播放或未起播），自动尝试下一方式");
-            }
-            Err(e) => {
-                tracing::warn!("小爱音箱：推流方式 {cand} 下发失败：{e}");
-                last_err = e;
-            }
+    if uses_music_api(&model) {
+        let music = json!({
+            "payload": {
+                "audio_type": "",
+                "audio_items": [{
+                    "item_id": {
+                        "audio_id": OUR_AUDIO_ID,
+                        "cp": { "album_id": "-1", "episode_index": 0, "id": "355454500", "name": "xiaowei" }
+                    },
+                    "stream": { "url": url }
+                }],
+                "list_params": { "listId": "-1", "loadmore_offset": 0, "origin": "xiaowei", "type": "MUSIC" }
+            },
+            "play_behavior": "REPLACE_ALL"
+        })
+        .to_string();
+        let msg = json!({ "startaudioid": OUR_AUDIO_ID, "music": music });
+        match ubus_remote(st, "player_play_music", "mediaplayer", msg).await {
+            Ok(_) => return Ok(()),
+            Err(e) => tracing::warn!("小爱音箱：player_play_music 失败（{e}），回退 player_play_url"),
         }
     }
-    // 保底：只要有方式 ubus 下发成功，就保留音箱当前最后一次推流不报错（兼容不回详情的特殊固件）；全部失败才报错
-    if last_ok { Ok(()) } else { Err(if last_err.is_empty() { "推流失败".into() } else { last_err }) }
+    ubus_remote(st, "player_play_url", "mediaplayer", json!({ "url": url, "type": 2, "media": "app_ios" }))
+        .await
+        .map(|_| ())
 }
 
 /// 判断音箱当前播的是不是我们推的流：
@@ -1703,23 +1609,19 @@ fn status_is_ours(audio_id: &str, status: i64, has_last_cast: bool, music_api: b
     audio_id.is_empty() && (status == 1 || status == 2) && has_last_cast
 }
 
-async fn play_info_remote(st: &AppState) -> Result<Value, String> {
+async fn status_remote(st: &AppState) -> Result<CastStatusInfo, String> {
     let data = ubus_remote(st, "player_get_play_status", "mediaplayer", json!({})).await?;
-    Ok(match data.get("info") {
+    let info: Value = match data.get("info") {
         Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
         Some(v) => v.clone(),
         None => json!({}),
-    })
-}
-
-async fn status_remote(st: &AppState) -> Result<CastStatusInfo, String> {
-    let info = play_info_remote(st).await?;
+    };
     let detail = &info["play_song_detail"];
     let status = info["status"].as_i64().unwrap_or(0);
     let volume = info["volume"].as_i64().or_else(|| info["volume"].as_f64().map(|f| f as i64)).unwrap_or(-1);
     let audio_id = detail.get("audio_id").map(value_to_string).unwrap_or_default();
-    let position_ms = value_i64(&detail["position"]);
-    let duration_ms = value_i64(&detail["duration"]);
+    let position_ms = detail["position"].as_i64().unwrap_or(0);
+    let duration_ms = detail["duration"].as_i64().unwrap_or(0);
     // 识别「音箱在播我们的流」（见 status_is_ours）：
     // 需要同时知道是否推过流、以及是否 Music API 型号
     let (has_last_cast, music_api) = {
@@ -2178,9 +2080,6 @@ pub async fn check_cast_available(st: &AppState, user_id: &str) -> Result<(), St
 /// 管理员删除占用者账号时清理占用（不访问音箱）
 pub async fn release_cast_owner(st: &AppState, user_id: &str) {
     let mut g = st.xiaomi.lock().await;
-    if g.queue.as_ref().map(|q| q.user_id == user_id).unwrap_or(false) {
-        if let Err(e) = clear_cast_queue_locked(&mut g) { tracing::error!("清理托管队列失败：{e}"); }
-    }
     if g.cast_owner.as_ref().map(|o| o.user_id == user_id).unwrap_or(false) {
         g.cast_owner = None;
         tracing::info!("小爱音箱：占用者账号已删除，释放占用");
@@ -2190,23 +2089,6 @@ pub async fn release_cast_owner(st: &AppState, user_id: &str) {
 /// 把一首已备好的媒体推给音箱：别人占用时拒绝；成功后 `user_id / user_name` 成为占用者（连续推送沿用原 since）
 pub async fn push_cast(st: &AppState, media: &CastMedia, url: &str, user_id: &str, user_name: &str) -> Result<PushOutcome, String> {
     let _op = CAST_OP.lock().await;
-    // 普通手动点播必须在同一流转操作锁内先清旧队列，再推新曲，避免 supervisor 夹在中间自动推回旧队列。
-    {
-        let mut g = st.xiaomi.lock().await;
-        if let Some(o) = g.active_owner() {
-            if o.user_id != user_id {
-                return Err(format!("小爱音箱正由「{}」推送中，等对方结束推送后再试", o.name));
-            }
-        }
-        if g.queue.is_some() {
-            clear_cast_queue_locked(&mut g)?;
-        }
-    }
-    push_cast_inner(st, media, url, user_id, user_name).await
-}
-
-/// `push_cast` 的内部实现：调用方必须已持有 `CAST_OP`（例如服务端托管队列的后台循环在同一互斥内串行推流，避免重入死锁）
-async fn push_cast_inner(st: &AppState, media: &CastMedia, url: &str, user_id: &str, user_name: &str) -> Result<PushOutcome, String> {
     {
         let g = st.xiaomi.lock().await;
         if !g.configured() && !g.logged_in() {
@@ -2241,9 +2123,6 @@ async fn push_cast_inner(st: &AppState, media: &CastMedia, url: &str, user_id: &
         fetched_at,
     };
     g.last_cast = Some(last.clone());
-    if g.queue.is_some() {
-        reset_queue_clock(&mut g.queue_clock, &last.token, 0, last.duration_ms, last.offset_ms, now);
-    }
     let since = g.cast_owner.as_ref().filter(|o| o.user_id == user_id).map(|o| o.since_ms).unwrap_or(now);
     g.cast_owner = Some(CastOwner { user_id: user_id.to_string(), name: user_name.to_string(), since_ms: since, last_seen_ms: now });
     let status = CastStatusInfo { status: 1, playing: true, volume: -1, audio_id: String::new(), is_ours: true, position_ms: 0, duration_ms: media.duration_ms };
@@ -2290,13 +2169,6 @@ fn strip_from_param(url: &str) -> String {
 
 fn abs_pos(lc: &LastCast, raw_pos: i64) -> i64 {
     if raw_pos > 0 { raw_pos + lc.offset_ms.max(0) } else { 0 }
-}
-
-/// 是否把一次 live 归一化后的状态回写到 `last_cast`：
-/// 必须音箱原始回报了非 0 位置（`raw_pos_ms > 0`），避免把 `normalize_status` 按 `offset_ms`
-/// 合成的占位位置当成实测位置，导致 `started_at` / `paused_ms` 被反复锁死。
-fn should_sync_last_cast_progress(raw_pos_ms: i64, st: &CastStatusInfo, fetched: bool) -> bool {
-    fetched && raw_pos_ms > 0 && st.is_ours && st.position_ms > 0
 }
 
 /// 把实测到的本曲进度同步回 `last_cast`：
@@ -2371,9 +2243,7 @@ fn normalize_status(g: &mut XiaomiState, raw: CastStatusInfo, music_api: bool) -
     }
     if lc.soft_paused && raw.playing && raw.is_ours {
         let abs = abs_pos(&lc, raw.position_ms);
-        // 位置为 0（型号不回报位置）时不能拿 offset 合成的位置误判软暂停：
-        // 仅当音箱确实回了位置（abs > 0）且位置没动时才维持软暂停
-        if raw.position_ms > 0 && abs == lc.paused_ms {
+        if raw.position_ms <= 0 || abs == lc.paused_ms {
             let mut s = raw;
             s.status = 2;
             s.playing = false;
@@ -2688,7 +2558,6 @@ pub async fn stop_cast(st: &AppState, user_id: &str, is_admin: bool) -> Result<C
     }
     // 无论音箱是否全部应答，调用者（占用者/管理员）明确要求结束：释放占用，避免锁死
     let mut g = st.xiaomi.lock().await;
-    if let Err(e) = clear_cast_queue_locked(&mut g) { tracing::error!("清理托管队列失败：{e}"); }
     g.last_cast = None;
     g.cast_owner = None;
     if !any_ok && !last_err.is_empty() {
@@ -2727,18 +2596,16 @@ pub async fn live_status(st: &AppState, viewer_id: &str) -> Result<Value, String
         touch_owner(&mut g, viewer_id);
     }
     let raw = status_remote(st).await?;
-    let raw_pos = raw.position_ms;
     let now = now_ms();
     let mut g = st.xiaomi.lock().await;
     let music_api = uses_music_api(&g.cfg.device_model);
     let fetched = g.last_cast.as_ref().map(|x| x.fetched_at > 0).unwrap_or(false);
     let status = normalize_status(&mut g, raw, music_api);
     // 把实测进度同步回 last_cast（只在新流确实已开始播放后，避免把起播前的占位状态当真实进度）：
-    //  - 必须音箱确实回报了位置（raw_pos > 0）：offset_ms > 0 时 normalize_status 会把 0 位置填成 offset_ms，
-    //    若据此回写会把 started_at / paused_ms 永远锁死在 offset_ms，进度再也不前进；
     //  - 音箱侧自己暂停（语音 / 按键）：暂停位置写入 paused_ms；
-    //  - 播放中：paused_ms 跟着实际进度走、started_at 换算为「现在 - 实际位置」。
-    if should_sync_last_cast_progress(raw_pos, &status, fetched) {
+    //  - 播放中：paused_ms 跟着实际进度走、started_at 换算为「现在 - 实际位置」；
+    // 这样之后在 App 里点播放，resume_cast 会按真实位置续播 / 重推续播片段，不会跳回旧位置。
+    if fetched && status.is_ours && status.position_ms > 0 {
         if let Some(x) = g.last_cast.as_mut() {
             sync_last_cast_progress(x, status.position_ms, status.playing, now);
         }
@@ -2746,570 +2613,7 @@ pub async fn live_status(st: &AppState, viewer_id: &str) -> Result<Value, String
     g.last_status = Some(status.clone());
     touch_owner(&mut g, viewer_id);
     // serverNow：客户端用它做时间基准（推进歌曲时钟 / 判播完），不再拿本机时钟直接对比服务端时间戳
-    Ok(json!({ "status": status, "lastCast": g.last_cast, "queue": g.queue, "serverNow": now }))
-}
-
-// ---------------------------------------------------------------- 服务端托管流转队列（1.0.11+）
-//
-// 设计：客户端「开始流转 / 手动切歌」调用 `POST /api/v1/cast/queue` 上传整份队列并把当前曲推给音箱；
-// 此后切歌由服务端后台循环（每 ~1.2s）独立完成——复用 `normalize_status` 与客户端同构的「可冻结歌曲时钟」
-// 判定自然播完，再按播放模式选下一首并 `push_cast_inner`。手机息屏、省电限制、杀后台、网页关闭都不影响连播。
-// 音箱在播其它内容（`playing && !is_ours`）时只把 `queue.active` 置为 false 并停止自动切歌，绝不抢音箱。
-
-const CAST_QUEUE_MAX_TRACKS: usize = 10_000;
-const CAST_QUEUE_FROZEN_MS: i64 = 4000;
-const CAST_QUEUE_LOOP_MS: u64 = 1200;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CastQueue {
-    pub track_ids: Vec<String>,
-    pub index: usize,
-    /// "list"（列表循环）| "one"（单曲循环）| "shuffle"（随机播放）
-    pub mode: String,
-    pub user_id: String,
-    pub user_name: String,
-    pub active: bool,
-    pub updated_at: i64,
-    #[serde(default)]
-    pub revision: u64,
-}
-
-/// 托管循环用的可冻结歌曲时钟（字段含义与四端 `castSync` 完全对应）
-#[derive(Clone, Debug, Default)]
-pub struct QueueClock {
-    pub token: String,
-    /// 当前流的片段偏移（`last_cast.offset_ms`；断点续播重推同 token 片段时用于检测流已换）
-    pub offset_ms: i64,
-    pub pos_base: i64,
-    pub last_tick_ms: i64,
-    pub playing: bool,
-    pub anchored: bool,
-    pub duration_ms: i64,
-    pub last_rep_pos: i64,
-    pub last_rep_at: i64,
-    pub frozen: bool,
-    pub ended_token: String,
-    pub ended_at_ms: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum QueueClockStep {
-    Continue,
-    Ended,
-    OccupiedByOther,
-}
-
-fn normalize_queue_mode(mode: &str) -> String {
-    match mode {
-        "one" | "RepeatOne" => "one".into(),
-        "shuffle" | "Shuffle" => "shuffle".into(),
-        _ => "list".into(),
-    }
-}
-
-fn reset_queue_clock(clock: &mut QueueClock, token: &str, pos_ms: i64, dur_ms: i64, offset_ms: i64, now: i64) {
-    *clock = QueueClock {
-        token: token.to_string(),
-        offset_ms,
-        pos_base: pos_ms.max(0),
-        last_tick_ms: now,
-        playing: false,
-        anchored: false,
-        duration_ms: dur_ms.max(0),
-        last_rep_pos: 0,
-        last_rep_at: 0,
-        frozen: false,
-        ended_token: String::new(),
-        ended_at_ms: 0,
-    };
-}
-
-/// 纯函数：托管队列的下一首下标（单曲循环回当前首；随机挑一首不同于当前的；列表首尾循环；单曲非单曲循环重复第 0 首）
-fn queue_next_index(len: usize, index: usize, mode: &str) -> Option<usize> {
-    if len == 0 {
-        return None;
-    }
-    let cur = index.min(len - 1);
-    match normalize_queue_mode(mode).as_str() {
-        "one" => Some(cur),
-        "shuffle" => {
-            if len <= 1 {
-                return Some(0);
-            }
-            let bytes = uuid::Uuid::new_v4().into_bytes();
-            let r = (u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize) % (len - 1);
-            Some(if r >= cur { r + 1 } else { r })
-        }
-        _ => Some((cur + 1) % len),
-    }
-}
-
-/// 纯函数：把一次归一化后的音箱状态套进可冻结歌曲时钟（规则与四端 `castApplyLive` 一致，但不做任何推流动作）。
-/// 推进时间用服务端两次调用间的 `now` 差值（服务端本地单调时钟源 `now_ms()`），暂停 / 冻结 / 未起播时时钟不走。
-fn queue_clock_step(cs: &mut QueueClock, stt: &CastStatusInfo, dur_hint: i64, now: i64) -> QueueClockStep {
-    let elapsed = if cs.last_tick_ms > 0 && now >= cs.last_tick_ms { now - cs.last_tick_ms } else { 0 };
-    cs.last_tick_ms = now;
-    let spk_dur = stt.duration_ms;
-    if spk_dur > 5000 && spk_dur < 10_800_000 {
-        cs.duration_ms = spk_dur;
-    }
-    let dur = if cs.duration_ms > 0 { cs.duration_ms } else { dur_hint };
-    let reported_pos = stt.position_ms.max(0);
-    let ours = stt.playing && stt.is_ours;
-    let clamp = |v: i64| if dur > 0 { v.clamp(0, dur) } else { v.max(0) };
-    let pos_usable = reported_pos > 0 && (dur <= 0 || reported_pos <= dur + 5000);
-    let cur_pos = if pos_usable { reported_pos } else { 0 };
-    let prev_rep_pos = cs.last_rep_pos;
-    // 先更新位置读数与冻结标记，再决定是否推进墙上时钟（避免冻结那一拍先多推几秒而越过曲尾）
-    if ours && pos_usable {
-        if reported_pos != cs.last_rep_pos {
-            cs.frozen = false;
-            cs.last_rep_pos = reported_pos;
-            cs.last_rep_at = now;
-        } else if cs.last_rep_pos > 0 && !cs.frozen && cs.last_rep_at > 0 && now - cs.last_rep_at >= CAST_QUEUE_FROZEN_MS {
-            cs.frozen = true;
-        }
-    }
-    let frozen = cs.frozen && ours;
-    if cs.playing && cs.anchored && !frozen {
-        cs.pos_base += elapsed;
-    }
-    if ours && !frozen {
-        if !cs.anchored {
-            cs.anchored = true;
-            cs.playing = true;
-            cs.pos_base = cur_pos;
-            cs.last_rep_pos = cur_pos;
-            cs.last_rep_at = if cur_pos > 0 { now } else { 0 };
-        } else if !cs.playing {
-            cs.playing = true;
-            cs.frozen = false;
-            cs.last_rep_pos = cur_pos;
-            cs.last_rep_at = if cur_pos > 0 { now } else { 0 };
-            if cur_pos > 0 {
-                cs.pos_base = clamp(cur_pos);
-            }
-        } else if pos_usable && reported_pos != prev_rep_pos {
-            // 已锚定播放中：实测位置一变就对齐（不夹到 dur，曲尾外溢用于判播完）
-            cs.pos_base = reported_pos;
-        }
-        // 墙上时钟最多领先实测位置 1.5s：防止位置卡住但 4s 冻结阈值未到期间多走越界误切歌
-        if pos_usable && cur_pos > 0 {
-            cs.pos_base = cs.pos_base.min(cur_pos + 1500);
-        }
-        if dur > 0 && cs.pos_base >= dur + 1500 {
-            return QueueClockStep::Ended;
-        }
-    } else if frozen {
-        // 位置冻结：直接对齐实测位置再判是否已到曲尾（不叠加冻结期间的墙上时间）
-        if cur_pos > 0 {
-            cs.pos_base = cur_pos;
-        }
-        if dur > 0 && cs.pos_base >= dur + 1500 {
-            return QueueClockStep::Ended;
-        }
-        cs.playing = false;
-        cs.anchored = true;
-    } else if stt.status == 2 {
-        cs.playing = false;
-        cs.anchored = true;
-        if cur_pos > 0 {
-            cs.pos_base = clamp(cur_pos);
-        }
-        cs.last_rep_pos = 0;
-        cs.last_rep_at = 0;
-        cs.frozen = false;
-    } else if stt.playing && !stt.is_ours {
-        return QueueClockStep::OccupiedByOther;
-    } else if !cs.anchored {
-        // 刚推流音箱还没开始：保持乐观播放态，时钟不走，不判播完
-    } else if cs.playing {
-        let ended = dur > 0 && (cs.pos_base >= dur - 1500 || (reported_pos > 0 && reported_pos >= dur - 1500));
-        if ended {
-            return QueueClockStep::Ended;
-        }
-        cs.playing = false;
-        cs.last_rep_pos = 0;
-        cs.last_rep_at = 0;
-        cs.frozen = false;
-    } else {
-        cs.last_rep_pos = 0;
-        cs.last_rep_at = 0;
-        cs.frozen = false;
-    }
-    QueueClockStep::Continue
-}
-
-fn save_queue_to_disk(g: &XiaomiState) -> Result<(), String> {
-    match &g.queue {
-        Some(q) => {
-            let text = serde_json::to_string_pretty(q).map_err(|e| format!("序列化托管队列失败：{e}"))?;
-            g.save_json("cast-queue.json", &text)
-        }
-        None => match std::fs::remove_file(g.data_dir.join("cast-queue.json")) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(format!("删除托管队列失败：{e}")),
-        },
-    }
-}
-
-fn clear_cast_queue_locked(g: &mut XiaomiState) -> Result<(), String> {
-    // 先删除持久化记录，再修改内存状态；删除失败时保留原队列，避免“内存已清、重启又恢复”。
-    if let Err(e) = std::fs::remove_file(g.data_dir.join("cast-queue.json")) {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            return Err(format!("删除托管队列失败：{e}"));
-        }
-    }
-    g.queue = None;
-    g.queue_clock = QueueClock::default();
-    g.queue_net_fails = 0;
-    Ok(())
-}
-
-fn queue_user_cast_allowed(st: &AppState, user_id: &str) -> bool {
-    use rusqlite::OptionalExtension;
-    st.db
-        .call(|c| {
-            c.query_row("SELECT is_owner, cast_enabled FROM users WHERE id = ?1", [user_id], |r| {
-                Ok(r.get::<_, i64>(0)? != 0 || r.get::<_, i64>(1)? != 0)
-            })
-            .optional()
-        })
-        .ok()
-        .flatten()
-        .unwrap_or(false)
-}
-
-/// 设置/同步服务端托管队列（`POST /api/v1/cast/queue`）。
-/// `play_now = true`：先把 `track_ids[index]` 推给音箱，成功后保存队列并开启自动连播，返回与 `/cast/play` 同构的推流结果 + `queue`；
-/// `play_now = false`：只同步队列内容 / 下标 / 播放模式（不打扰正在播放的歌），返回 `{ ok, queue }`。
-#[allow(clippy::too_many_arguments)]
-pub async fn set_cast_queue(
-    st: &AppState,
-    user_id: &str,
-    user_name: &str,
-    raw_track_ids: Vec<String>,
-    mut index: usize,
-    current_track_id: &str,
-    mode: &str,
-    play_now: bool,
-) -> Result<Value, String> {
-    let mut track_ids: Vec<String> = Vec::new();
-    for id in raw_track_ids {
-        let t = id.trim();
-        if !t.is_empty() {
-            track_ids.push(t.to_string());
-            if track_ids.len() >= CAST_QUEUE_MAX_TRACKS {
-                break;
-            }
-        }
-    }
-    if track_ids.is_empty() {
-        return Err("播放队列为空".into());
-    }
-    if index >= track_ids.len() {
-        index = track_ids.len() - 1;
-    }
-    if !play_now && !current_track_id.is_empty() {
-        if let Some(p) = track_ids.iter().position(|id| id == current_track_id) {
-            index = p;
-        }
-    }
-    let mode = normalize_queue_mode(mode);
-    check_cast_available(st, user_id).await?;
-
-    if !play_now {
-        let _op = CAST_OP.lock().await;
-        let mut g = st.xiaomi.lock().await;
-        if let Some(o) = g.active_owner() {
-            if o.user_id != user_id {
-                return Err(format!("小爱音箱正由「{}」推送中，等对方结束推送后再试", o.name));
-            }
-        }
-        let active = g.queue.as_ref().map(|q| q.active).unwrap_or(true);
-        let q = CastQueue {
-            track_ids,
-            index,
-            mode,
-            user_id: user_id.to_string(),
-            user_name: user_name.to_string(),
-            active,
-            updated_at: now_ms(),
-            revision: g.queue.as_ref().map(|q| q.revision.wrapping_add(1)).unwrap_or(1),
-        };
-        let previous = g.queue.replace(q.clone());
-        if let Err(e) = save_queue_to_disk(&g) {
-            g.queue = previous;
-            return Err(e);
-        }
-        return Ok(json!({ "ok": true, "queue": q }));
-    }
-
-    let track_id = track_ids[index].clone();
-    let media = issue_media(st, &track_id).await?;
-    if media.transcode {
-        ensure_media_ready(st, &media).await?;
-    }
-    let base = public_base(st).await;
-    let url = format!("{base}/api/v1/cast/audio/{}", media.token);
-    let out = push_cast(st, &media, &url, user_id, user_name).await?;
-    let mut q = CastQueue {
-        track_ids,
-        index,
-        mode,
-        user_id: user_id.to_string(),
-        user_name: user_name.to_string(),
-        active: true,
-        updated_at: now_ms(),
-        revision: 1,
-    };
-    {
-        let mut g = st.xiaomi.lock().await;
-        q.revision = g.queue.as_ref().map(|old| old.revision.wrapping_add(1)).unwrap_or(1);
-        let previous = g.queue.replace(q.clone());
-        if let Err(e) = save_queue_to_disk(&g) {
-            g.queue = previous;
-            return Err(e);
-        }
-        reset_queue_clock(&mut g.queue_clock, &out.last_cast.token, 0, out.last_cast.duration_ms, out.last_cast.offset_ms, now_ms());
-        g.queue_net_fails = 0;
-        g.queue_last_action_ms = now_ms();
-    }
-    Ok(json!({
-        "ok": true,
-        "url": url,
-        "format": media.format,
-        "transcode": media.transcode,
-        "deviceName": out.device_name,
-        "lastCast": out.last_cast,
-        "status": out.status,
-        "queue": q,
-    }))
-}
-
-/// 只关闭服务端自动切歌并清空托管队列，不停音箱当前播放（`DELETE /api/v1/cast/queue`）
-pub async fn clear_cast_queue_api(st: &AppState, user_id: &str, is_admin: bool) -> Result<(), String> {
-    let mut g = st.xiaomi.lock().await;
-    if let Some(o) = g.active_owner() {
-        if o.user_id != user_id && !is_admin {
-            return Err(format!("小爱音箱正由「{}」推送中", o.name));
-        }
-    }
-    clear_cast_queue_locked(&mut g)?;
-    Ok(())
-}
-
-/// 后台托管循环入口（在服务端启动时 spawn 一次）：无活跃队列时仅每 2 秒做一次本地内存检查，不访问小米云。
-pub fn spawn_cast_queue_supervisor(st: AppState) {
-    tokio::spawn(async move {
-        loop {
-            let active = st.xiaomi.lock().await.queue.as_ref().map(|q| q.active).unwrap_or(false);
-            if !active {
-                tokio::time::sleep(Duration::from_millis(2000)).await;
-                continue;
-            }
-            queue_supervisor_tick(&st).await;
-            tokio::time::sleep(Duration::from_millis(CAST_QUEUE_LOOP_MS)).await;
-        }
-    });
-}
-
-struct QueuePushJob {
-    track_id: String,
-    index: usize,
-    user_id: String,
-    user_name: String,
-    revision: u64,
-    /// true = 服务重启后 last_cast 丢失时恢复当前曲（不改队列下标）
-    resume_current: bool,
-}
-
-async fn queue_supervisor_tick(st: &AppState) {
-    // 持有 CAST_OP 串行所有流转控制操作（推流 / 暂停 / 继续 / 停止），防止后台自动切歌与用户手动点歌并发交错
-    let _op = CAST_OP.lock().await;
-    {
-        let g = st.xiaomi.lock().await;
-        if !g.queue.as_ref().map(|q| q.active).unwrap_or(false) || !g.logged_in() {
-            return;
-        }
-    }
-    let raw = match status_remote(st).await {
-        Ok(r) => {
-            st.xiaomi.lock().await.queue_net_fails = 0;
-            r
-        }
-        Err(e) => {
-            let mut g = st.xiaomi.lock().await;
-            g.queue_net_fails = g.queue_net_fails.saturating_add(1);
-            if g.queue_net_fails % 15 == 1 {
-                tracing::warn!("小爱队列托管：读取音箱状态失败（累计 {} 次）：{}", g.queue_net_fails, e);
-            }
-            return;
-        }
-    };
-    let now = now_ms();
-    let job: Option<QueuePushJob> = 'decide: {
-        let mut g = st.xiaomi.lock().await;
-        let Some(q) = g.queue.clone().filter(|q| q.active) else { break 'decide None };
-        if q.track_ids.is_empty() {
-            break 'decide None;
-        }
-        if g.last_cast.is_none() {
-            // 服务重启等导致内存会话丢失：音箱空闲时才恢复队列当前曲（不顶掉别人正在放的内容）
-            if !raw.playing && now - g.queue_last_action_ms >= 30_000 {
-                let idx = q.index.min(q.track_ids.len() - 1);
-                g.queue_last_action_ms = now;
-                break 'decide Some(QueuePushJob {
-                    track_id: q.track_ids[idx].clone(),
-                    index: idx,
-                    user_id: q.user_id.clone(),
-                    user_name: q.user_name.clone(),
-                    revision: q.revision,
-                    resume_current: true,
-                });
-            }
-            break 'decide None;
-        }
-        let music_api = uses_music_api(&g.cfg.device_model);
-        let raw_pos = raw.position_ms;
-        let status = normalize_status(&mut g, raw, music_api);
-        let fetched = g.last_cast.as_ref().map(|x| x.fetched_at > 0).unwrap_or(false);
-        if should_sync_last_cast_progress(raw_pos, &status, fetched) {
-            if let Some(x) = g.last_cast.as_mut() {
-                sync_last_cast_progress(x, status.position_ms, status.playing, now);
-            }
-        }
-        g.last_status = Some(status.clone());
-        touch_owner(&mut g, &q.user_id);
-
-        let lc = g.last_cast.clone().unwrap();
-        // token 或续播偏移变化（含 resume_cast 重推片段、其它端手动推了新曲）：重置时钟基线，跟随服务端实际在播的曲目
-        if g.queue_clock.token != lc.token || g.queue_clock.offset_ms != lc.offset_ms {
-            let prev_token = g.queue_clock.token.clone();
-            reset_queue_clock(&mut g.queue_clock, &lc.token, lc.paused_ms, lc.duration_ms, lc.offset_ms, now);
-            if prev_token != lc.token && q.track_ids.get(q.index).map(|id| id != &lc.track_id).unwrap_or(true) {
-                if let Some(p) = q.track_ids.iter().position(|id| id == &lc.track_id) {
-                    let mut ng = q.clone();
-                    ng.index = p;
-                    ng.updated_at = now;
-                    let prev = g.queue.replace(ng);
-                    if let Err(e) = save_queue_to_disk(&g) {
-                        g.queue = prev;
-                        tracing::error!("托管队列持久化失败，恢复旧队列：{e}");
-                    }
-                }
-            }
-        }
-        // 新流尚未被音箱取走时 normalize_status 返回「未起播」占位状态，时钟保持不动
-        let step = if !fetched && !lc.halted {
-            QueueClockStep::Continue
-        } else {
-            queue_clock_step(&mut g.queue_clock, &status, lc.duration_ms, now)
-        };
-        match step {
-            QueueClockStep::Continue => {}
-            QueueClockStep::OccupiedByOther => {
-                if let Some(mut cur) = g.queue.clone() {
-                    cur.active = false;
-                    cur.updated_at = now;
-                    let prev = g.queue.replace(cur);
-                    if let Err(e) = save_queue_to_disk(&g) {
-                        g.queue = prev;
-                        tracing::error!("托管队列停用状态持久化失败，恢复旧队列：{e}");
-                    } else {
-                        tracing::info!("小爱队列托管：音箱开始播放其它内容，已停止自动连播（不抢占音箱）");
-                    }
-                }
-            }
-            QueueClockStep::Ended => {
-                let cs = &mut g.queue_clock;
-                // 同一次推流 20 秒内只触发一次自动切歌（推流失败也有退避，避免反复重推同一首）
-                if cs.ended_token != lc.token || now - cs.ended_at_ms >= 20_000 {
-                    cs.ended_token = lc.token.clone();
-                    cs.ended_at_ms = now;
-                    if now - g.queue_last_action_ms >= 3000 {
-                        if let Some(next_idx) = queue_next_index(q.track_ids.len(), q.index, &q.mode) {
-                            let idx = next_idx.min(q.track_ids.len() - 1);
-                            g.queue_last_action_ms = now;
-                            break 'decide Some(QueuePushJob {
-                                track_id: q.track_ids[idx].clone(),
-                                index: idx,
-                                user_id: q.user_id.clone(),
-                                user_name: q.user_name.clone(),
-                                revision: q.revision,
-                                resume_current: false,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        break 'decide None;
-    };
-
-    let Some(job) = job else { return };
-    if !queue_user_cast_allowed(st, &job.user_id) {
-        let mut g = st.xiaomi.lock().await;
-        if let Some(mut cur) = g.queue.clone() {
-            cur.active = false;
-            cur.updated_at = now_ms();
-            let prev = g.queue.replace(cur);
-            if let Err(e) = save_queue_to_disk(&g) {
-                g.queue = prev;
-                tracing::error!("托管队列停用状态持久化失败，恢复旧队列：{e}");
-            }
-        }
-        return;
-    }
-    let pushed = async {
-        let media = issue_media(st, &job.track_id).await?;
-        if media.transcode {
-            ensure_media_ready(st, &media).await?;
-        }
-        let base = public_base(st).await;
-        let url = format!("{base}/api/v1/cast/audio/{}", media.token);
-        push_cast_inner(st, &media, &url, &job.user_id, &job.user_name).await
-    }
-    .await;
-    match pushed {
-        Ok(out) => {
-            tracing::info!("小爱队列托管：{} → 推下一首「{}」", if job.resume_current { "恢复会话" } else { "自动切歌" }, out.last_cast.title);
-            let mut g = st.xiaomi.lock().await;
-            // 推流期间队列可能被 clear（不会，因为 CAST_OP 全程持有）；防御性再确认属主一致
-            if g.queue.as_ref().map(|q| q.user_id == job.user_id && q.revision == job.revision).unwrap_or(false) {
-                reset_queue_clock(&mut g.queue_clock, &out.last_cast.token, 0, out.last_cast.duration_ms, out.last_cast.offset_ms, now_ms());
-                if let Some(mut cur) = g.queue.clone() {
-                    if !job.resume_current {
-                        cur.index = job.index.min(cur.track_ids.len().saturating_sub(1));
-                    }
-                    cur.updated_at = now_ms();
-                    g.queue = Some(cur);
-                    if let Err(e) = save_queue_to_disk(&g) {
-                        tracing::error!("托管队列持久化失败：{e}");
-                    }
-                }
-            }
-        }
-        Err(e) => {
-            tracing::warn!("小爱队列托管：自动推流「{}」失败：{}", job.track_id, e);
-            let mut g = st.xiaomi.lock().await;
-            if e.contains("正由「") || e.contains("推送中") {
-                if let Some(mut cur) = g.queue.clone() {
-                    cur.active = false;
-                    cur.updated_at = now_ms();
-                    g.queue = Some(cur);
-                    if let Err(e) = save_queue_to_disk(&g) {
-                        tracing::error!("托管队列持久化失败：{e}");
-                    }
-                }
-            } else {
-                // 失败退避：把上次动作时间往后推 15 秒，避免立即反复重试
-                g.queue_last_action_ms = now_ms() + 15_000;
-            }
-        }
-    }
+    Ok(json!({ "status": status, "lastCast": g.last_cast, "serverNow": now }))
 }
 
 /// 本地快照（不访问小米云端）：设置页/弹层首屏/各端占用状态轮询用；`castLock` 告诉前端音箱是否被别人占用
@@ -3335,7 +2639,6 @@ pub async fn snapshot(st: &AppState, viewer_id: &str, viewer_is_admin: bool) -> 
         "lastCast": g.last_cast,
         "status": g.last_status,
         "castLock": lock,
-        "queue": g.queue,
     })
 }
 
@@ -3424,33 +2727,6 @@ mod tests {
     }
 
     #[test]
-    fn adaptive_push_api_candidates_and_synthetic_position_guard() {
-        // 非 Music API 型号只用 url；Music API 型号未学习默认 music → music_type → url；学习后记忆优先且不重复
-        assert_eq!(push_api_candidates("LX01", None), vec!["url"]);
-        assert_eq!(push_api_candidates("LX06", None), vec!["music", "music_type", "url"]);
-        assert_eq!(push_api_candidates("L17A", Some("music_type")), vec!["music_type", "music", "url"]);
-        assert_eq!(push_api_candidates("L17A", Some("url")), vec!["url", "music", "music_type"]);
-        assert_eq!(push_api_candidates("L17A", Some("bogus")), vec!["music", "music_type", "url"]);
-
-        // 歌曲详情判定：匿名循环态只有 status/volume/loop_type 不算有详情
-        assert!(!info_has_song_detail(&json!({ "status": 1, "volume": 7, "loop_type": 1 })));
-        assert!(!info_has_song_detail(&json!({ "status": 1, "play_song_detail": {} })));
-        assert!(info_has_song_detail(&json!({ "status": 1, "play_song_detail": { "audio_id": "1732418460076477549", "position": 299, "duration": 262240 } })));
-        assert_eq!(value_i64(&json!("1234")), 1234);
-        assert_eq!(value_i64(&json!(1234)), 1234);
-
-        // 音箱未回报原始位置（raw_pos_ms == 0）：即使归一化按 offset_ms 填了 position_ms，也不允许回写 last_cast
-        let synth = CastStatusInfo { status: 1, playing: true, is_ours: true, position_ms: 45_225, duration_ms: 586_640, volume: 16, audio_id: String::new() };
-        assert!(!should_sync_last_cast_progress(0, &synth, true));
-        // 未取流 / 非我们的流 / 位置 0 同样不回写
-        assert!(!should_sync_last_cast_progress(46_000, &synth, false));
-        let other = CastStatusInfo { is_ours: false, ..synth.clone() };
-        assert!(!should_sync_last_cast_progress(46_000, &other, true));
-        // 音箱确实回报了位置：正常回写
-        assert!(should_sync_last_cast_progress(46_000, &synth, true));
-    }
-
-    #[test]
     fn qr_helpers() {
         assert!(qr_magic_ok(b"\x89PNG\r\n\x1a\n\0\0"));
         assert!(qr_magic_ok(&[0xFF, 0xD8, 0xFF, 0xE0, 0]));
@@ -3495,122 +2771,5 @@ mod tests {
         assert_eq!(plan_playback("M4A", "alac", d, None, true).target, "mp3");
         assert_eq!(mask_account("13800138000"), "138****00");
         assert_eq!(mask_account(""), "");
-    }
-
-    #[test]
-    fn queue_next_index_modes() {
-        assert_eq!(queue_next_index(0, 0, "list"), None);
-        assert_eq!(queue_next_index(3, 2, "list"), Some(0));
-        assert_eq!(queue_next_index(3, 1, "list"), Some(2));
-        assert_eq!(queue_next_index(3, 1, "one"), Some(1));
-        assert_eq!(queue_next_index(1, 0, "list"), Some(0));
-        assert_eq!(queue_next_index(1, 0, "one"), Some(0));
-        assert_eq!(queue_next_index(1, 0, "shuffle"), Some(0));
-        for _ in 0..100 {
-            let i = queue_next_index(5, 2, "shuffle").unwrap();
-            assert!((0..5).contains(&i) && i != 2);
-        }
-        assert_eq!(normalize_queue_mode("RepeatOne"), "one");
-        assert_eq!(normalize_queue_mode("Shuffle"), "shuffle");
-        assert_eq!(normalize_queue_mode("unknown"), "list");
-    }
-
-    #[test]
-    fn queue_clock_freeze_resume_and_end() {
-        let dur = 20_000;
-        let st = |status: i64, playing: bool, ours: bool, pos: i64| CastStatusInfo {
-            status,
-            playing,
-            is_ours: ours,
-            position_ms: pos,
-            duration_ms: dur,
-            volume: 20,
-            audio_id: String::new(),
-        };
-        let mut cs = QueueClock::default();
-        reset_queue_clock(&mut cs, "t1", 0, dur, 0, 1000);
-        // 1) 未起播（position=0）：经过 10 秒时钟也不走，不判播完
-        assert_eq!(queue_clock_step(&mut cs, &st(0, false, false, 0), dur, 11_000), QueueClockStep::Continue);
-        assert_eq!(cs.pos_base, 0);
-        // 2) 起播在 10s：首次锚定，pos_base = 10000
-        assert_eq!(queue_clock_step(&mut cs, &st(1, true, true, 10_000), dur, 12_000), QueueClockStep::Continue);
-        assert_eq!(cs.pos_base, 10_000);
-        assert!(cs.anchored && cs.playing);
-        // 3) 位置前进一步：对齐 12s
-        assert_eq!(queue_clock_step(&mut cs, &st(1, true, true, 12_000), dur, 14_000), QueueClockStep::Continue);
-        assert_eq!(cs.pos_base, 12_000);
-        // 4) 位置卡在 12s 不动：满 4s 判冻结后时钟直接对齐回实测位置 12s（不空走累加）
-        assert_eq!(queue_clock_step(&mut cs, &st(1, true, true, 12_000), dur, 17_000), QueueClockStep::Continue);
-        assert_eq!(queue_clock_step(&mut cs, &st(1, true, true, 12_000), dur, 18_100), QueueClockStep::Continue);
-        assert!(cs.frozen && !cs.playing);
-        assert_eq!(cs.pos_base, 12_000);
-        // 5) 语音打断 / 冻结持续 30 秒：只停在 12s，绝不切歌
-        assert_eq!(queue_clock_step(&mut cs, &st(1, true, true, 12_000), dur, 48_100), QueueClockStep::Continue);
-        assert_eq!(cs.pos_base, 12_000);
-        // 6) 恢复播放（位置从 12s 前进到 12.5s）：从当前位置续走，不补算冻结时长
-        assert_eq!(queue_clock_step(&mut cs, &st(1, true, true, 12_500), dur, 49_000), QueueClockStep::Continue);
-        assert_eq!(cs.pos_base, 12_500);
-        assert!(cs.playing);
-        // 7) 中途突然停止（远未到曲尾）：判为暂停，不切歌
-        assert_eq!(queue_clock_step(&mut cs, &st(0, false, false, 0), dur, 50_000), QueueClockStep::Continue);
-        assert!(!cs.playing);
-        // 8) 显式暂停（status=2）：继续观察
-        assert_eq!(queue_clock_step(&mut cs, &st(2, false, true, 12_800), dur, 51_000), QueueClockStep::Continue);
-        assert_eq!(cs.pos_base, 12_800);
-        // 9) 音箱开始播别人的内容：上报被占用
-        assert_eq!(queue_clock_step(&mut cs, &st(1, true, false, 3000), dur, 52_000), QueueClockStep::OccupiedByOther);
-        // 10) 恢复播放第一拍：位置夹到曲长不判播完；下一拍实测位置越过曲尾 + 1.5s（播放中不夹取）判自然播完
-        assert_eq!(queue_clock_step(&mut cs, &st(1, true, true, 21_600), dur, 53_000), QueueClockStep::Continue);
-        assert_eq!(queue_clock_step(&mut cs, &st(1, true, true, 21_700), dur, 54_000), QueueClockStep::Ended);
-    }
-
-    #[test]
-    fn queue_clock_freezes_even_if_stuck_from_first_sample() {
-        let dur = 5042;
-        let st = |status: i64, pos: i64| CastStatusInfo {
-            status, playing: status == 1, is_ours: status == 1, position_ms: pos, duration_ms: dur, volume: 20, audio_id: String::new(),
-        };
-        let mut cs = QueueClock::default();
-        reset_queue_clock(&mut cs, "tX", 0, dur, 0, 1000);
-        // 第一拍采样到位置就在 2000，随后一直卡在 2000：4 秒后即判冻结，时钟停在 2000 不空走
-        assert_eq!(queue_clock_step(&mut cs, &st(1, 2000), dur, 2000), QueueClockStep::Continue);
-        assert_eq!(queue_clock_step(&mut cs, &st(1, 2000), dur, 5000), QueueClockStep::Continue);
-        assert_eq!(queue_clock_step(&mut cs, &st(1, 2000), dur, 6200), QueueClockStep::Continue);
-        assert!(cs.frozen && !cs.playing);
-        assert_eq!(cs.pos_base, 2000);
-        assert_eq!(queue_clock_step(&mut cs, &st(1, 2000), dur, 20000), QueueClockStep::Continue);
-        assert_eq!(cs.pos_base, 2000);
-    }
-
-    #[test]
-    fn queue_clock_never_false_ends_when_position_stalls_near_end() {
-        let dur = 5042;
-        let st = |pos: i64| CastStatusInfo {
-            status: 1, playing: true, is_ours: true, position_ms: pos, duration_ms: dur, volume: 20, audio_id: String::new(),
-        };
-        let mut cs = QueueClock::default();
-        reset_queue_clock(&mut cs, "tN", 0, dur, 0, 1000);
-        // 先正常推进到 4600ms（距 dur+1.5s 仅差 1.94s）
-        assert_eq!(queue_clock_step(&mut cs, &st(1000), dur, 2000), QueueClockStep::Continue);
-        assert_eq!(queue_clock_step(&mut cs, &st(4600), dur, 5600), QueueClockStep::Continue);
-        // 语音打断/假暂停卡在 4600ms：4s 冻结判定生效前的每一拍都不能因墙上时钟多走而误切歌
-        for sec in 7..=12 {
-            assert_eq!(queue_clock_step(&mut cs, &st(4600), dur, sec * 1000), QueueClockStep::Continue, "stalled at {sec}s must not end");
-        }
-        assert!(cs.frozen);
-        assert_eq!(cs.pos_base, 4600);
-    }
-
-    #[test]
-    fn queue_clock_stop_near_end_counts_ended() {
-        let dur = 30_000;
-        let mut cs = QueueClock::default();
-        reset_queue_clock(&mut cs, "t9", 29_200, dur, 0, 1000);
-        let near_end_play = CastStatusInfo { status: 1, playing: true, is_ours: true, position_ms: 29_200, duration_ms: dur, volume: 10, audio_id: String::new() };
-        assert_eq!(queue_clock_step(&mut cs, &near_end_play, dur, 2000), QueueClockStep::Continue);
-        // 播放态走到接近曲尾（>= dur - 1500）后音箱回报停止 → 自然播完
-        cs.pos_base = dur - 1000;
-        let stopped = CastStatusInfo { status: 0, playing: false, is_ours: false, position_ms: dur - 500, duration_ms: dur, volume: 10, audio_id: String::new() };
-        assert_eq!(queue_clock_step(&mut cs, &stopped, dur, 3000), QueueClockStep::Ended);
     }
 }

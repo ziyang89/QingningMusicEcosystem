@@ -144,7 +144,7 @@
 | 端 | 当前版本 | 附件 | 说明 |
 | --- | --- | --- | --- |
 | Windows 桌面端 | **1.0.9** | `QingNingMusic-Windows-1.0.9-x64.msi` | Windows 10/11 x64，需 WebView2 运行时（Win11 自带）；4.92 MiB |
-| 飞牛 NAS 服务端 | **1.0.14** | `QingNingMusic_1.0.14_x86.fpk`（x86）/ `QingNingMusic_<版本>_arm.fpk`（ARM64） | fnOS 应用包（应用中心显示名「青柠音乐」，卸载可选保留 / 删除数据），**x86 与 ARM64（aarch64，RK3588 等）两个包**，按 NAS 架构选择，安装后浏览器访问 `http://NAS地址:58300`；x86 包 7.1 MiB |
+| 飞牛 NAS 服务端 | **1.0.14** | `QingNingMusic_1.0.14_x86.fpk`（x86）/ `QingNingMusic_1.0.14_arm.fpk`（ARM64） | fnOS 应用包（应用中心显示名「青柠音乐」，卸载可选保留 / 删除数据），**x86 与 ARM64（aarch64，RK3588 等）两个包**，按 NAS 架构选择，安装后浏览器访问 `http://NAS地址:58300`；x86 包 7.1 MiB / ARM64 包 6.8 MiB |
 | Docker 镜像（服务端） | **1.0.14** | `ghcr.io/ziyang89/qingning-music:latest`（`docker pull`） | 任意支持 Docker 的 NAS / Linux（linux/amd64 / linux/arm64），内置 ffmpeg；不想用飞牛应用包或需要容器时使用；见「Docker 部署」 |
 | Android 手机端 | **2.1.1** | `QingNingMusic-Phone-2.1.1-release.apk` | Android 8+；16.8 MiB |
 | Android 平板端 | **2.1.1** | `QingNingMusic-HD-2.1.1-release.apk` | 横屏平板 / 模拟器；15.4 MiB |
@@ -153,7 +153,7 @@
 | Android 车机端 | **2.0.5** | `QingNingMusic-Car-2.0.5-release.apk` | 车载 Android；15.3 MiB |
 | 版本清单 | — | `versions.json` | 客户端应用内更新检查数据源（各通道 `versionCode / versionName / asset / sha256 / size`，windows 另含 `versionCode` = major×10000+minor×100+patch；含 `server` 条目 `versionName / asset / size`） |
 
-> **飞牛 fpk 分 x86 与 ARM64 两个包**：`QingNingMusic_<版本>_x86.fpk`（Intel / AMD 机型）与 `QingNingMusic_<版本>_arm.fpk`（RK3588 / RK3568 等 aarch64 机型），两个包功能一致、`manifest` 的 `platform` 分别为 `x86` / `arm`，按 NAS 架构选择安装（装错架构应用中心会拒装）。ARM 包尚未在 ARM 真机上验证；ARM 机型也可以改用 Docker 镜像 `ghcr.io/ziyang89/qingning-music`（含 linux/arm64）。
+> **飞牛 fpk 分 x86 与 ARM64 两个包**：`QingNingMusic_<版本>_x86.fpk`（Intel / AMD 机型）与 `QingNingMusic_<版本>_arm.fpk`（RK3588 / RK3568 等 aarch64 机型，当前为 `QingNingMusic_1.0.14_arm.fpk`），两个包功能一致、`manifest` 的 `platform` 分别为 `x86` / `arm`，按 NAS 架构选择安装（装错架构应用中心会拒装）。ARM 包尚未在 ARM 真机上验证；ARM 机型也可以改用 Docker 镜像 `ghcr.io/ziyang89/qingning-music`（含 linux/arm64）。
 
 ### Windows 安装步骤
 
@@ -167,7 +167,7 @@
 
 ### 飞牛 NAS 服务端安装步骤
 
-1. 在飞牛 fnOS 应用中心选择「手动安装」，上传 `QingNingMusic_1.0.14_x86.fpk`（x86 机型）或 `QingNingMusic_<版本>_arm.fpk`（ARM64 机型）并安装（应用中心显示名「青柠音乐」）。
+1. 在飞牛 fnOS 应用中心选择「手动安装」，上传 `QingNingMusic_1.0.14_x86.fpk`（x86 机型）或 `QingNingMusic_1.0.14_arm.fpk`（ARM64 机型）并安装（应用中心显示名「青柠音乐」）。
 2. 安装完成后打开应用入口（或直接访问 `http://<NAS地址>:58300`）。
 3. 首次打开会进入**首次使用引导**：① 设置管理员账号与密码（首次安装不再内置默认密码，这个账号用于登录网页与各端客户端）；② 绑定小爱音箱（可选，可点「跳过，稍后设置」，之后在「设置 → 小爱音箱」里随时配置）。升级的老安装已有账号，不会出现引导。
 4. 在 Web 端「设置 → 曲库」添加音乐目录并扫描；如需外网访问可上传 HTTPS 证书；小爱音箱在「设置 → 小爱音箱」绑定小米账号并选择设备。

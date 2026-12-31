@@ -9,7 +9,7 @@
 | 项 | 值 |
 | --- | --- |
 | appname | `com.qingning.music` |
-| 版本 | `1.0.8`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
+| 版本 | `1.0.14`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
 | 平台 | `x86` / `arm`（两个包分别提供：`QingNingMusic_<版本>_x86.fpk` 内置 `x86_64-unknown-linux-musl` 静态二进制，`QingNingMusic_<版本>_arm.fpk` 内置 `aarch64-unknown-linux-musl` 静态二进制，均不依赖系统 glibc；`manifest` 的 `platform` 必须与二进制架构一致，否则应用中心拒装） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |

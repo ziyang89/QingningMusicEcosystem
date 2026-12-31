@@ -7,13 +7,13 @@
 
 | 端 | 说明 | 当前版本 |
 | --- | --- | --- |
-| 飞牛 NAS 服务端（内置 Web 端） | 曲库扫描、播放流、歌词 / 封面补全、账号、扫码登录、小爱流转、首次安装引导；Web 端支持 PWA「添加到主屏幕」；浏览器访问 `http://<NAS地址>:58300`（fpk 仅 x86） | 1.0.6 |
-| Docker 镜像（服务端） | 任意支持 Docker 的 NAS / Linux（linux/amd64 / linux/arm64，**ARM 架构 NAS 用这个**），内置 ffmpeg；`ghcr.io/ziyang89/qingning-music`，数据卷 `/data`，见 README「Docker 部署」 | 1.0.6 |
-| Windows 桌面端 | Rust 核心 + Tauri 2（WebView2），MSI 安装包 | 1.0.2 |
-| Android 手机端 | 竖屏，黑胶播放页、定时关闭、歌单、扫一扫授权、应用内更新 | 2.0.5 |
-| Android 平板端 | 横屏双栏（左栏常驻正在播放与歌词），歌单管理、定时关闭、小爱流转、扫码登录 | 2.0.5 |
+| 飞牛 NAS 服务端（内置 Web 端） | 曲库扫描、播放流、歌词 / 封面补全、账号、扫码登录、小爱流转、首次安装引导；Web 端支持 PWA「添加到主屏幕」；浏览器访问 `http://<NAS地址>:58300`（fpk 分 x86 与 ARM64 两个包） | 1.0.14 |
+| Docker 镜像（服务端） | 任意支持 Docker 的 NAS / Linux（linux/amd64 / linux/arm64），内置 ffmpeg；不想用飞牛应用包或需要容器时使用；`ghcr.io/ziyang89/qingning-music`，数据卷 `/data`，见 README「Docker 部署」 | 1.0.14 |
+| Windows 桌面端 | Rust 核心 + Tauri 2（WebView2），MSI 安装包 | 1.0.9 |
+| Android 手机端 | 竖屏，黑胶播放页、定时关闭、歌单、扫一扫授权、应用内更新 | 2.1.1 |
+| Android 平板端 | 横屏双栏（左栏常驻正在播放与歌词），歌单管理、定时关闭、小爱流转、扫码登录 | 2.1.1 |
 | Android TV 端 | 遥控器焦点导航，播放页即歌词页，服务端统一扫码登录 | 2.0.5 |
-| Android TV 兼容版 | 面向 Android 5/6 老电视（独立包名 `com.qingning.tvmusic.legacy`） | 2.0.5 |
+| Android TV 兼容版 | 面向 Android 5/6 老电视（独立包名 `com.qingning.tvmusic.legacy`） | 2.0.6 |
 | Android 车机端 | 横屏双栏、驾驶模式、方向盘媒体键 | 2.0.5 |
 
 各端功能差异见下方「功能对照表」。
@@ -32,7 +32,7 @@
 
 > 不用飞牛应用包也可以：用 Docker 跑官方镜像 `ghcr.io/ziyang89/qingning-music:latest`（仓库根目录 `docker compose up -d`，或 `docker run` 把数据目录挂到 `/data`、音乐目录只读挂到 `/music` 并设 `QN_MUSIC_DIRS=/music`）。之后的步骤完全相同——首次打开 `http://<NAS地址>:58300` 同样进入两步引导。详见 README「Docker 部署」。
 >
-> **ARM 架构 NAS（如 RK3588 等 arm64 机型）请用 Docker 镜像**：飞牛 fpk 仅提供 x86 版本，arm64 fpk 暂不提供。
+> **ARM 架构 NAS（如 RK3588 / RK3568 等 aarch64 机型）**：飞牛应用包已提供 ARM64 版本 `QingNingMusic_<版本>_arm.fpk`（`platform = arm`，尚未在 ARM 真机上验证，详见 README「飞牛 NAS 服务端」说明），也可继续使用 Docker 镜像 `ghcr.io/ziyang89/qingning-music`（含 linux/arm64）。
 
 ## 3. 各端连接与登录
 
@@ -57,7 +57,7 @@
 | --- | --- |
 | Windows | 下载 `QingNingMusic-Windows-<版本>-x64.msi`，双击按**中文安装向导**安装（默认目录 `C:\Program Files\青柠音乐`，可执行文件 `QingNingMusic.exe`，应用名 / 开始菜单 / 桌面快捷方式均为「青柠音乐」；固定 UpgradeCode，覆盖安装保留数据与设置） |
 | Android 各端 | 下载对应 APK，允许「安装未知来源应用」后安装；签名一致可覆盖升级 |
-| 飞牛服务端 | 应用中心手动安装 fpk（仅 x86 机型；ARM 机型请用 Docker 镜像）；升级 fpk 保留数据目录 |
+| 飞牛服务端 | 应用中心手动安装对应架构的 fpk（x86 机型选 `QingNingMusic_<版本>_x86.fpk`，ARM64 机型选 `QingNingMusic_<版本>_arm.fpk`，装错架构会被拒装）；升级 fpk 保留数据目录 |
 | Docker 服务端 | `docker pull ghcr.io/ziyang89/qingning-music:latest` 后 `docker compose up -d`（或 `docker run`）；升级镜像保留 `/data` 数据卷 |
 
 ### 4.2 应用内更新（统一机制）

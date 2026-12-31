@@ -133,7 +133,7 @@
 - **网络与 HTTPS**：58300 同端口自动识别 HTTP/HTTPS（设置页上传证书热生效）；UDP 58309 局域网发现；`/api/v1/network` 返回 LAN + 公网端点；公网地址由已登录请求自动学习；`/api/*` CORS。
 - **内置 Web 端**：三栏布局、首页、全部歌曲 / 专辑 / 艺术家 / 歌单 / 收藏 / 最近播放 / 搜索、全屏播放页（歌词 / 队列 / 信息）、流转弹层、设置页（账号 / 播放 / 曲库 / 补全 / 小爱 / HTTPS / **客户端下载**：6 个客户端磁贴 + 飞牛服务端 fpk + 备用下载（百度网盘）+ 全部版本链接，数据来自 `GET /api/v1/client/downloads`，始终指向最新 Release；账号管理每账号带「流转到小爱」开关（1.0.7）；**关于** 含项目介绍链接 `ziyang89.github.io/QingningMusicEcosystem`）。
 - **Web 端支持 PWA（1.0.3 起）**：提供 `manifest.webmanifest`、Service Worker 与图标，浏览器可「安装应用 / 添加到主屏幕」，以独立窗口全屏运行（纯血鸿蒙、iOS、安卓浏览器通用；已接 Media Session 锁屏 / 通知栏媒体控制）。需要 HTTPS 或 localhost（安全上下文）才能安装与离线打开外壳；纯 HTTP 局域网访问时按普通网页使用。
-- **部署方式**：飞牛 fnOS 应用包（`QingNingMusic_<版本>_x86.fpk`）或 Docker 镜像（`ghcr.io/ziyang89/qingning-music`，amd64 / arm64，内置 ffmpeg，见「Docker 部署」）。
+- **部署方式**：飞牛 fnOS 应用包（`QingNingMusic_<版本>_x86.fpk` / `QingNingMusic_<版本>_arm.fpk`，x86 与 ARM64 分别打包）或 Docker 镜像（`ghcr.io/ziyang89/qingning-music`，amd64 / arm64，内置 ffmpeg，见「Docker 部署」）。
 
 ---
 
@@ -144,8 +144,8 @@
 | 端 | 当前版本 | 附件 | 说明 |
 | --- | --- | --- | --- |
 | Windows 桌面端 | **1.0.9** | `QingNingMusic-Windows-1.0.9-x64.msi` | Windows 10/11 x64，需 WebView2 运行时（Win11 自带）；4.92 MiB |
-| 飞牛 NAS 服务端 | **1.0.14** | `QingNingMusic_1.0.14_x86.fpk` | fnOS 应用包（应用中心显示名「青柠音乐」，卸载可选保留 / 删除数据），**仅 x86 架构**，安装后浏览器访问 `http://NAS地址:58300`；7.1 MiB |
-| Docker 镜像（服务端） | **1.0.14** | `ghcr.io/ziyang89/qingning-music:latest`（`docker pull`） | 任意支持 Docker 的 NAS / Linux（linux/amd64 / linux/arm64），内置 ffmpeg；**ARM 架构 NAS 请用此镜像**；见「Docker 部署」 |
+| 飞牛 NAS 服务端 | **1.0.14** | `QingNingMusic_1.0.14_x86.fpk`（x86）/ `QingNingMusic_<版本>_arm.fpk`（ARM64） | fnOS 应用包（应用中心显示名「青柠音乐」，卸载可选保留 / 删除数据），**x86 与 ARM64（aarch64，RK3588 等）两个包**，按 NAS 架构选择，安装后浏览器访问 `http://NAS地址:58300`；x86 包 7.1 MiB |
+| Docker 镜像（服务端） | **1.0.14** | `ghcr.io/ziyang89/qingning-music:latest`（`docker pull`） | 任意支持 Docker 的 NAS / Linux（linux/amd64 / linux/arm64），内置 ffmpeg；不想用飞牛应用包或需要容器时使用；见「Docker 部署」 |
 | Android 手机端 | **2.1.1** | `QingNingMusic-Phone-2.1.1-release.apk` | Android 8+；16.8 MiB |
 | Android 平板端 | **2.1.1** | `QingNingMusic-HD-2.1.1-release.apk` | 横屏平板 / 模拟器；15.4 MiB |
 | Android TV 端 | **2.0.5** | `QingNingMusic-TV-2.0.5-release.apk` | Android TV / 电视盒子；15.7 MiB |
@@ -153,7 +153,7 @@
 | Android 车机端 | **2.0.5** | `QingNingMusic-Car-2.0.5-release.apk` | 车载 Android；15.3 MiB |
 | 版本清单 | — | `versions.json` | 客户端应用内更新检查数据源（各通道 `versionCode / versionName / asset / sha256 / size`，windows 另含 `versionCode` = major×10000+minor×100+patch；含 `server` 条目 `versionName / asset / size`） |
 
-> **飞牛 fpk 仅提供 x86 版本**；ARM 架构的 NAS（如 RK3588 等 arm64 机型）请使用 Docker 镜像 `ghcr.io/ziyang89/qingning-music`（含 linux/arm64；arm64 fpk 暂不提供，也未在 ARM 真机上验证）。
+> **飞牛 fpk 分 x86 与 ARM64 两个包**：`QingNingMusic_<版本>_x86.fpk`（Intel / AMD 机型）与 `QingNingMusic_<版本>_arm.fpk`（RK3588 / RK3568 等 aarch64 机型），两个包功能一致、`manifest` 的 `platform` 分别为 `x86` / `arm`，按 NAS 架构选择安装（装错架构应用中心会拒装）。ARM 包尚未在 ARM 真机上验证；ARM 机型也可以改用 Docker 镜像 `ghcr.io/ziyang89/qingning-music`（含 linux/arm64）。
 
 ### Windows 安装步骤
 
@@ -167,7 +167,7 @@
 
 ### 飞牛 NAS 服务端安装步骤
 
-1. 在飞牛 fnOS 应用中心选择「手动安装」，上传 `QingNingMusic_1.0.14_x86.fpk`（x86 机型）并安装（应用中心显示名「青柠音乐」）。ARM 机型请改用 Docker 镜像，见下方「Docker 部署」。
+1. 在飞牛 fnOS 应用中心选择「手动安装」，上传 `QingNingMusic_1.0.14_x86.fpk`（x86 机型）或 `QingNingMusic_<版本>_arm.fpk`（ARM64 机型）并安装（应用中心显示名「青柠音乐」）。
 2. 安装完成后打开应用入口（或直接访问 `http://<NAS地址>:58300`）。
 3. 首次打开会进入**首次使用引导**：① 设置管理员账号与密码（首次安装不再内置默认密码，这个账号用于登录网页与各端客户端）；② 绑定小爱音箱（可选，可点「跳过，稍后设置」，之后在「设置 → 小爱音箱」里随时配置）。升级的老安装已有账号，不会出现引导。
 4. 在 Web 端「设置 → 曲库」添加音乐目录并扫描；如需外网访问可上传 HTTPS 证书；小爱音箱在「设置 → 小爱音箱」绑定小米账号并选择设备。
@@ -176,7 +176,7 @@
 
 ### Docker 部署（群晖 / 飞牛 / Unraid / 任意 Linux）
 
-不想用飞牛应用包、或 NAS 是 ARM 架构（fpk 仅 x86）时，用官方 Docker 镜像 `ghcr.io/ziyang89/qingning-music:latest`（linux/amd64 + linux/arm64，内置 ffmpeg）：
+不想用飞牛应用包、或 NAS 架构不在 fpk 支持范围时，用官方 Docker 镜像 `ghcr.io/ziyang89/qingning-music:latest`（linux/amd64 + linux/arm64，内置 ffmpeg）：
 
 ```bash
 # 方式一：docker compose（仓库根目录有 docker-compose.yml，先改里面的音乐目录）
@@ -210,7 +210,7 @@ docker run -d --name qingning-music --restart unless-stopped \
 
 - 服务端：`GET /api/v1/client/version?platform=windows|phone|pad|car|tv&channel=release`（`tv` + `channel=legacy` 为 TV 兼容版，响应会回显规范化后的 platform / channel；优先读服务端数据目录 `clients.json`，改完即时生效，兼容旧键 `hd` / `tvLegacy`；文件缺失或没有对应平台时自动从 GitHub Release `versions.json` 推导条目 —— 见 [`docs/API.md`](docs/API.md)，可用 `QN_VERSIONS_FALLBACK=off` 关闭兜底）。响应含 `version / versionCode / url / asset / notes / mandatory / sha256 / source`。
 - 客户端更新（服务端优先，GitHub 兜底）：Windows 端先问服务端（拿到版本、下载地址与 SHA-256 校验），服务端不可用再读 GitHub `versions.json`；Android 五端（手机 / 平板 / TV / TV 兼容版 / 车机）先问当前已连接服务端的 `/api/v1/client/version`，失败再并发竞速 GitHub 直连与 gh-proxy 镜像读取 [`versions.json`](../../releases/latest/download/versions.json)（`versionCode` / `versionName` / `asset` / `sha256`）；下载优先用服务端 / `versions.json` 返回的地址，提供 `sha256` 时校验安装包，再由系统安装器校验签名。
-- Release 附件命名：`QingNingMusic-Windows-<ver>-x64.msi`、`QingNingMusic-Phone-<ver>-release.apk`、`QingNingMusic-TV-<ver>-release.apk`、`QingNingMusic-TV-<ver>-legacy-release.apk`、`QingNingMusic-HD-<ver>-release.apk`、`QingNingMusic-Car-<ver>-release.apk`、`QingNingMusic_<ver>_x86.fpk`、`versions.json`。
+- Release 附件命名：`QingNingMusic-Windows-<ver>-x64.msi`、`QingNingMusic-Phone-<ver>-release.apk`、`QingNingMusic-TV-<ver>-release.apk`、`QingNingMusic-TV-<ver>-legacy-release.apk`、`QingNingMusic-HD-<ver>-release.apk`、`QingNingMusic-Car-<ver>-release.apk`、`QingNingMusic_<ver>_x86.fpk`、`QingNingMusic_<ver>_arm.fpk`、`versions.json`。
 - Windows 端自动更新流程：检查版本（服务端 → GitHub）→ 流式下载并显示进度 → SHA-256 校验 → `msiexec /passive` 安装 → 当前进程退出，安装完成后自动启动新版本。
 
 ---
@@ -277,7 +277,7 @@ python scripts/external_access_test.py --bin server/target/release/qingning-musi
 
 GitHub Actions：
 - `ci.yml`：`main` 推送 / PR / 手动触发 —— 服务端测试与回归、`qn-client` JVM 单测、Windows 客户端测试（不再由 tag 触发；`main` 与 tag 同时推送时只有 main 的 CI 跑一次，tag 的飞牛打包在 `fnos.yml`）。
-- `fnos.yml`：`server-v*` tag / 手动触发时打包飞牛 fpk（x86_64 musl，未签名）。
+- `fnos.yml`：`server-v*` tag / 手动触发时打包飞牛 fpk（x86_64 与 aarch64 musl 两个包，未签名）。
 - `docker.yml`：`main` 改动 `server/`、`web/`、`Dockerfile`、`docker-compose.yml` 等时，构建并推送双架构镜像 `ghcr.io/ziyang89/qingning-music`（`latest` + 服务端版本号），并在 runner 上跑容器冒烟测试（不再由 release tag 重复触发）。
 - `pages.yml`：推送 `promo/` 时自动部署产品介绍页（GitHub Pages）。
 

@@ -19,6 +19,7 @@ Thumbs.db
 
 # 飞牛打包产物
 /dist/
+/fnos/.build/
 /fnos/qingningmusic/app/bin/*
 !/fnos/qingningmusic/app/bin/.gitkeep
 /devdata_smoke/

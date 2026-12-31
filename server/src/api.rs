@@ -242,6 +242,17 @@ async fn client_downloads(State(st): State<AppState>) -> AppResult<Response> {
             }
         }
     }
+    // 飞牛 ARM64 包不挂 x86 的 fpk 下载链接（x86 包同样不挂 ARM 链接）：只有 x86_64 构建给出该链接
+    if !cfg!(target_arch = "x86_64") {
+        server = json!({
+            "name": "飞牛 NAS 服务端",
+            "hint": "fpk",
+            "version": "",
+            "size": 0,
+            "url": "",
+            "asset": "",
+        });
+    }
     Ok(no_store(
         ok(json!({
             "releaseUrl": "https://github.com/ziyang89/QingningMusicEcosystem/releases/latest",

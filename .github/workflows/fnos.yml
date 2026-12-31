@@ -2,6 +2,8 @@ name: 飞牛包构建
 
 # 仅在服务端发布标签（server-v*）或手动触发时打包 fpk；常规 CI 由 ci.yml 在 main / PR 上运行，
 # 避免 main 与 tag 同时推送时重复跑整套测试与构建。
+# 同时构建 x86_64 与 aarch64（ARM64）两个包：manifest 的 platform 必须与二进制架构一致（x86 / arm），
+# 否则应用中心拒装；两份包除二进制与 platform 外完全相同（cmd 脚本 / config / ui / wizard 一致）。
 on:
   push:
     tags: ["server-v*"]
@@ -12,15 +14,23 @@ permissions:
 
 jobs:
   fnos:
-    name: 飞牛包构建（x86_64 musl，未签名）
+    name: 飞牛包构建（${{ matrix.arch }} musl，未签名）
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            target: x86_64-unknown-linux-musl
+          - arch: arm
+            target: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.89.0"
-          targets: x86_64-unknown-linux-musl
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -35,26 +45,28 @@ jobs:
           pip install --no-cache-dir cargo-zigbuild
           zig version
 
-      - name: 交叉编译 x86_64-unknown-linux-musl
+      - name: 交叉编译 ${{ matrix.target }}
         working-directory: server
-        run: cargo zigbuild --release --locked --target x86_64-unknown-linux-musl
+        run: cargo zigbuild --release --locked --target ${{ matrix.target }}
 
       - name: 放入包目录并打包 .fpk（--nosign）
         run: |
           set -euo pipefail
           PKG=fnos/qingningmusic
-          cp server/target/x86_64-unknown-linux-musl/release/qingning-music "$PKG/app/bin/qingning-music"
+          cp "server/target/${{ matrix.target }}/release/qingning-music" "$PKG/app/bin/qingning-music"
+          sed -i -E "s/^platform[[:space:]]*=.*/platform              = ${{ matrix.arch }}/" "$PKG/manifest"
+          grep -qE "^platform[[:space:]]*=[[:space:]]*${{ matrix.arch }}[[:space:]]*$" "$PKG/manifest"
           chmod +x "$PKG/app/bin/qingning-music" "$PKG/cmd/"* 2>/dev/null || true
           curl -fsSL -o /tmp/fnpack https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64
           chmod +x /tmp/fnpack
           VERSION="$(grep -E '^version' "$PKG/manifest" | head -n 1 | awk '{print $3}')"
           ( cd fnos && /tmp/fnpack build --nosign -d qingningmusic )
           mkdir -p dist
-          mv "fnos/com.qingning.music.fpk" "dist/com.qingning.music_${VERSION}_x86.fpk"
+          mv "fnos/com.qingning.music.fpk" "dist/com.qingning.music_${VERSION}_${{ matrix.arch }}.fpk"
           ls -la dist/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: fnos-fpk-unsigned
+          name: fnos-fpk-unsigned-${{ matrix.arch }}
           path: dist/*.fpk
           if-no-files-found: error

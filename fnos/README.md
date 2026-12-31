@@ -10,7 +10,7 @@
 | --- | --- |
 | appname | `com.qingning.music` |
 | 版本 | `1.0.8`（与 `fnos/qingningmusic/manifest`、`server/Cargo.toml` 同步） |
-| 平台 | `x86`（x86_64；内置 `x86_64-unknown-linux-musl` 静态二进制，不依赖系统 glibc） |
+| 平台 | `x86` / `arm`（两个包分别提供：`QingNingMusic_<版本>_x86.fpk` 内置 `x86_64-unknown-linux-musl` 静态二进制，`QingNingMusic_<版本>_arm.fpk` 内置 `aarch64-unknown-linux-musl` 静态二进制，均不依赖系统 glibc；`manifest` 的 `platform` 必须与二进制架构一致，否则应用中心拒装） |
 | 服务端口 | `58300`（`checkport=true`，启动前检查占用） |
 | 运行身份 | `run-as: package`，专用用户/组 `qingningmusic`（不随包名改，保持 Linux 用户名合法并沿用旧数据权限） |
 | 桌面入口 | `app/ui/config`：`type: "url"` + `protocol: "http"` + `port: "58300"` + `url: "/"` —— 按官方文档「`url`：在浏览器标签页或外部 Web 视图中打开」，点桌面图标会在**新标签页**直接打开 `http://<NAS IP>:58300/`（不用 `iframe`：fnOS 桌面多为 HTTPS，内嵌 http 端口会被浏览器拦或走网关前缀导致资源 404）；`allUsers: true`（应用自带登录） |
@@ -52,16 +52,22 @@ fnos/qingningmusic/
 
 ## 构建
 
-在 Windows Git Bash 下（依赖 `orange-music/.toolchain/zig-x86_64-windows-0.14.1`、`orange-music/.toolchain/fnpack.exe`、rustup 1.89.0 工具链已带 `x86_64-unknown-linux-musl` 标准库）：
+在 Windows Git Bash 下（依赖 `orange-music/.toolchain/zig-x86_64-windows-0.14.1`、`orange-music/.toolchain/fnpack.exe`、rustup 1.89.0 工具链已带 `x86_64-unknown-linux-musl` 与 `aarch64-unknown-linux-musl` 标准库）：
 
 ```bash
-bash orange-music/scripts/build-fnos.sh              # 交叉编译 + 图标 + 打包
+bash orange-music/scripts/build-fnos.sh              # 交叉编译 + 图标 + 打包（默认 x86）
+bash orange-music/scripts/build-fnos.sh --arch arm   # ARM64（aarch64）包
+bash orange-music/scripts/build-fnos.sh --arch all   # 依次打 x86 + arm 两个包
 bash orange-music/scripts/build-fnos.sh --skip-build # 跳过编译，只重新打包
-# 产物：orange-music/dist/QingNingMusic_<version>_x86.fpk（manifest 包名仍为 com.qingning.music）
+# 产物：orange-music/dist/QingNingMusic_<version>_x86.fpk / QingNingMusic_<version>_arm.fpk
+#       （manifest 包名仍为 com.qingning.music；两个包除二进制与 manifest 的 platform 外完全相同）
 ```
 
 说明：
 
+- 首次编 ARM 包前需装好标准库：`rustup +1.89.0 target add aarch64-unknown-linux-musl`（x86 是 `x86_64-unknown-linux-musl`）；
+- 打包时脚本把 `fnos/qingningmusic` 复制到 `fnos/.build/<arch>/pkg/qingningmusic`（不入库），按架构改写 `manifest` 的 `platform`（`x86` / `arm`）并放入对应二进制；`fnos/qingningmusic/manifest` 入库值保持 `platform = x86`，**ARM 包只能由脚本/CI 生成**（手工改 manifest 打 ARM 包时记得把 `platform` 改成 `arm`，否则应用中心拒装）；
+- ARM 与 x86 功能一致（同一份 Rust 服务端源码、同一套 `cmd` 脚本 / 配置 / 向导 / 图标）；ARM 包未在 ARM 真机上验证，发布前请在 ARM 设备上自测（见下方「已知限制」）；
 - zig 交叉编译在沙箱里会报 `unable to build libubsan: AccessDenied`，需在非沙箱终端执行（或直接跑上面的脚本）；
 - `fnpack build --nosign` 生成的是**未签名本地测试包**，只能手动安装，不能上架；
 - Windows 上 fnpack 打出的 `cmd/*` 与 `app.tgz` 内文件权限是 `666`；`cmd/main` 启动时会自行 `chmod +x` 服务端二进制。若应用中心执行 `cmd/main` 报权限错误，SSH 登录设备后执行一次：
@@ -453,7 +459,7 @@ M1 服务端补齐（P0，客户端接入前置）：
 
 ## 已知限制
 
-- 仅提供 x86 包（`x86_64`）；ARM 架构 NAS（如 RK3588 等 arm64 机型）请使用 Docker 镜像 `ghcr.io/ziyang89/qingning-music`（arm64 fpk 暂不提供，也未在 ARM 真机上验证）。
-- 转码依赖设备上的 ffmpeg；未安装时设置页「关于」显示「未启用」，仅影响直放不支持的格式（无损直放不受影响）。
+- ARM64 包（`QingNingMusic_<版本>_arm.fpk`，`platform = arm`，aarch64）与 x86 包功能一致，但**尚未在 ARM 真机上验证**（交叉编译产物只做了 ELF / 打包结构校验）；ARM 设备安装前请确认机型是 aarch64（RK3588 / RK3568 等）。非 ARM 设备不要装 arm 包（应用中心会按 `platform` 拒装，手动安装也不行）。
+- 转码依赖设备上的 ffmpeg（`ffmpeg` / `ffprobe`，x86 fnOS 系统自带）；ARM 设备上若系统没有 ffmpeg 且未自行安装，设置页「关于」显示「未启用」，仅影响直放不支持的格式、服务端转码与小爱流转转码（无损直放不受影响）。
 - 应用内在线补全（歌词 / 封面 / 头像）需要 NAS 能访问外网（`c.y.qq.com`、`u.y.qq.com`、`y.gtimg.cn`、`music.163.com`）；离线环境下自动跳过，不影响本地 `.lrc` 与内嵌封面。
 - 应用中心「手动安装」入口默认关闭；如界面没有入口，SSH 登录 NAS 执行一次 `appcenter-cli manual-install enable`。
